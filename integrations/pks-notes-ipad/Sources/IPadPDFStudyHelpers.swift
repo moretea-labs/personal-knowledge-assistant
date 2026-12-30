@@ -759,6 +759,30 @@ enum IPadPDFStudyNoteActionSupport {
         )
     }
 
+    @MainActor
+    static func performWithOneShotNoteAuthorization(
+        at noteURL: URL?,
+        appLock: IPadAppLockController,
+        reason: String,
+        onDenied: (@MainActor () -> Void)? = nil,
+        action: @escaping @MainActor () -> Void
+    ) {
+        guard let noteURL, appLock.isNoteContentProtected(noteURL) else {
+            action()
+            return
+        }
+        let expectedEpoch = appLock.protectionEpoch
+        Task { @MainActor in
+            guard await appLock.authorizeProtectedAction([noteURL], reason: reason),
+                  !appLock.isLocked,
+                  appLock.protectionEpoch == expectedEpoch else {
+                onDenied?()
+                return
+            }
+            action()
+        }
+    }
+
     static func writeDigestMarkdownSafely(
         _ markdown: String,
         to digestURL: URL
@@ -837,15 +861,20 @@ enum IPadPDFStudyNoteActionSupport {
             return nil
         }
         let expectedRoot = workspace.root?.standardizedFileURL
+        let expectedEpoch = appLock.protectionEpoch
         var spawnedTask: Task<Void, Never>?
-        performWithUnlockedNote(at: digestURL, appLock: appLock) {
+        let title = digestURL.deletingPathExtension().lastPathComponent
+        let reason = String(format: String(localized: "Unlock “%@” to view its contents."), title)
+        performWithOneShotNoteAuthorization(at: digestURL, appLock: appLock, reason: reason) {
             guard !appLock.isLocked,
+                  appLock.protectionEpoch == expectedEpoch,
                   workspace.root?.standardizedFileURL == expectedRoot,
                   sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true else { return }
             spawnedTask = Task { @MainActor in
                 guard await writeDigestMarkdownSafely(markdown, to: digestURL) else {
                     if !Task.isCancelled,
                        !appLock.isLocked,
+                       appLock.protectionEpoch == expectedEpoch,
                        workspace.root?.standardizedFileURL == expectedRoot,
                        sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true {
                         annotations.showStatus(String(localized: "Unable to export study digest."))

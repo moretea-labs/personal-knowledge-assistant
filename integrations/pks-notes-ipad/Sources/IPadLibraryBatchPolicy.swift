@@ -146,9 +146,9 @@ enum IPadLibraryBatchPolicy {
     /// Returns true when every document in `items` already resides directly inside `folderURL`.
     static func allItemsReside(in folderURL: URL, items: [LeafspanDocument]) -> Bool {
         guard !items.isEmpty else { return false }
-        let targetStd = folderURL.standardizedFileURL.resolvingSymlinksInPath()
+        let targetPath = folderURL.standardizedFileURL.resolvingSymlinksInPath().path
         return items.allSatisfy { item in
-            item.url.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent() == targetStd
+            item.url.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent().path == targetPath
         }
     }
 

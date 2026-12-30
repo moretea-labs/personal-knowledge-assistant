@@ -604,11 +604,16 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                             let expectedRoot = workspace.root?.standardizedFileURL
                             let lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
                             guard !isPDFProtectionActive else { return }
-                            IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
+                            let expectedEpoch = appLock.protectionEpoch
+                            let reason = String(
+                                format: String(localized: "Unlock “%@” to view its contents."),
+                                noteURL.deletingPathExtension().lastPathComponent
+                            )
+                            IPadPDFStudyNoteActionSupport.performWithOneShotNoteAuthorization(at: noteURL, appLock: appLock, reason: reason) {
                                 guard workspace.root?.standardizedFileURL == expectedRoot,
                                       !appLock.isLocked,
-                                      !appLock.isNoteContentProtected(targetPDF),
-                                      !appLock.isNoteContentProtected(noteURL) else { return }
+                                      appLock.protectionEpoch == expectedEpoch,
+                                      !appLock.isNoteContentProtected(targetPDF) else { return }
                                 Task { @MainActor in
                                     do {
                                         let result = try await IPadPDFMindMapSyncCoordinator.syncMindMapAnnotationsSafely(
@@ -622,15 +627,15 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                                 !Task.isCancelled
                                                     && workspace.root?.standardizedFileURL == expectedRoot
                                                     && !appLock.isLocked
+                                                    && appLock.protectionEpoch == expectedEpoch
                                                     && !appLock.isNoteContentProtected(targetPDF)
-                                                    && !appLock.isNoteContentProtected(noteURL)
                                             }
                                         )
                                         guard !Task.isCancelled,
                                               workspace.root?.standardizedFileURL == expectedRoot,
                                               !appLock.isLocked,
-                                              !appLock.isNoteContentProtected(targetPDF),
-                                              !appLock.isNoteContentProtected(noteURL) else { return }
+                                              appLock.protectionEpoch == expectedEpoch,
+                                              !appLock.isNoteContentProtected(targetPDF) else { return }
                                         studyNoteError = nil
                                         if result.addedCount > 0 {
                                             NotificationCenter.default.post(
@@ -653,8 +658,8 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                         if !Task.isCancelled,
                                            workspace.root?.standardizedFileURL == expectedRoot,
                                            !appLock.isLocked,
-                                           !appLock.isNoteContentProtected(targetPDF),
-                                           !appLock.isNoteContentProtected(noteURL) {
+                                           appLock.protectionEpoch == expectedEpoch,
+                                           !appLock.isNoteContentProtected(targetPDF) {
                                             studyNoteError = error.localizedDescription
                                         }
                                     }
