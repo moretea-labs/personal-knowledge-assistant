@@ -3612,4 +3612,101 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertFalse(choseStudyNote)
         XCTAssertNil(reportedError)
     }
+
+    func testLocalGraphBrokenLinkCreationInheritsLockAndGuardsProtectedState() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-local-graph-lock-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let openNoteURL = root.appendingPathComponent("OpenSource.md")
+        let lockedNoteURL = root.appendingPathComponent("LockedSource.md")
+        try Data("# Open\n\n[[OpenChild]]\n".utf8).write(to: openNoteURL)
+        try Data("# Secret\n\n[[SecretChild]]\n".utf8).write(to: lockedNoteURL)
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let locked = await controller.toggleNoteLock(for: lockedNoteURL, title: "LockedSource")
+        XCTAssertTrue(locked)
+        XCTAssertTrue(controller.isNoteLocked(lockedNoteURL))
+
+        // 1) Unlocked source creates an unlocked child note.
+        let openChild = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
+            rawTarget: "OpenChild",
+            sourceURL: openNoteURL,
+            workspaceRoot: root,
+            appLock: controller
+        )
+        let unwrappedOpenChild = try XCTUnwrap(openChild)
+        XCTAssertTrue(fm.fileExists(atPath: unwrappedOpenChild.path))
+        XCTAssertFalse(controller.isNoteLocked(unwrappedOpenChild))
+
+        // 2) Protected (locked + not session-unlocked) source must fail closed and create nothing.
+        let blockedChildURL = root.appendingPathComponent("SecretChild.md")
+        let blocked = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
+            rawTarget: "SecretChild",
+            sourceURL: lockedNoteURL,
+            workspaceRoot: root,
+            appLock: controller
+        )
+        XCTAssertNil(blocked)
+        XCTAssertFalse(fm.fileExists(atPath: blockedChildURL.path))
+        XCTAssertNil(
+            IPadLocalGraphBrokenLinkPolicy.resolvedCenterRelativePath(
+                centerURL: lockedNoteURL,
+                focusedRelativePath: nil,
+                workspaceRoot: root,
+                protectedRelativePaths: ["LockedSource.md"]
+            )
+        )
+
+        // 3) Session-unlocked locked source creates child note and inherits lock immediately.
+        evaluator.nextResult = .authenticated
+        let unlocked = await controller.unlockNote(at: lockedNoteURL, title: "LockedSource")
+        XCTAssertTrue(unlocked)
+
+        let inheritedChild = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
+            rawTarget: "SecretChild",
+            sourceURL: lockedNoteURL,
+            workspaceRoot: root,
+            appLock: controller
+        )
+        let unwrappedInherited = try XCTUnwrap(inheritedChild)
+        XCTAssertTrue(fm.fileExists(atPath: unwrappedInherited.path))
+        XCTAssertTrue(controller.isNoteLocked(unwrappedInherited))
+        XCTAssertFalse(controller.isNoteContentProtected(unwrappedInherited))
+
+        // Locking notes again must protect the inherited child note as well.
+        controller.lockAllNotesNow()
+        XCTAssertTrue(controller.isNoteContentProtected(unwrappedInherited))
+
+        // 4) Global AppLock must also block follow-up selection and broken-link creation.
+        _ = await controller.setAppLockEnabled(true)
+        controller.lockNow()
+        let globalBlocked = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
+            rawTarget: "BlockedWhenLocked",
+            sourceURL: openNoteURL,
+            workspaceRoot: root,
+            appLock: controller
+        )
+        XCTAssertNil(globalBlocked)
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("BlockedWhenLocked.md").path))
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(root)
+        let foundation = IPadWorkspaceFoundationState()
+        XCTAssertNil(workspace.selectedDocument)
+        IPadMarkdownPreviewActionRouter.handleFollowUp(
+            .selectGraphDocument(path: openNoteURL.path),
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller,
+            sourceURL: openNoteURL,
+            mode: .read,
+            isLivePreviewEngine: true,
+            setMode: { _ in },
+            setScrollToHeadingID: { _ in }
+        )
+        XCTAssertNil(workspace.selectedDocument)
+    }
 }

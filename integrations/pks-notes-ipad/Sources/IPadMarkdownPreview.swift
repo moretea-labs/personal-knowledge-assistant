@@ -409,11 +409,13 @@ struct MarkdownFilePreview: View {
             \.leafspanDocumentCommands,
             isActive ? documentCommandActions : nil
         )
-        .onChange(of: showsLocalGraph) { _, isPresented in
-            if isPresented {
-                modalCoordinator.clearLocalGraphPending()
-            }
-        }
+        .modifier(
+            IPadLocalGraphLockGuardModifier(
+                noteURL: url,
+                showsLocalGraph: $showsLocalGraph,
+                modalCoordinator: $modalCoordinator
+            )
+        )
         .onChange(of: foundation.interaction.inspector) { _, inspector in
             if inspector == .outline {
                 modalCoordinator.clearOutlinePending()
@@ -643,7 +645,7 @@ struct MarkdownFilePreview: View {
 
     private func performMarkdownModalFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
         IPadMarkdownPreviewActionRouter.handleFollowUp(
-            followUp, workspace: workspace, foundation: foundation, appLock: appLock,
+            followUp, workspace: workspace, foundation: foundation, appLock: appLock, sourceURL: url,
             mode: mode, isLivePreviewEngine: isLivePreviewEngine,
             setMode: setMode, setScrollToHeadingID: { scrollToHeadingID = $0 }
         )

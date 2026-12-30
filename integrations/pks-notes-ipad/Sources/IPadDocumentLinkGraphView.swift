@@ -196,14 +196,12 @@ struct IPadLocalGraphPopover: View {
     }
 
     private var activeCenterRelativePath: String? {
-        if let focusedRelativePath {
-            let normalized = LeafspanWorkspaceIndex.normalizeRelativePath(focusedRelativePath)
-            if !protectedRelativePaths.contains(normalized) {
-                return focusedRelativePath
-            }
-        }
-        guard let workspaceRoot else { return nil }
-        return Self.relativePath(of: centerURL, in: workspaceRoot)
+        IPadLocalGraphBrokenLinkPolicy.resolvedCenterRelativePath(
+            centerURL: centerURL,
+            focusedRelativePath: focusedRelativePath,
+            workspaceRoot: workspaceRoot,
+            protectedRelativePaths: protectedRelativePaths
+        )
     }
 
     private var activeCenterURL: URL {
@@ -360,6 +358,11 @@ struct IPadLocalGraphPopover: View {
                 protectedPaths: protectedPaths
             )
         }
+        .onChange(of: appLock.isLocked) { _, isLocked in
+            if isLocked {
+                dismiss()
+            }
+        }
         .onChange(of: protectedPaths) { _, _ in
             let blocked = protectedRelativePaths
             if let focused = focusedRelativePath,
@@ -367,6 +370,9 @@ struct IPadLocalGraphPopover: View {
                 focusedRelativePath = nil
             }
             expandedPaths.subtract(blocked)
+            if appLock.isNoteContentProtected(centerURL) {
+                dismiss()
+            }
         }
         .alert(
             String(localized: "Action Failed"),
@@ -598,12 +604,14 @@ struct IPadLocalGraphPopover: View {
                    ) != nil {
                     Button {
                         do {
-                            let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
-                                for: item.link.rawTarget,
-                                relativeTo: sourceURL,
-                                workspaceRoot: workspaceRoot
-                            )
-                            onSelectPath(created.path)
+                            if let created = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
+                                rawTarget: item.link.rawTarget,
+                                sourceURL: sourceURL,
+                                workspaceRoot: workspaceRoot,
+                                appLock: appLock
+                            ) {
+                                onSelectPath(created.path)
+                            }
                         } catch {
                             brokenLinkCreationError = error.localizedDescription
                         }

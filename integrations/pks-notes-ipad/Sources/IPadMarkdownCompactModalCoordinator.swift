@@ -89,6 +89,7 @@ enum IPadMarkdownPreviewActionRouter {
         workspace: IPadWorkspaceCoordinator,
         foundation: IPadWorkspaceFoundationState,
         appLock: IPadAppLockController? = nil,
+        sourceURL: URL? = nil,
         mode: IPadMarkdownMode,
         isLivePreviewEngine: Bool,
         setMode: (IPadMarkdownMode) -> Void,
@@ -96,8 +97,16 @@ enum IPadMarkdownPreviewActionRouter {
     ) {
         switch followUp {
         case .selectGraphDocument(let path):
+            guard !(appLock?.isLocked ?? false),
+                  sourceURL.map({ appLock?.isNoteContentProtected($0) != true }) ?? true else {
+                return
+            }
             workspace.selectDocument(at: URL(fileURLWithPath: path))
         case .openGraphSideBySide(let path):
+            guard !(appLock?.isLocked ?? false),
+                  sourceURL.map({ appLock?.isNoteContentProtected($0) != true }) ?? true else {
+                return
+            }
             if let doc = workspace.document(at: URL(fileURLWithPath: path)),
                IPadLockedNotePrivacyPolicy.canOpenCompanion(
                    targetURL: doc.url,
@@ -352,6 +361,85 @@ struct IPadExpandedRichBlockOverlayModifier: ViewModifier {
             }
             .onChange(of: noteURL.standardizedFileURL) { _, _ in
                 expandedRichBlock = nil
+            }
+    }
+}
+
+@MainActor
+enum IPadLocalGraphBrokenLinkPolicy {
+    static func resolvedCenterRelativePath(
+        centerURL: URL,
+        focusedRelativePath: String?,
+        workspaceRoot: URL?,
+        protectedRelativePaths: Set<String>
+    ) -> String? {
+        if let focusedRelativePath {
+            let normalized = LeafspanWorkspaceIndex.normalizeRelativePath(focusedRelativePath)
+            if !protectedRelativePaths.contains(normalized) {
+                return focusedRelativePath
+            }
+        }
+        guard let workspaceRoot,
+              let centerPath = LeafspanDocumentLinkGraphLayout.relativePath(of: centerURL, in: workspaceRoot) else {
+            return nil
+        }
+        let normalizedCenter = LeafspanWorkspaceIndex.normalizeRelativePath(centerPath)
+        guard !protectedRelativePaths.contains(normalizedCenter) else {
+            return nil
+        }
+        return centerPath
+    }
+
+    /// Creates a missing Markdown note from a broken link in Local Graph while
+    /// enforcing AppLock protection and inheriting lock state from a locked source note.
+    static func createMissingNote(
+        rawTarget: String,
+        sourceURL: URL,
+        workspaceRoot: URL,
+        appLock: IPadAppLockController
+    ) throws -> URL? {
+        guard !appLock.isLocked,
+              !appLock.isNoteContentProtected(sourceURL) else {
+            return nil
+        }
+        let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: rawTarget,
+            relativeTo: sourceURL,
+            workspaceRoot: workspaceRoot
+        )
+        appLock.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: created)
+        guard !appLock.isLocked,
+              !appLock.isNoteContentProtected(created) else {
+            return nil
+        }
+        return created
+    }
+}
+
+struct IPadLocalGraphLockGuardModifier: ViewModifier {
+    let noteURL: URL
+    @Binding var showsLocalGraph: Bool
+    @Binding var modalCoordinator: IPadMarkdownCompactModalCoordinator
+    @EnvironmentObject private var appLock: IPadAppLockController
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: showsLocalGraph) { _, isPresented in
+                if isPresented {
+                    modalCoordinator.clearLocalGraphPending()
+                }
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
+                    modalCoordinator.clearLocalGraphPending()
+                    showsLocalGraph = false
+                }
+            }
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if appLock.isNoteContentProtected(noteURL) {
+                    modalCoordinator.clearLocalGraphPending()
+                    showsLocalGraph = false
+                }
             }
     }
 }
