@@ -350,7 +350,10 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         func scribbleInteractionDidFinishWriting(_ interaction: UIScribbleInteraction) {
             guard let tv = interaction.view as? LiveMarkdownUITextView else { return }
             tv.isScribbleWriting = false
-            restyle(tv)
+            syncMarkedTextState(tv)
+            if !commitLiveTextAndSelectionIfNeeded(tv) {
+                restyle(tv)
+            }
         }
 
         func restyleIfThemeChanged(_ textView: LiveMarkdownUITextView) {
@@ -378,11 +381,22 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             guard !isProgrammaticUpdate, !isRestyling, let tv = textView as? LiveMarkdownUITextView else { return }
             syncMarkedTextState(tv)
-            guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(
-                hasMarkedText: tv.markedTextRange != nil,
-                isScribbleActive: tv.isScribbleWriting
-            ) else {
-                return
+            _ = commitLiveTextAndSelectionIfNeeded(tv)
+        }
+
+        @discardableResult
+        private func commitLiveTextAndSelectionIfNeeded(
+            _ tv: LiveMarkdownUITextView,
+            focusedOverride: Bool? = nil,
+            publishSelection: Bool = true
+        ) -> Bool {
+            guard !isProgrammaticUpdate,
+                  !isRestyling,
+                  !LeafspanLiveMarkdownEngine.shouldDeferStyling(
+                      hasMarkedText: tv.markedTextRange != nil,
+                      isScribbleActive: tv.isScribbleWriting
+                  ) else {
+                return false
             }
             let updated = tv.text ?? ""
             lastSyncedText = updated
@@ -390,7 +404,32 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 parent.text = updated
             }
             parent.undoBridge?.attach(to: tv, isSegmented: !parent.isScrollEnabled)
-            restyle(tv)
+            restyle(tv, focusedOverride: focusedOverride)
+            if publishSelection {
+                publishSelectionIfNeeded(from: tv)
+            }
+            return true
+        }
+
+        private func publishSelectionIfNeeded(from tv: LiveMarkdownUITextView) {
+            let sel = tv.selectedRange
+            let globalSel = NSRange(location: sel.location + parent.segmentOffset, length: sel.length)
+            guard parent.selectionRange != globalSel else { return }
+            let scheduledNoteURL = parent.currentNoteURL
+            DispatchQueue.main.async { [weak self, weak tv] in
+                guard let self,
+                      IPadLiveMarkdownEditor.shouldPublishDeferredSelection(
+                          scheduledNoteURL: scheduledNoteURL,
+                          currentNoteURL: self.parent.currentNoteURL
+                      ) else { return }
+                let targetDoc = self.parent.resolveFullDocumentText?() ?? (tv?.text ?? "")
+                self.parent.selectionRange = globalSel
+                self.parent.selectionBox = IPadMarkdownSnippetHelper.selectionBox(
+                    for: globalSel,
+                    in: targetDoc,
+                    fallback: self.parent.selectionBox
+                )
+            }
         }
 
         func textView(
@@ -465,25 +504,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             ) else {
                 return
             }
-            let sel = tv.selectedRange
-            let globalSel = NSRange(location: sel.location + parent.segmentOffset, length: sel.length)
-            if parent.selectionRange != globalSel {
-                let scheduledNoteURL = parent.currentNoteURL
-                DispatchQueue.main.async { [weak self, weak tv] in
-                    guard let self,
-                          IPadLiveMarkdownEditor.shouldPublishDeferredSelection(
-                              scheduledNoteURL: scheduledNoteURL,
-                              currentNoteURL: self.parent.currentNoteURL
-                          ) else { return }
-                    let targetDoc = self.parent.resolveFullDocumentText?() ?? (tv?.text ?? "")
-                    self.parent.selectionRange = globalSel
-                    self.parent.selectionBox = IPadMarkdownSnippetHelper.selectionBox(
-                        for: globalSel,
-                        in: targetDoc,
-                        fallback: self.parent.selectionBox
-                    )
-                }
-            }
+            publishSelectionIfNeeded(from: tv)
             restyleIfNeeded(tv)
         }
 
@@ -510,12 +531,15 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         func textViewDidEndEditing(_ textView: UITextView) {
             guard let tv = textView as? LiveMarkdownUITextView else { return }
+            tv.isScribbleWriting = false
             if let binding = parent.hasMarkedText, binding.wrappedValue {
                 DispatchQueue.main.async { [weak self] in
                     self?.parent.hasMarkedText?.wrappedValue = false
                 }
             }
-            restyle(tv, focusedOverride: false)
+            if !commitLiveTextAndSelectionIfNeeded(tv, focusedOverride: false, publishSelection: false) {
+                restyle(tv, focusedOverride: false)
+            }
         }
 
         func restyleIfNeeded(_ textView: LiveMarkdownUITextView) {

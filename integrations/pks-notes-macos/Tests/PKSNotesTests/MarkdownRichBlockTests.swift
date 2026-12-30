@@ -257,4 +257,56 @@ final class MarkdownRichBlockTests: XCTestCase {
         queue.release()
         queue.release()
     }
+
+    @MainActor
+    func testMacLiveMarkdownCoordinatorsFlushTextOnEndEditingWhenNoMarkedText() {
+        var fullText = "Initial"
+        var focusRange: NSRange? = nil
+        let fullRep = LiveMarkdownNSTextViewRepresentable(
+            text: .init(get: { fullText }, set: { fullText = $0 }),
+            requestedFocusRange: .init(get: { focusRange }, set: { focusRange = $0 }),
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            language: .english,
+            onOpenLink: nil,
+            onConfigureTextView: nil
+        )
+        let fullCoordinator = fullRep.makeCoordinator()
+        let fullTV = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        fullTV.delegate = fullCoordinator
+        fullTV.string = fullText
+        fullCoordinator.restyle(fullTV)
+
+        // While IME marked text is active, textDidEndEditing must not commit unfinished preedit text.
+        fullTV.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 7, length: 0))
+        fullCoordinator.textDidEndEditing(Notification(name: NSText.didEndEditingNotification, object: fullTV))
+        XCTAssertEqual(fullText, "Initial")
+
+        // Once committed (no marked text), textDidEndEditing flushes the updated buffer.
+        fullTV.unmarkText()
+        fullTV.string = "Initial 你好"
+        fullCoordinator.textDidEndEditing(Notification(name: NSText.didEndEditingNotification, object: fullTV))
+        XCTAssertEqual(fullText, "Initial 你好")
+
+        var inlineText = "Segment"
+        let inlineRep = LiveMarkdownInlineNSTextViewRepresentable(
+            text: .init(get: { inlineText }, set: { inlineText = $0 }),
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            language: .english,
+            externalReferenceDefinitions: [:],
+            onOpenLink: nil
+        )
+        let inlineCoordinator = inlineRep.makeCoordinator()
+        let inlineTV = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 640, height: 120))
+        inlineTV.delegate = inlineCoordinator
+        inlineTV.string = inlineText
+        inlineCoordinator.restyle(inlineTV)
+
+        inlineTV.string = "Segment 完了"
+        inlineCoordinator.textDidEndEditing(Notification(name: NSText.didEndEditingNotification, object: inlineTV))
+        XCTAssertEqual(inlineText, "Segment 完了")
+    }
 }

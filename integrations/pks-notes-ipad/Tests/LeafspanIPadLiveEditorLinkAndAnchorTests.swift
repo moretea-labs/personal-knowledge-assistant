@@ -178,4 +178,114 @@ final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
         // Checkbox inside the centered 760pt column (offset by 220pt left inset) must hit.
         XCTAssertNotNil(textView.taskCheckboxHitCharacterIndex(at: CGPoint(x: 230, y: 28)))
     }
+
+    @MainActor
+    func testScribbleSessionDefersSyncWhileWritingAndCommitsOnFinishWithoutReverting() {
+        var text = "# Title\n"
+        var selectionBox: Any? = nil
+        var selectionRange = NSRange(location: 0, length: 0)
+        var requestedFocus: NSRange? = nil
+        let rep = IPadLiveMarkdownUITextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            selectionBox: .init(get: { selectionBox }, set: { selectionBox = $0 }),
+            selectionRange: .init(get: { selectionRange }, set: { selectionRange = $0 }),
+            requestedFocusRange: .init(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            onOpenLink: nil,
+            isScrollEnabled: true
+        )
+        let coordinator = rep.makeCoordinator()
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.delegate = coordinator
+        let scribble = UIScribbleInteraction(delegate: coordinator)
+        textView.addInteraction(scribble)
+        textView.text = text
+        coordinator.lastSyncedText = text
+        coordinator.restyle(textView, focusedOverride: true)
+
+        coordinator.scribbleInteractionWillBeginWriting(scribble)
+        XCTAssertTrue(textView.isScribbleWriting)
+
+        textView.text = "# Title\n**hello**"
+        textView.selectedRange = NSRange(location: 17, length: 0)
+        coordinator.textViewDidChange(textView)
+        XCTAssertEqual(text, "# Title\n", "Binding must defer during active Scribble strokes")
+
+        coordinator.scribbleInteractionDidFinishWriting(scribble)
+        XCTAssertFalse(textView.isScribbleWriting)
+        XCTAssertEqual(text, "# Title\n**hello**")
+        XCTAssertEqual(coordinator.lastSyncedText, "# Title\n**hello**")
+        XCTAssertEqual(textView.text, "# Title\n**hello**")
+
+        // Verify a follow-up selection/update check does not revert the scribbled text.
+        XCTAssertFalse(coordinator.lastSyncedText != text)
+    }
+
+    @MainActor
+    func testEndEditingCommitsUnflushedTextAndClearsScribbleFlag() {
+        var text = "# Title\n"
+        var selectionBox: Any? = nil
+        var selectionRange = NSRange(location: 0, length: 0)
+        var requestedFocus: NSRange? = nil
+        let rep = IPadLiveMarkdownUITextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            selectionBox: .init(get: { selectionBox }, set: { selectionBox = $0 }),
+            selectionRange: .init(get: { selectionRange }, set: { selectionRange = $0 }),
+            requestedFocusRange: .init(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            onOpenLink: nil,
+            isScrollEnabled: true
+        )
+        let coordinator = rep.makeCoordinator()
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.delegate = coordinator
+        textView.text = "# Title\nEnding"
+        textView.isScribbleWriting = true
+
+        coordinator.textViewDidEndEditing(textView)
+
+        XCTAssertFalse(textView.isScribbleWriting)
+        XCTAssertEqual(text, "# Title\nEnding")
+        XCTAssertEqual(coordinator.lastSyncedText, "# Title\nEnding")
+    }
+
+    @MainActor
+    func testMarkedTextCompositionDefersSyncUntilCommitted() {
+        var text = "# Title\n"
+        var selectionBox: Any? = nil
+        var selectionRange = NSRange(location: 0, length: 0)
+        var requestedFocus: NSRange? = nil
+        let rep = IPadLiveMarkdownUITextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            selectionBox: .init(get: { selectionBox }, set: { selectionBox = $0 }),
+            selectionRange: .init(get: { selectionRange }, set: { selectionRange = $0 }),
+            requestedFocusRange: .init(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            onOpenLink: nil,
+            isScrollEnabled: true
+        )
+        let coordinator = rep.makeCoordinator()
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.delegate = coordinator
+        textView.text = text
+        coordinator.lastSyncedText = text
+
+        textView.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0))
+        coordinator.textViewDidChange(textView)
+        XCTAssertEqual(text, "# Title\n")
+
+        textView.unmarkText()
+        textView.text = "# Title\n你好"
+        coordinator.textViewDidChange(textView)
+        XCTAssertEqual(text, "# Title\n你好")
+    }
 }

@@ -359,6 +359,14 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         func textDidEndEditing(_ notification: Notification) {
             SlashCommandPopoverController.shared.dismiss()
             WikiLinkPopoverController.shared.dismiss()
+            guard !isProgrammaticUpdate,
+                  let tv = notification.object as? LiveMarkdownNSTextView,
+                  !tv.hasMarkedText() else { return }
+            let updated = tv.string
+            if parent.text != updated {
+                parent.text = updated
+            }
+            restyle(tv, isFocusedOverride: false)
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
