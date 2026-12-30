@@ -473,15 +473,15 @@ enum IPadMarkdownLinkResolver {
             doc.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
                 || doc.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
         }
-        let sourceDir = sourceURL.deletingLastPathComponent().standardizedFileURL
+        let sourceDirPath = sourceURL.deletingLastPathComponent().standardizedFileURL.path
         if let siblingMatch = openable.first(where: {
-            $0.url.deletingLastPathComponent().standardizedFileURL == sourceDir && matchesTarget($0)
+            $0.url.deletingLastPathComponent().standardizedFileURL.path == sourceDirPath && matchesTarget($0)
         }) {
             return siblingMatch
         }
-        if let rootDir = workspace.root?.standardizedFileURL,
+        if let rootDirPath = workspace.root?.standardizedFileURL.path,
            let rootMatch = openable.first(where: {
-               $0.url.deletingLastPathComponent().standardizedFileURL == rootDir && matchesTarget($0)
+               $0.url.deletingLastPathComponent().standardizedFileURL.path == rootDirPath && matchesTarget($0)
            }) {
             return rootMatch
         }

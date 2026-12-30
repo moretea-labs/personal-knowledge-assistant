@@ -44,6 +44,17 @@ final class LeafspanIPadLibraryDropTests: XCTestCase {
             IPadLibraryDropPolicy.classify(droppedURL: folderA, destinationFolder: folderB, workspaceRoot: root),
             .move(sourceURL: folderA)
         )
+        // Same-parent and self-drop without trailing slash on destinationFolder -> ignored
+        let folderANoSlash = URL(fileURLWithPath: folderA.path, isDirectory: false)
+        let rootNoSlash = URL(fileURLWithPath: root.path, isDirectory: false)
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: noteInRoot, destinationFolder: rootNoSlash, workspaceRoot: rootNoSlash),
+            .ignored
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: folderA, destinationFolder: folderANoSlash, workspaceRoot: rootNoSlash),
+            .ignored
+        )
     }
 
     func testClassifyExternalFilesAndNonFileURLs() throws {

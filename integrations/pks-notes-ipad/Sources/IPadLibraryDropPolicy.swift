@@ -34,10 +34,10 @@ enum IPadLibraryDropPolicy {
         let rootStd = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
 
         if LeafspanWorkspacePathUtilities.isDescendant(srcStd, ofFolder: rootStd) {
-            if srcStd == dstStd {
+            if srcStd.path == dstStd.path {
                 return .ignored
             }
-            if srcStd.deletingLastPathComponent() == dstStd {
+            if srcStd.deletingLastPathComponent().path == dstStd.path {
                 return .ignored
             }
             if LeafspanWorkspacePathUtilities.isDescendant(dstStd, ofFolder: srcStd) {

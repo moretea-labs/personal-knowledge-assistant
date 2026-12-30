@@ -660,8 +660,8 @@ public enum LeafspanCoordinatedFileIO: Sendable {
     ) -> Bool {
         let source = sourceURL.standardizedFileURL
         let destination = destinationURL.standardizedFileURL
-        guard source != destination,
-              source.deletingLastPathComponent() == destination.deletingLastPathComponent(),
+        guard source.path != destination.path,
+              source.deletingLastPathComponent().path == destination.deletingLastPathComponent().path,
               source.lastPathComponent.caseInsensitiveCompare(destination.lastPathComponent) == .orderedSame else {
             return false
         }
