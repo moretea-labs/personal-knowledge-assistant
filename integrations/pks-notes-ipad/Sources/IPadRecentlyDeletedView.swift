@@ -1,6 +1,34 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadRecentlyDeletedActionPolicy {
+    static func isWorkspaceActive(currentRoot: URL?, expectedRoot: URL?) -> Bool {
+        guard let expectedRoot else { return false }
+        return currentRoot?.standardizedFileURL == expectedRoot.standardizedFileURL
+    }
+
+    static func canStartMutation(
+        isWorkspaceActive: Bool,
+        isMutating: Bool,
+        isAuthenticating: Bool
+    ) -> Bool {
+        isWorkspaceActive && !isMutating && !isAuthenticating
+    }
+
+    static func canConfirmEmptyTrash(
+        currentRoot: URL?,
+        pendingRoot: URL?,
+        isMutating: Bool,
+        isAuthenticating: Bool
+    ) -> Bool {
+        canStartMutation(
+            isWorkspaceActive: isWorkspaceActive(currentRoot: currentRoot, expectedRoot: pendingRoot),
+            isMutating: isMutating,
+            isAuthenticating: isAuthenticating
+        )
+    }
+}
+
 struct IPadRecentlyDeletedView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
@@ -8,6 +36,11 @@ struct IPadRecentlyDeletedView: View {
 
     @State private var items: [LeafspanTrashedDocument] = []
     @State private var showingEmptyConfirm = false
+    @State private var pendingEmptyWorkspaceRoot: URL?
+    @State private var isMutating = false
+    @State private var isEmptying = false
+    @State private var mutatingEntryIDs: Set<String> = []
+    @State private var mutationGeneration: UInt64 = 0
     @State private var statusBanner: String?
     @State private var errorMessage: String?
 
@@ -16,6 +49,10 @@ struct IPadRecentlyDeletedView: View {
         formatter.countStyle = .file
         return formatter
     }()
+
+    private var isBusy: Bool {
+        isMutating || appLock.isAuthenticating
+    }
 
     var body: some View {
         Group {
@@ -35,7 +72,7 @@ struct IPadRecentlyDeletedView: View {
                                 } label: {
                                     Label(String(localized: "Delete Permanently"), systemImage: "trash")
                                 }
-                                .disabled(appLock.isAuthenticating)
+                                .disabled(isBusy)
                             }
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 Button {
@@ -44,7 +81,7 @@ struct IPadRecentlyDeletedView: View {
                                     Label(String(localized: "Restore"), systemImage: "arrow.uturn.backward")
                                 }
                                 .tint(appearance.theme.accent)
-                                .disabled(appLock.isAuthenticating)
+                                .disabled(isBusy)
                             }
                     }
                 }
@@ -56,10 +93,18 @@ struct IPadRecentlyDeletedView: View {
         .toolbar {
             if !items.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Empty Trash"), role: .destructive) {
+                    Button(role: .destructive) {
+                        guard !isBusy, let root = workspace.root?.standardizedFileURL else { return }
+                        pendingEmptyWorkspaceRoot = root
                         showingEmptyConfirm = true
+                    } label: {
+                        if isEmptying {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(String(localized: "Empty Trash"))
+                        }
                     }
-                    .disabled(appLock.isAuthenticating)
+                    .disabled(isBusy)
                     .accessibilityIdentifier("leafspan.trash.empty")
                 }
             }
@@ -68,7 +113,9 @@ struct IPadRecentlyDeletedView: View {
             String(localized: "Empty Recently Deleted?"),
             isPresented: $showingEmptyConfirm
         ) {
-            Button(String(localized: "Cancel"), role: .cancel) {}
+            Button(String(localized: "Cancel"), role: .cancel) {
+                pendingEmptyWorkspaceRoot = nil
+            }
             Button(String(localized: "Delete All Permanently"), role: .destructive) {
                 emptyAllItems()
             }
@@ -93,6 +140,17 @@ struct IPadRecentlyDeletedView: View {
         }
         .onAppear { reload() }
         .onChange(of: workspace.trashRevision) { _, _ in
+            reload()
+        }
+        .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+            mutationGeneration &+= 1
+            showingEmptyConfirm = false
+            pendingEmptyWorkspaceRoot = nil
+            mutatingEntryIDs.removeAll()
+            isEmptying = false
+            isMutating = false
+            statusBanner = nil
+            errorMessage = nil
             reload()
         }
         .alert(
@@ -143,16 +201,21 @@ struct IPadRecentlyDeletedView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                restore(entry)
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 14, weight: .semibold))
+            if mutatingEntryIDs.contains(entry.id) {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Button {
+                    restore(entry)
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+                .tint(appearance.theme.accent)
+                .disabled(isBusy)
+                .accessibilityLabel(String(localized: "Restore"))
             }
-            .buttonStyle(.borderless)
-            .tint(appearance.theme.accent)
-            .disabled(appLock.isAuthenticating)
-            .accessibilityLabel(String(localized: "Restore"))
         }
         .contentShape(Rectangle())
     }
@@ -181,17 +244,36 @@ struct IPadRecentlyDeletedView: View {
 
     private func restore(_ entry: LeafspanTrashedDocument) {
         let expectedRoot = workspace.root?.standardizedFileURL
-        Task {
+        guard IPadRecentlyDeletedActionPolicy.canStartMutation(
+            isWorkspaceActive: IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: workspace.root, expectedRoot: expectedRoot),
+            isMutating: isMutating,
+            isAuthenticating: appLock.isAuthenticating
+        ), let expectedRoot else { return }
+        let generation = mutationGeneration
+        isMutating = true
+        mutatingEntryIDs.insert(entry.id)
+        Task { @MainActor in
+            defer {
+                if generation == mutationGeneration {
+                    mutatingEntryIDs.remove(entry.id)
+                    isMutating = false
+                }
+            }
             if entry.record.hasLockedContent {
                 let reason = String(format: String(localized: "Verify your identity to restore “%@”."), entry.record.itemName)
                 guard await appLock.authenticateAction(reason: reason) else {
-                    if let error = appLock.lastErrorMessage, !error.isEmpty {
+                    if generation == mutationGeneration,
+                       IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: workspace.root, expectedRoot: expectedRoot),
+                       let error = appLock.lastErrorMessage, !error.isEmpty {
                         showStatus(error)
                     }
                     return
                 }
             }
-            guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard !Task.isCancelled,
+                  generation == mutationGeneration,
+                  IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: workspace.root, expectedRoot: expectedRoot)
+            else { return }
             do {
                 let result = try workspace.restoreTrashedDocumentOrThrow(entry)
                 reload()
@@ -208,17 +290,36 @@ struct IPadRecentlyDeletedView: View {
 
     private func deletePermanently(_ entry: LeafspanTrashedDocument) {
         let expectedRoot = workspace.root?.standardizedFileURL
-        Task {
+        guard IPadRecentlyDeletedActionPolicy.canStartMutation(
+            isWorkspaceActive: IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: workspace.root, expectedRoot: expectedRoot),
+            isMutating: isMutating,
+            isAuthenticating: appLock.isAuthenticating
+        ), let expectedRoot else { return }
+        let generation = mutationGeneration
+        isMutating = true
+        mutatingEntryIDs.insert(entry.id)
+        Task { @MainActor in
+            defer {
+                if generation == mutationGeneration {
+                    mutatingEntryIDs.remove(entry.id)
+                    isMutating = false
+                }
+            }
             if entry.record.hasLockedContent {
                 let reason = String(format: String(localized: "Verify your identity to permanently delete “%@”."), entry.record.itemName)
                 guard await appLock.authenticateAction(reason: reason) else {
-                    if let error = appLock.lastErrorMessage, !error.isEmpty {
+                    if generation == mutationGeneration,
+                       IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: workspace.root, expectedRoot: expectedRoot),
+                       let error = appLock.lastErrorMessage, !error.isEmpty {
                         showStatus(error)
                     }
                     return
                 }
             }
-            guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard !Task.isCancelled,
+                  generation == mutationGeneration,
+                  IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: workspace.root, expectedRoot: expectedRoot)
+            else { return }
             do {
                 try workspace.permanentlyDeleteTrashedDocumentOrThrow(entry)
                 reload()
@@ -231,20 +332,44 @@ struct IPadRecentlyDeletedView: View {
     }
 
     private func emptyAllItems() {
-        let expectedRoot = workspace.root?.standardizedFileURL
+        let expectedRoot = pendingEmptyWorkspaceRoot
+        pendingEmptyWorkspaceRoot = nil
+        guard IPadRecentlyDeletedActionPolicy.canConfirmEmptyTrash(
+            currentRoot: workspace.root,
+            pendingRoot: expectedRoot,
+            isMutating: isMutating,
+            isAuthenticating: appLock.isAuthenticating
+        ), let expectedRoot else {
+            reload()
+            return
+        }
+        let generation = mutationGeneration
         let hasLockedItems = items.contains(where: \.record.hasLockedContent)
             || workspace.trashedDocuments().contains(where: \.record.hasLockedContent)
-        Task {
+        isMutating = true
+        isEmptying = true
+        Task { @MainActor in
+            defer {
+                if generation == mutationGeneration {
+                    isEmptying = false
+                    isMutating = false
+                }
+            }
             if hasLockedItems {
                 let reason = String(localized: "Verify your identity to permanently delete locked items from Recently Deleted.")
                 guard await appLock.authenticateAction(reason: reason) else {
-                    if let error = appLock.lastErrorMessage, !error.isEmpty {
+                    if generation == mutationGeneration,
+                       IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: workspace.root, expectedRoot: expectedRoot),
+                       let error = appLock.lastErrorMessage, !error.isEmpty {
                         showStatus(error)
                     }
                     return
                 }
             }
-            guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard !Task.isCancelled,
+                  generation == mutationGeneration,
+                  IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: workspace.root, expectedRoot: expectedRoot)
+            else { return }
             if !hasLockedItems, workspace.trashedDocuments().contains(where: \.record.hasLockedContent) {
                 reload()
                 return

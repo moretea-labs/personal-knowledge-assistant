@@ -697,4 +697,30 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
             )
         )
     }
+
+    func testRecentlyDeletedActionPolicyGuardsWorkspaceSwitchAndSerialization() {
+        let rootA = URL(fileURLWithPath: "/tmp/ws-trash-a", isDirectory: true)
+        let rootB = URL(fileURLWithPath: "/tmp/ws-trash-b", isDirectory: true)
+
+        XCTAssertTrue(IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: rootA, expectedRoot: rootA))
+        XCTAssertFalse(IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: rootB, expectedRoot: rootA))
+        XCTAssertFalse(IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: nil, expectedRoot: rootA))
+        XCTAssertFalse(IPadRecentlyDeletedActionPolicy.isWorkspaceActive(currentRoot: rootA, expectedRoot: nil))
+
+        XCTAssertTrue(IPadRecentlyDeletedActionPolicy.canStartMutation(isWorkspaceActive: true, isMutating: false, isAuthenticating: false))
+        XCTAssertFalse(IPadRecentlyDeletedActionPolicy.canStartMutation(isWorkspaceActive: false, isMutating: false, isAuthenticating: false))
+        XCTAssertFalse(IPadRecentlyDeletedActionPolicy.canStartMutation(isWorkspaceActive: true, isMutating: true, isAuthenticating: false))
+        XCTAssertFalse(IPadRecentlyDeletedActionPolicy.canStartMutation(isWorkspaceActive: true, isMutating: false, isAuthenticating: true))
+
+        XCTAssertTrue(IPadRecentlyDeletedActionPolicy.canConfirmEmptyTrash(currentRoot: rootA, pendingRoot: rootA, isMutating: false, isAuthenticating: false))
+        XCTAssertFalse(IPadRecentlyDeletedActionPolicy.canConfirmEmptyTrash(currentRoot: rootB, pendingRoot: rootA, isMutating: false, isAuthenticating: false))
+        XCTAssertFalse(IPadRecentlyDeletedActionPolicy.canConfirmEmptyTrash(currentRoot: rootA, pendingRoot: nil, isMutating: false, isAuthenticating: false))
+    }
+
+    func testCloudConflictActionPolicyPreventsOverlappingAndProtectedActions() {
+        XCTAssertTrue(IPadCloudConflictActionPolicy.canStartAction(isContentProtected: false, isResolving: false, isDownloading: false))
+        XCTAssertFalse(IPadCloudConflictActionPolicy.canStartAction(isContentProtected: true, isResolving: false, isDownloading: false))
+        XCTAssertFalse(IPadCloudConflictActionPolicy.canStartAction(isContentProtected: false, isResolving: true, isDownloading: false))
+        XCTAssertFalse(IPadCloudConflictActionPolicy.canStartAction(isContentProtected: false, isResolving: false, isDownloading: true))
+    }
 }
