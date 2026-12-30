@@ -1575,9 +1575,9 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-document-title-copy")
                 }
             }
-            // Keep the title slot flexible up to 300pt so long filenames truncate
-            // cleanly inside .navigation without overflowing or pushing toolbar actions.
-            .frame(minWidth: 0, maxWidth: 300, alignment: .leading)
+            // Keep the title slot flexible up to 220pt so long filenames truncate
+            // cleanly inside .navigation and narrow windows (920-960pt) keep core actions visible.
+            .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
         }
         .accessibilityHidden(!hasActiveDocumentTitle)
     }
@@ -4432,6 +4432,7 @@ struct NotesWindow: View {
         .draggable(row.item.url)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-note-row-\(row.item.name)")
     }
 
@@ -4840,7 +4841,7 @@ struct NotesWindow: View {
                     )
                     .layoutPriority(1)
                     documentTitleToolbar
-                        .frame(minWidth: 80, maxWidth: 300, alignment: .leading)
+                        .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
                         .clipped()
                         .layoutPriority(-1)
                 }.buttonStyle(.plain)
@@ -7249,6 +7250,7 @@ struct NotesWindow: View {
                     } isTargeted: { targeted in
                         isPrimaryDropTargeted = targeted
                     }
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("pks-dual-primary-note-pane")
                 } trailing: {
                     SecondaryWorkspacePaneView(
@@ -7334,6 +7336,7 @@ struct NotesWindow: View {
                         ratio: $pdfStudySplitRatio
                     ) {
                         pdfReader(url)
+                            .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("pks-pdf-pane")
                     } trailing: {
                         studyNotePane(note)
@@ -7439,6 +7442,7 @@ struct NotesWindow: View {
                         .opacity(effectiveMode == .edit ? 0 : 1)
                         .allowsHitTesting(effectiveMode != .edit)
                         .accessibilityHidden(effectiveMode == .edit)
+                        .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("pks-markdown-read-pane")
                         .zIndex(effectiveMode == .edit ? 0 : 1)
                 }
@@ -7702,6 +7706,7 @@ struct NotesWindow: View {
     private var mindMapSourcePane: some View {
         editor
             .background(theme.canvas)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-mind-map-source-pane")
     }
 

@@ -142,6 +142,7 @@ struct InspectorPanelView: View {
                     .fill(NotesGeometry.chromeHairline(for: colorScheme))
                     .frame(height: 0.5)
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-inspector-dual-pane-source-bar")
         }
     }
@@ -579,6 +580,7 @@ struct InspectorPanelView: View {
                 .padding(.trailing, 18)
                 .padding(.top, 6)
                 .padding(.bottom, 18)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("pks-outline-list")
             }
         }
@@ -745,6 +747,7 @@ struct InspectorPanelView: View {
                         )
                     }
             .padding(.leading, 10).padding(.trailing, 18).padding(.top, 4).padding(.bottom, 18)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-pdf-annotations-list")
         }
     }
@@ -800,6 +803,7 @@ struct InspectorPanelView: View {
             .padding(.trailing, 18)
             .padding(.top, 6)
             .padding(.bottom, 18)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-pdf-inspector-outline-list")
         }
     }

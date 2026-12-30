@@ -483,6 +483,7 @@ struct MacPDFCitedRegionsListView: View {
                     )
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-pdf-cited-regions-list")
         }
     }

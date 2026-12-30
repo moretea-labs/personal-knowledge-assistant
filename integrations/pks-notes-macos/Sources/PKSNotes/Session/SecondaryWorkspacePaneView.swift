@@ -313,6 +313,7 @@ struct SecondaryWorkspacePaneView: View {
         } isTargeted: { targeted in
             isDropTargeted = targeted
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-secondary-workspace-pane")
     }
 

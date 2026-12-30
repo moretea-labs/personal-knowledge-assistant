@@ -37,6 +37,7 @@ struct StudyNotePaneContainerView<Header: View, Content: View>: View {
         ) { providers, _ in
             onDropProviders(providers)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-study-note-pane")
     }
 }

@@ -135,6 +135,7 @@ struct SecondaryNotePaneView: View {
         .onDisappear {
             handlePaneDisappear()
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-secondary-note-pane")
     }
 

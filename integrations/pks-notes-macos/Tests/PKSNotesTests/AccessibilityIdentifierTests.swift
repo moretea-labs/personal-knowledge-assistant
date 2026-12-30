@@ -42,6 +42,19 @@ final class AccessibilityIdentifierTests: XCTestCase {
             ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-relationships-scroll"),
             ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-auxiliary-list-panel"),
             ("Sources/PKSNotes/PKSNotesApp.swift", "pks-markdown-edit-pane"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "pks-note-row-\\(row.item.name)"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "pks-dual-primary-note-pane"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "pks-pdf-pane"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "pks-markdown-read-pane"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "pks-mind-map-source-pane"),
+            ("Sources/PKSNotes/Chrome/StudyNotePaneView.swift", "pks-study-note-pane"),
+            ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-inspector-dual-pane-source-bar"),
+            ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-outline-list"),
+            ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-pdf-annotations-list"),
+            ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-pdf-inspector-outline-list"),
+            ("Sources/PKSNotes/PDFReaderFeedbackOverlays.swift", "pks-pdf-cited-regions-list"),
+            ("Sources/PKSNotes/Session/SecondaryNotePaneView.swift", "pks-secondary-note-pane"),
+            ("Sources/PKSNotes/Session/SecondaryWorkspacePaneView.swift", "pks-secondary-workspace-pane"),
         ]
         for contract in contracts {
             let source = try String(contentsOf: packageRoot.appendingPathComponent(contract.file), encoding: .utf8)
@@ -75,7 +88,7 @@ final class AccessibilityIdentifierTests: XCTestCase {
         )
         let snippet = lines[navIndex..<min(lines.count, navIndex + 16)].joined(separator: "\n")
         XCTAssertTrue(
-            snippet.contains("maxWidth: 300"),
+            snippet.contains("maxWidth: 220"),
             "documentTitleToolbar must cap maxWidth inside .navigation ToolbarItem so narrow windows (920-960pt) keep core .primaryAction controls visible"
         )
         XCTAssertFalse(
@@ -105,8 +118,8 @@ final class AccessibilityIdentifierTests: XCTestCase {
             "documentTitleToolbar must not force a fixed width inside .navigation ToolbarItem"
         )
         XCTAssertTrue(
-            titleBody.contains(".frame(minWidth: 0, maxWidth: 300, alignment: .leading)"),
-            "documentTitleToolbar must keep its inner container flexible and capped at 300pt so copy buttons stay inside .navigation bounds"
+            titleBody.contains(".frame(minWidth: 0, maxWidth: 220, alignment: .leading)"),
+            "documentTitleToolbar must keep its inner container flexible and capped at 220pt so copy buttons stay inside .navigation bounds"
         )
     }
 }
