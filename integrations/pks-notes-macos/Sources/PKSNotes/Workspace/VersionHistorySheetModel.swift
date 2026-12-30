@@ -14,7 +14,7 @@ enum MacVersionHistoryCoordinator {
     ) async -> Bool {
         let stdDoc = documentURL.standardizedFileURL
         let stdRoot = expectedRoot.standardizedFileURL
-        guard model.root?.standardizedFileURL == stdRoot,
+        guard LeafspanWorkspacePathUtilities.isSamePath(model.root, stdRoot),
               WorkspaceFiles.contains(stdDoc, in: stdRoot) else {
             return false
         }
@@ -43,7 +43,7 @@ enum MacVersionHistoryCoordinator {
     ) async {
         let target = url.standardizedFileURL
         let stdRoot = expectedRoot.standardizedFileURL
-        guard model.root?.standardizedFileURL == stdRoot else { return }
+        guard LeafspanWorkspacePathUtilities.isSamePath(model.root, stdRoot) else { return }
 
         LeafspanWorkspaceSearchCache.shared.invalidate(path: target.path)
         model.reloadUnmodifiedNoteIfOpen(at: target, forceIfDirty: false)
@@ -54,7 +54,7 @@ enum MacVersionHistoryCoordinator {
                 at: target,
                 readingMode: session.readingMode
             ),
-               model.root?.standardizedFileURL == stdRoot,
+               LeafspanWorkspacePathUtilities.isSamePath(model.root, stdRoot),
                session.fileURL?.standardizedFileURL == target,
                !session.isDirty {
                 session.reset(
@@ -76,7 +76,7 @@ enum MacVersionHistoryCoordinator {
         model: NotesModel
     ) {
         let stdRoot = expectedRoot.standardizedFileURL
-        guard model.root?.standardizedFileURL == stdRoot,
+        guard LeafspanWorkspacePathUtilities.isSamePath(model.root, stdRoot),
               WorkspaceFiles.contains(destURL.standardizedFileURL, in: stdRoot) else {
             return
         }

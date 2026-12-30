@@ -2316,7 +2316,7 @@ struct NotesWindow: View {
                     }.value
                 }
                 guard !Task.isCancelled,
-                      model.root?.standardizedFileURL == expectedRoot else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(model.root, expectedRoot) else { return }
                 if await finishMindMapImport(
                     markdown: imported.markdown,
                     name: sourceName,
@@ -2330,7 +2330,7 @@ struct NotesWindow: View {
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled,
-                      model.root?.standardizedFileURL == expectedRoot else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(model.root, expectedRoot) else { return }
                 model.message = error.localizedDescription
             }
         }
@@ -2361,7 +2361,7 @@ struct NotesWindow: View {
                     }.value
                 }
                 guard !Task.isCancelled,
-                      model.root?.standardizedFileURL == expectedRoot else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(model.root, expectedRoot) else { return }
                 if await finishMindMapImport(
                     markdown: imported.markdown,
                     name: sourceName,
@@ -2376,7 +2376,7 @@ struct NotesWindow: View {
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled,
-                      model.root?.standardizedFileURL == expectedRoot else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(model.root, expectedRoot) else { return }
                 model.message = error.localizedDescription
             }
         }
@@ -2403,7 +2403,7 @@ struct NotesWindow: View {
                     }.value
                 }
                 guard !Task.isCancelled,
-                      model.root?.standardizedFileURL == expectedRoot else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(model.root, expectedRoot) else { return }
                 _ = await finishMindMapImport(
                     markdown: markdown,
                     name: sourceName,
@@ -2412,7 +2412,7 @@ struct NotesWindow: View {
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled,
-                      model.root?.standardizedFileURL == expectedRoot else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(model.root, expectedRoot) else { return }
                 model.message = error.localizedDescription
             }
         }
@@ -6249,7 +6249,7 @@ struct NotesWindow: View {
         panel.allowsMultipleSelection = false
         panel.directoryURL = item.deletingLastPathComponent()
         guard panel.runModal() == .OK, let folder = panel.url else { return }
-        guard WorkspaceFiles.contains(folder, in: root) || folder.standardizedFileURL == root.standardizedFileURL else {
+        guard WorkspaceFiles.contains(folder, in: root) || LeafspanWorkspacePathUtilities.isSamePath(folder, root) else {
             model.message = language.text("Choose a destination inside the current workspace.")
             return
         }
@@ -7951,7 +7951,7 @@ struct NotesWindow: View {
             pdf: targetPDF, root: root, controller: pdfReaderController,
             annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems,
             preserveExistingCitedRegions: preserveExistingCitedRegions
-        ) { model.previewPDF?.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root }
+        ) { model.previewPDF?.standardizedFileURL == targetPDF && LeafspanWorkspacePathUtilities.isSamePath(model.root, root) }
     }
 
     @MainActor
@@ -7964,7 +7964,7 @@ struct NotesWindow: View {
             pdf: targetPDF, root: root, controller: secondaryPDFReaderController,
             annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems,
             preserveExistingCitedRegions: preserveExistingCitedRegions
-        ) { if case .pdf(let current) = secondaryPane { return current.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root }; return false }
+        ) { if case .pdf(let current) = secondaryPane { return current.standardizedFileURL == targetPDF && LeafspanWorkspacePathUtilities.isSamePath(model.root, root) }; return false }
     }
 
     @MainActor
@@ -8033,7 +8033,7 @@ struct NotesWindow: View {
                     language: studyLanguage
                 )
             }.value
-            guard !Task.isCancelled, model.root?.standardizedFileURL == root.standardizedFileURL else { return }
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(model.root, root) else { return }
             guard case .success(let candidate) = result else {
                 if case .failure(let failure) = result {
                     model.message = language.text(failure.message)

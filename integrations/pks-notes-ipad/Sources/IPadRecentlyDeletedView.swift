@@ -4,7 +4,7 @@ import SwiftUI
 enum IPadRecentlyDeletedActionPolicy {
     static func isWorkspaceActive(currentRoot: URL?, expectedRoot: URL?) -> Bool {
         guard let expectedRoot else { return false }
-        return currentRoot?.standardizedFileURL == expectedRoot.standardizedFileURL
+        return LeafspanWorkspacePathUtilities.isSamePath(currentRoot, expectedRoot)
     }
 
     static func canStartMutation(

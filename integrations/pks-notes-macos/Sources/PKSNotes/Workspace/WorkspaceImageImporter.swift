@@ -127,7 +127,7 @@ struct WorkspaceImageImporter {
         host: Host
     ) async -> String? {
         guard let stored else { return nil }
-        guard host.root()?.standardizedFileURL == expectedRoot,
+        guard LeafspanWorkspacePathUtilities.isSamePath(host.root(), expectedRoot),
               (!requireSelectedMatch || host.selected()?.standardizedFileURL == expectedNote) else {
             let orphan = stored.fileURL
             await Task.detached(priority: .utility) {

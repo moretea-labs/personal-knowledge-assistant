@@ -307,14 +307,14 @@ struct IPadShortNotesFeedView: View {
                         let count = try await Task.detached(priority: .userInitiated) {
                             try IPadShortNoteService.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
                         }.value
-                        guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+                        guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                         if count > 0 {
                             showsLegacyMigrationBanner = false
                             workspace.refresh()
                             onShowToast(String(format: String(localized: "Migrated %d short notes"), count))
                         }
                     } catch {
-                        guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+                        guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                         workspace.errorMessage = error.localizedDescription
                     }
                 }
@@ -346,7 +346,7 @@ struct IPadShortNotesFeedView: View {
                     let result = await Task.detached(priority: .userInitiated) {
                         LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: folder)
                     }.value
-                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+                    guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                     workspace.refresh()
                     if let firstError = result.failedItems.first?.message {
                         workspace.errorMessage = firstError
@@ -470,7 +470,7 @@ struct IPadShortNotesFeedView: View {
                 if let errorMessage, !errorMessage.isEmpty { onShowToast(errorMessage) }
             }
         ) {
-            guard workspace.root?.standardizedFileURL == expectedRoot,
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                   mutationGate.beginItemMutation(doc.url) else { return }
             action(expectedRoot)
         }
@@ -482,14 +482,14 @@ struct IPadShortNotesFeedView: View {
                 defer { mutationGate.endItemMutation(doc.url) }
                 do {
                     let pinned = try await IPadShortNoteService.togglePinSerialized(at: doc.url)
-                    guard workspace.root?.standardizedFileURL == expectedRoot,
+                    guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                           !appLock.isNoteContentProtected(doc.url) else { return }
                     workspace.refreshShortNotes()
                     onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard workspace.root?.standardizedFileURL == expectedRoot,
+                    guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                           !appLock.isNoteContentProtected(doc.url) else { return }
                     workspace.errorMessage = error.localizedDescription
                 }
@@ -510,7 +510,7 @@ struct IPadShortNotesFeedView: View {
                     appLock: appLock,
                     wasOneShotAuthorized: wasProtected,
                     authorizedEpoch: authorizedEpoch
-                ), workspace.root?.standardizedFileURL == expectedRoot else { return }
+                ), LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                 mergeSelection.remove(doc.url.standardizedFileURL)
                 guard !appLock.isNoteContentProtected(doc.url),
                       !appLock.isNoteContentProtected(promotedDoc.url) else { return }
@@ -756,12 +756,12 @@ struct IPadShortNotesFeedView: View {
             forDocuments: selectedDocs,
             batchReason: String(localized: "Unlock Leafspan to view your notes."),
             onDenied: { errorMessage in
-                guard workspace.root?.standardizedFileURL == rootStd,
+                guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, rootStd),
                       let errorMessage, !errorMessage.isEmpty else { return }
                 workspace.errorMessage = errorMessage
             }
         ) {
-            guard workspace.root?.standardizedFileURL == rootStd,
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, rootStd),
                   mutationGate.beginMerge() else { return }
             let title = String(localized: "Short Notes Synthesis")
             Task {
@@ -774,7 +774,7 @@ struct IPadShortNotesFeedView: View {
                         workspace: workspace,
                         appLock: appLock
                     )
-                    guard workspace.root?.standardizedFileURL == rootStd else { return }
+                    guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, rootStd) else { return }
                     let mergedDoc = LeafspanDocument(url: outcome.url, kind: .markdown, modifiedAt: Date())
                     isSelectingForMerge = false
                     mergeSelection.removeAll()
@@ -785,7 +785,7 @@ struct IPadShortNotesFeedView: View {
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard workspace.root?.standardizedFileURL == rootStd else { return }
+                    guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, rootStd) else { return }
                     workspace.errorMessage = error.localizedDescription
                 }
             }

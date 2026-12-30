@@ -399,7 +399,7 @@ enum IPadHandwrittenOCRActionHelper {
         let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty,
               !appLock.isNoteContentProtected(sourceURL),
-              workspace.root?.standardizedFileURL == expectedRoot?.standardizedFileURL else {
+              LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
             return .skipped
         }
         let baseName = sourceURL.deletingPathExtension().lastPathComponent

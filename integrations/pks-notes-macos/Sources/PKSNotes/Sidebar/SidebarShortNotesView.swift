@@ -171,7 +171,7 @@ struct SidebarShortNotesView: View {
                 }.value
                 guard !Task.isCancelled,
                       shouldReload,
-                      root?.standardizedFileURL == activeRoot.standardizedFileURL else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(root, activeRoot) else { return }
                 reloadNonce &+= 1
             }
         }

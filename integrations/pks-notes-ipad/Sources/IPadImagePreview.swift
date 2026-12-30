@@ -339,7 +339,7 @@ struct LocalImagePreview: View {
                 return (image, evicted)
             }.value
             guard !Task.isCancelled, !isContentProtected,
-                  workspace.root?.standardizedFileURL == expectedRoot else { return }
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
             if let decoded {
                 loadedImage = decoded
             } else {

@@ -868,14 +868,14 @@ enum IPadPDFStudyNoteActionSupport {
         performWithOneShotNoteAuthorization(at: digestURL, appLock: appLock, reason: reason) {
             guard !appLock.isLocked,
                   appLock.protectionEpoch == expectedEpoch,
-                  workspace.root?.standardizedFileURL == expectedRoot,
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                   sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true else { return }
             spawnedTask = Task { @MainActor in
                 guard await writeDigestMarkdownSafely(markdown, to: digestURL) else {
                     if !Task.isCancelled,
                        !appLock.isLocked,
                        appLock.protectionEpoch == expectedEpoch,
-                       workspace.root?.standardizedFileURL == expectedRoot,
+                       LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                        sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true {
                         annotations.showStatus(String(localized: "Unable to export study digest."))
                     }
@@ -884,7 +884,7 @@ enum IPadPDFStudyNoteActionSupport {
                 if let sourcePDFURL {
                     appLock.inheritLockIfSourceLocked(sourceURL: sourcePDFURL, destinationURL: digestURL)
                 }
-                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+                guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                 workspace.refresh()
                 guard !appLock.isLocked,
                       sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true,
@@ -919,7 +919,7 @@ enum IPadPDFStudyNoteActionSupport {
             if !existedBefore {
                 appLock.inheritLockIfSourceLocked(sourceURL: pdfURL, destinationURL: noteURL)
             }
-            guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return nil }
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return nil }
             if workspace.document(at: noteURL) == nil {
                 workspace.registerCreatedDocument(at: noteURL, kind: kind, selectImmediately: false)
             }
@@ -932,7 +932,7 @@ enum IPadPDFStudyNoteActionSupport {
             return noteURL
         } catch {
             if !Task.isCancelled,
-               workspace.root?.standardizedFileURL == expectedRoot,
+               LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                !appLock.isLocked,
                !appLock.isNoteContentProtected(pdfURL) {
                 onError(error.localizedDescription)

@@ -185,7 +185,7 @@ enum IPadMarkdownPreviewActionRouter {
             ) {
                 appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: created.url)
                 guard !Task.isCancelled,
-                      workspace.root?.standardizedFileURL == expectedRoot,
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                       !(appLock?.isLocked ?? false),
                       !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
                     return
@@ -226,7 +226,7 @@ enum IPadMarkdownPreviewActionRouter {
                     appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: created.url)
                 }
                 guard !Task.isCancelled,
-                      workspace.root?.standardizedFileURL == expectedRoot,
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                       !(appLock?.isLocked ?? false),
                       sourceURL.map({ appLock?.isNoteContentProtected($0) != true }) ?? true else {
                     return
@@ -274,7 +274,7 @@ enum IPadMarkdownPreviewActionRouter {
                     appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: result.document.url)
                 }
                 guard !Task.isCancelled,
-                      workspace.root?.standardizedFileURL == expectedRoot else {
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
                     return
                 }
                 if workspace.document(withID: result.document.id) == nil {
@@ -307,7 +307,7 @@ enum IPadMarkdownPreviewActionRouter {
                 }
             } catch {
                 guard !Task.isCancelled,
-                      workspace.root?.standardizedFileURL == expectedRoot,
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                       !(appLock?.isLocked ?? false),
                       !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
                     return

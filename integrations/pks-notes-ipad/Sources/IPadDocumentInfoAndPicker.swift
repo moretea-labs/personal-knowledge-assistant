@@ -50,7 +50,7 @@ struct IPadDocumentInfoView: View {
                     document: document,
                     workspaceRoot: root,
                     onRestored: { message in
-                        guard workspace.root?.standardizedFileURL == root.standardizedFileURL else { return }
+                        guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, root) else { return }
                         versionHistoryBanner = message
                         metadataReloadToken &+= 1
                         workspace.refresh(selecting: workspace.selectedDocument?.url)
@@ -83,7 +83,7 @@ struct IPadDocumentInfoView: View {
             )
             guard !Task.isCancelled,
                   !isContentProtected,
-                  workspace.root?.standardizedFileURL == expectedRoot else { return }
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
             sizeText = meta.0
             modifiedText = meta.1
             extraMetrics = meta.2
@@ -94,7 +94,7 @@ struct IPadDocumentInfoView: View {
             let resolvedOutlinks = await loadedOutlinks
             guard !Task.isCancelled,
                   !isContentProtected,
-                  workspace.root?.standardizedFileURL == expectedRoot else { return }
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
             backlinks = resolvedBacklinks
             outlinks = resolvedOutlinks
             isLoadingBacklinks = false
@@ -105,7 +105,7 @@ struct IPadDocumentInfoView: View {
         }
         .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
             if let root = workspaceRoot,
-               workspace.root?.standardizedFileURL != root.standardizedFileURL {
+               !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, root) {
                 showVersionHistory = false
                 versionHistoryBanner = nil
             }

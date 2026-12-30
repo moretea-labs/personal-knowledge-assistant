@@ -184,15 +184,11 @@ struct FlowchartAndLinkageInsertMenuSection: View {
 
 enum FlowchartAsyncCreationGuard {
     static func isSameWorkspace(currentRoot: URL?, expectedRoot: URL) -> Bool {
-        guard let currentRoot else { return false }
-        return currentRoot.standardizedFileURL.resolvingSymlinksInPath()
-            == expectedRoot.standardizedFileURL.resolvingSymlinksInPath()
+        LeafspanWorkspacePathUtilities.isSamePath(currentRoot, expectedRoot, resolveSymlinks: true)
     }
 
     static func isSameNote(currentSelected: URL?, expectedSelected: URL?) -> Bool {
-        guard let expectedSelected else { return currentSelected == nil }
-        return currentSelected?.standardizedFileURL.resolvingSymlinksInPath()
-            == expectedSelected.standardizedFileURL.resolvingSymlinksInPath()
+        LeafspanWorkspacePathUtilities.isSamePath(currentSelected, expectedSelected, resolveSymlinks: true)
     }
 }
 

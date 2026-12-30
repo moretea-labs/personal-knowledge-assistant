@@ -668,7 +668,7 @@ struct IPadSettingsView: View {
         if workspace.storageInventory == nil {
             await workspace.refreshStorageInventory()
         }
-        guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
         let snapshot = workspace.storageInventory ?? LeafspanStorageInventorySnapshot(
             canonicalDocumentsBytes: 0,
             canonicalDocumentCount: 0,

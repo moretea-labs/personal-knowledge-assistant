@@ -10,7 +10,7 @@ enum IPadLibraryLockTogglePolicy {
     ) async {
         let expectedRoot = workspace.root?.standardizedFileURL
         let ok = await appLock.toggleNoteLock(for: item.url, title: item.name)
-        guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
         if !ok, let errorMessage = appLock.lastErrorMessage, !errorMessage.isEmpty {
             workspace.errorMessage = errorMessage
         }
@@ -208,7 +208,7 @@ struct IPadLibraryDocumentContextMenu: View {
                 }
             }
         ) {
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
             action(expectedRoot)
         }
     }

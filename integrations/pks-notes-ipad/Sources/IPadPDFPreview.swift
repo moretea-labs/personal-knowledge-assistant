@@ -561,7 +561,7 @@ struct PDFFilePreview: View {
         guard let noteURL = studyNoteURL, let pageReference else { copyPageReference(); return }
         let expectedRoot = workspace.root?.standardizedFileURL
         IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
-            guard workspace.root?.standardizedFileURL == expectedRoot,
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                   !appLock.isNoteContentProtected(noteURL) else { return }
             setStudyNoteVisible(true)
             studyPane = .companion
@@ -584,7 +584,7 @@ struct PDFFilePreview: View {
         IPadPDFStudyNoteActionSupport.performRegionExcerptCapture(
             image: image, pageNumber: pageNumber, pdfURL: url, workspaceRoot: workspaceRoot,
             studyNoteURL: studyNoteURL, appLock: appLock,
-            isSameWorkspace: { workspace.root?.standardizedFileURL == expectedRoot },
+            isSameWorkspace: { LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) },
             ensureStudyNote: { await ensureStudyNoteAsync() },
             onInserted: { md, noteURL in
                 setStudyNoteVisible(true); studyPane = .companion; enqueueStudyNoteInsertion(md)
@@ -617,7 +617,7 @@ struct PDFFilePreview: View {
         switch target {
         case .handwritten(let noteURL), .markdown(let noteURL):
             IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
-                guard workspace.root?.standardizedFileURL == expectedRoot,
+                guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                       !appLock.isNoteContentProtected(noteURL) else { return }
                 if !showsStudyNote {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) }
@@ -635,7 +635,7 @@ struct PDFFilePreview: View {
             studyNoteURL = nil
             IPadPDFStudyNoteActionSupport.performCreatedStudyNoteInsertion(
                 appLock: appLock,
-                isSameWorkspace: { workspace.root?.standardizedFileURL == expectedRoot },
+                isSameWorkspace: { LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) },
                 ensureStudyNote: { await ensureStudyNoteAsync() },
                 onInsert: { noteURL in
                     setStudyNoteVisible(true); studyPane = .companion; enqueueStudyNoteInsertion(content)

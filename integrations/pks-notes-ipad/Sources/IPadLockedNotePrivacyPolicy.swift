@@ -420,7 +420,7 @@ enum IPadLockedNotePrivacyPolicy {
     ) -> Bool {
         guard !isAppLocked,
               fileExists,
-              currentRoot?.standardizedFileURL == expectedRoot?.standardizedFileURL,
+              LeafspanWorkspacePathUtilities.isSamePath(currentRoot, expectedRoot),
               currentProtectionEpoch == expectedProtectionEpoch else {
             return false
         }
@@ -449,7 +449,7 @@ enum IPadLockedNotePrivacyPolicy {
                 }
             }
         ) {
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
             Task { @MainActor in
                 await flushPendingEdits(document)
                 guard canShareAfterFlush(

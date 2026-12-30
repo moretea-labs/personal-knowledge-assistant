@@ -260,7 +260,7 @@ enum IPadShortNoteService {
         IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: mergedURL)
         appLock.inheritLockIfAnySourceLocked(sourceURLs: urls, destinationURL: mergedURL)
         try Task.checkCancellation()
-        guard workspace.root?.standardizedFileURL == rootStd else {
+        guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, rootStd) else {
             throw CancellationError()
         }
         workspace.registerCreatedDocument(at: mergedURL, kind: .markdown, selectImmediately: false)
@@ -845,7 +845,7 @@ enum IPadShortNotePromoteCoordinator {
                 return wasOneShotAuthorized || !appLock.isNoteContentProtected(document.url)
             }()
             guard !Task.isCancelled,
-                  workspace.root?.standardizedFileURL == expectedRoot,
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                   isProtectionAllowed else {
                 return nil
             }
@@ -860,7 +860,7 @@ enum IPadShortNotePromoteCoordinator {
                 isSourceLocked: isSourceLocked
             )
             let newURL = report.url
-            guard workspace.root?.standardizedFileURL == expectedRoot else {
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
                 reconcileStalePromoteLocation(
                     from: document.url,
                     to: newURL,
@@ -889,7 +889,7 @@ enum IPadShortNotePromoteCoordinator {
         } catch is CancellationError {
             return nil
         } catch {
-            if workspace.root?.standardizedFileURL == expectedRoot,
+            if LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                !(appLock?.isNoteContentProtected(document.url) ?? false) {
                 workspace.setErrorMessage(error)
             }

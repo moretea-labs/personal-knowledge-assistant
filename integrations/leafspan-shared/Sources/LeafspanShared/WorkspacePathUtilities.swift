@@ -23,6 +23,19 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         return candidates
     }
 
+    /// Returns true when both URLs resolve to the same standardized POSIX path,
+    /// ignoring trailing-slash differences between directory and non-directory URLs.
+    public static func isSamePath(_ lhs: URL?, _ rhs: URL?, resolveSymlinks: Bool = false) -> Bool {
+        guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+        let lhsPath = resolveSymlinks
+            ? lhs.standardizedFileURL.resolvingSymlinksInPath().path
+            : lhs.standardizedFileURL.path
+        let rhsPath = resolveSymlinks
+            ? rhs.standardizedFileURL.resolvingSymlinksInPath().path
+            : rhs.standardizedFileURL.path
+        return lhsPath == rhsPath
+    }
+
     public static func isContained(_ url: URL, in root: URL) -> Bool {
         if case .success = LeafspanPathSecurity.validateContainedURL(url, in: root, allowSymlinks: false) {
             return true

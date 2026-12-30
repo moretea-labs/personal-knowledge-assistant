@@ -172,11 +172,11 @@ struct IPadLibraryHubView: View {
                     body: trimmed, title: "", tags: [],
                     targetDirectory: targetDir, workspaceRoot: root, source: "voice-hold"
                 )
-                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+                guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                 workspace.refresh()
                 showShelfToast(String(localized: "Saved Voice Note"))
             } catch {
-                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+                guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                 workspace.errorMessage = error.localizedDescription
             }
         }
@@ -199,12 +199,12 @@ struct IPadLibraryHubView: View {
                     body: trimmedBody, title: title, tags: tags,
                     targetDirectory: targetDir, workspaceRoot: root, source: source
                 )
-                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+                guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                 let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
                 workspace.refresh(selecting: openAfterSave ? result.url : nil)
                 if openAfterSave { onOpenDocument(doc) } else { showShelfToast(result.isShortNote ? String(localized: "Saved Short Note") : String(localized: "Saved Note")) }
             } catch {
-                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+                guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
                 workspace.errorMessage = error.localizedDescription
             }
         }
@@ -387,7 +387,7 @@ struct IPadLibraryHubView: View {
                 authorizedOneShotEpoch: target.oneShotAuthorizationEpoch,
                 onSaved: { _ in
                     IPadMarkdownMemoryCache.shared.invalidate(url: target.document.url)
-                    guard workspace.root?.standardizedFileURL == target.expectedRoot else { return }
+                    guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, target.expectedRoot) else { return }
                     workspace.refresh()
                     showShelfToast(String(localized: "Tags updated"))
                 }

@@ -364,7 +364,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                             protectedPaths: appLock.contentProtectedNotePaths
                         ) else { return }
                         if let expectedRoot = pageManagerOriginRoot ?? workspaceRoot?.standardizedFileURL,
-                           workspace.root?.standardizedFileURL != expectedRoot {
+                           !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                             return
                         }
                         NotificationCenter.default.post(name: .leafspanPDFInkFlushRequested, object: nil)

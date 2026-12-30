@@ -269,7 +269,7 @@ struct LeafspanIPadRootView: View {
             onCreateStarterGuide: { parentURL in
                 guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
                 Task {
-                    guard workspace.root?.standardizedFileURL == expectedRoot, !appLock.isLocked else { return }
+                    guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot), !appLock.isLocked else { return }
                     _ = await workspace.createStarterGuide(inDirectory: parentURL)
                 }
             },

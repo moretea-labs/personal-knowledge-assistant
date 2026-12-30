@@ -306,7 +306,7 @@ enum IPadExternalMindMapImportPolicy {
             throw CocoaError(.fileReadNoPermission)
         }
         let resolvedExpectedRoot = (expectedRoot ?? workspace.root)?.standardizedFileURL
-        guard workspace.root?.standardizedFileURL == resolvedExpectedRoot else {
+        guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, resolvedExpectedRoot) else {
             throw CancellationError()
         }
         let workspaceRoot = resolvedExpectedRoot
@@ -315,7 +315,7 @@ enum IPadExternalMindMapImportPolicy {
         var lastError: Error?
         for _ in 0..<8 {
             guard !Task.isCancelled, !appLock.isLocked, !appLock.isNoteContentProtected(sourceURL),
-                  workspace.root?.standardizedFileURL == resolvedExpectedRoot else {
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, resolvedExpectedRoot) else {
                 throw CancellationError()
             }
             let candidate = IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: sourceURL)
@@ -343,7 +343,7 @@ enum IPadExternalMindMapImportPolicy {
 
         IPadExternalMindMapImportDraftCache.shared.clear(for: sourceURL)
         appLock.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: destination)
-        guard workspace.root?.standardizedFileURL == resolvedExpectedRoot else {
+        guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, resolvedExpectedRoot) else {
             if Task.isCancelled {
                 throw CancellationError()
             }
@@ -677,7 +677,7 @@ struct ExternalMindMapImportView: View {
         for tick in 0..<(maxWaitSeconds * 2) {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, !downloadCancelledByUser, !appLock.isNoteContentProtected(url),
-                  workspace.root?.standardizedFileURL == expectedRoot else {
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
                 isDownloadingCloud = false
                 if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
                 return
@@ -698,7 +698,7 @@ struct ExternalMindMapImportView: View {
                         try IPadExternalMindMapImportLoader.loadDocument(from: targetURL)
                     }.value
                     guard !Task.isCancelled, !appLock.isNoteContentProtected(url),
-                          workspace.root?.standardizedFileURL == expectedRoot else {
+                          LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
                         if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
                         return
                     }
@@ -709,7 +709,7 @@ struct ExternalMindMapImportView: View {
                     return
                 } catch {
                     guard !Task.isCancelled, !appLock.isNoteContentProtected(url),
-                          workspace.root?.standardizedFileURL == expectedRoot else {
+                          LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
                         if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
                         return
                     }
@@ -752,7 +752,7 @@ struct ExternalMindMapImportView: View {
                     expectedRoot: expectedRoot
                 )
                 guard !Task.isCancelled,
-                      workspace.root?.standardizedFileURL == expectedRoot else {
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
                     return
                 }
                 if !appLock.isNoteContentProtected(destination),
@@ -766,7 +766,7 @@ struct ExternalMindMapImportView: View {
             } catch {
                 guard !Task.isCancelled,
                       !appLock.isNoteContentProtected(sourceURL),
-                      workspace.root?.standardizedFileURL == expectedRoot else {
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
                     return
                 }
                 importError = error.localizedDescription

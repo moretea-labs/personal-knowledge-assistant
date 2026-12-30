@@ -488,7 +488,7 @@ struct IPadMarkdownV14SheetsModifier: ViewModifier {
                     expectedRoot: expectedRoot,
                     suggestedWorkspaceTags: workspace.tagIndex.tags.map(\.name),
                     onSaved: { _ in
-                        guard workspace.root?.standardizedFileURL == expectedRoot?.standardizedFileURL else {
+                        guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
                             return
                         }
                         onTagsSaved()

@@ -122,7 +122,7 @@ enum IPadWorkspaceDocumentFactory {
         guard document.kind != .folder else { return nil }
         let expectedRoot = workspace.root?.standardizedFileURL
         await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: document)
-        guard workspace.root?.standardizedFileURL == expectedRoot else { return nil }
+        guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return nil }
         let sourceURL = document.url
         let destination = LeafspanWorkspacePathUtilities.uniqueDuplicateURL(
             for: sourceURL,
@@ -138,12 +138,12 @@ enum IPadWorkspaceDocumentFactory {
                 )
             }.value
             appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: destination)
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return nil }
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return nil }
             workspace.registerCreatedDocument(at: destination, kind: document.kind, selectImmediately: false)
             return workspace.document(at: destination)
                 ?? LeafspanDocument(url: destination, kind: document.kind, modifiedAt: Date())
         } catch {
-            if workspace.root?.standardizedFileURL == expectedRoot {
+            if LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                 workspace.errorMessage = error.localizedDescription
             }
             return nil

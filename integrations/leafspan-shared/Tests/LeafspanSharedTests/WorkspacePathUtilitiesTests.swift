@@ -3,6 +3,30 @@ import XCTest
 @testable import LeafspanShared
 
 final class WorkspacePathUtilitiesTests: XCTestCase {
+    func testIsSamePathIgnoresTrailingSlashAndHandlesOptionalsAndSymlinks() throws {
+        let dirWithSlash = URL(fileURLWithPath: "/virtual/leafspan-root", isDirectory: true)
+        let dirWithoutSlash = URL(fileURLWithPath: "/virtual/leafspan-root", isDirectory: false)
+        let other = URL(fileURLWithPath: "/virtual/leafspan-other", isDirectory: true)
+
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isSamePath(dirWithSlash, dirWithoutSlash))
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isSamePath(dirWithSlash, other))
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isSamePath(nil, nil))
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isSamePath(dirWithSlash, nil))
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isSamePath(nil, dirWithoutSlash))
+
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("LeafspanSamePath-\(UUID().uuidString)", isDirectory: true)
+        let realDir = tmp.appendingPathComponent("real", isDirectory: true)
+        let linkDir = tmp.appendingPathComponent("link", isDirectory: true)
+        try fm.createDirectory(at: realDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        try fm.createSymbolicLink(at: linkDir, withDestinationURL: realDir)
+        let linkNoSlash = URL(fileURLWithPath: linkDir.path, isDirectory: false)
+
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isSamePath(realDir, linkNoSlash))
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isSamePath(realDir, linkNoSlash, resolveSymlinks: true))
+    }
+
     func testRelativeLocatorAndDescendantHandleNilAndSameFolder() {
         let root = URL(fileURLWithPath: "/virtual/leafspan-root", isDirectory: true)
         let sibling = URL(fileURLWithPath: "/virtual/leafspan-root-other/note.md")

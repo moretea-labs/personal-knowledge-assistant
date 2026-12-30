@@ -162,7 +162,7 @@ struct IPadCloudConflictListView: View {
             Task { @MainActor in
                 guard await appLock.unlockNote(at: protectedURL, title: title) else { return }
                 guard !Task.isCancelled,
-                      workspace.root?.standardizedFileURL == expectedRoot,
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                       IPadLockedNotePrivacyPolicy.conflictProtectedURL(
                           item,
                           protectedPaths: appLock.contentProtectedNotePaths
@@ -614,8 +614,8 @@ struct IPadCloudConflictDetailSheet: View {
             copyURL: copyURL,
             targetOriginalURL: originalTarget
         )
-        guard !Task.isCancelled, !isContentProtected, workspace.root?.standardizedFileURL == expectedRoot else {
-            if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+        guard !Task.isCancelled, !isContentProtected, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
+            if isContentProtected || !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                 clearLoadedDiffState()
             } else {
                 isLoading = false
@@ -625,8 +625,8 @@ struct IPadCloudConflictDetailSheet: View {
         let payload = await Task.detached(priority: .userInitiated) {
             LeafspanCloudConflictDetector.loadDiff(for: targetItem)
         }.value
-        guard !Task.isCancelled, !isContentProtected, workspace.root?.standardizedFileURL == expectedRoot else {
-            if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+        guard !Task.isCancelled, !isContentProtected, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
+            if isContentProtected || !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                 clearLoadedDiffState()
             } else {
                 isLoading = false
@@ -674,8 +674,8 @@ struct IPadCloudConflictDetailSheet: View {
                 guard generation == actionGeneration,
                       !Task.isCancelled,
                       !isContentProtected,
-                      workspace.root?.standardizedFileURL == expectedRoot else {
-                    if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
+                    if isContentProtected || !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                         clearLoadedDiffState()
                     }
                     return
@@ -689,7 +689,7 @@ struct IPadCloudConflictDetailSheet: View {
                 await loadDiff()
             } catch {
                 guard generation == actionGeneration else { return }
-                if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                if isContentProtected || !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                     clearLoadedDiffState()
                 } else if !Task.isCancelled {
                     errorMessage = error.localizedDescription
@@ -716,8 +716,8 @@ struct IPadCloudConflictDetailSheet: View {
             guard generation == actionGeneration,
                   !Task.isCancelled,
                   !isContentProtected,
-                  workspace.root?.standardizedFileURL == expectedRoot else {
-                if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
+                if isContentProtected || !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                     clearLoadedDiffState()
                 } else if generation == actionGeneration {
                     isLoading = false
@@ -768,14 +768,14 @@ struct IPadCloudConflictDetailSheet: View {
                         !Task.isCancelled
                             && generation == actionGeneration
                             && !isContentProtected
-                            && workspace.root?.standardizedFileURL == expectedRoot
+                            && LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot)
                     }
                 )
                 guard generation == actionGeneration,
                       !Task.isCancelled,
                       !isContentProtected,
-                      workspace.root?.standardizedFileURL == expectedRoot else {
-                    if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                      LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else {
+                    if isContentProtected || !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                         clearLoadedDiffState()
                     }
                     return
@@ -793,12 +793,12 @@ struct IPadCloudConflictDetailSheet: View {
                 dismiss()
             } catch IPadWorkspaceMaintenanceService.ConflictResolutionError.aborted {
                 guard generation == actionGeneration else { return }
-                if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                if isContentProtected || !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                     clearLoadedDiffState()
                 }
             } catch {
                 guard generation == actionGeneration else { return }
-                if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                if isContentProtected || !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
                     clearLoadedDiffState()
                 } else if !Task.isCancelled {
                     errorMessage = error.localizedDescription

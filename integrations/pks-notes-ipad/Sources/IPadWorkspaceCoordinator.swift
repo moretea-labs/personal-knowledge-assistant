@@ -98,7 +98,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func refreshStorageInventory() async {
         let expectedRoot = root?.standardizedFileURL
         let snapshot = await IPadWorkspaceMaintenanceService.scanStorageInventory(workspaceRoot: root)
-        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return }
         storageInventory = snapshot
     }
 
@@ -106,7 +106,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func clearRebuildableCaches() async -> UInt64 {
         let expectedRoot = root?.standardizedFileURL
         let reclaimed = await IPadWorkspaceMaintenanceService.clearRebuildableCaches(workspaceRoot: root)
-        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return reclaimed }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return reclaimed }
         maintenanceStatus.lastSuccessAt = Date()
         maintenanceStatus.lastErrorSummary = nil
         await refreshStorageInventory()
@@ -116,7 +116,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func refreshCloudConflicts() async {
         let expectedRoot = root?.standardizedFileURL
         let conflicts = await IPadWorkspaceMaintenanceService.scanCloudConflicts(workspaceRoot: root)
-        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return }
         unresolvedCloudConflicts = conflicts
     }
 
@@ -133,13 +133,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             workspaceRoot: root,
             canMutate: { [weak self] in
                 guard let self, !Task.isCancelled else { return false }
-                guard self.root?.standardizedFileURL == expectedRoot else { return false }
+                guard LeafspanWorkspacePathUtilities.isSamePath(self.root, expectedRoot) else { return false }
                 return canMutate?() ?? true
             }
         )
-        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return archivedURL }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return archivedURL }
         await refreshCloudConflicts()
-        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return archivedURL }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return archivedURL }
         reconcileResolvedConflictState(item: item, strategy: strategy, resultURL: archivedURL)
         if archivedURL != nil || strategy != .keepBoth {
             refresh()
@@ -174,7 +174,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func requestCloudDownload(for item: LeafspanCloudConflictItem) async throws -> URL {
         let expectedRoot = root?.standardizedFileURL
         let target = try await IPadWorkspaceMaintenanceService.requestCloudDownload(for: item.url)
-        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return target }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return target }
         await refreshCloudConflicts()
         return target
     }
@@ -187,7 +187,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
         let expectedRoot = root.standardizedFileURL
         let result = await IPadWorkspaceMaintenanceService.verifyIntegrity(workspaceRoot: root)
-        guard !Task.isCancelled, self.root?.standardizedFileURL == expectedRoot else { return }
+        guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(self.root, expectedRoot) else { return }
         unresolvedCloudConflicts = result.conflicts
         maintenanceStatus.deferredCount = result.datalessCount
         maintenanceStatus.lastIntegrityCheckAt = Date()
@@ -241,7 +241,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         scanTask = Task { [weak self] in
             // Phase 1: Instant top-level scan so sidebar populates immediately even in large iCloud vaults.
             let shallowOutcome = await IPadWorkspaceDocumentTree.scanSummary(root: currentRoot, recursive: false, priority: .userInitiated)
-            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
+            guard let self, !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(self.root, currentRoot) else { return }
 
             switch shallowOutcome {
             case .success(let summary):
@@ -400,7 +400,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 lockedNotePaths: lockedPaths,
                 appLockEnabled: appLockEnabled
             )
-            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
+            guard let self, !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(self.root, currentRoot) else { return }
             var changed = false
             if self.shortNoteDocuments != collected.documents {
                 self.shortNoteDocuments = collected.documents
@@ -460,7 +460,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let currentRoot = root else { return }
         Task { [weak self] in
             let result = await IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: currentRoot)
-            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
+            guard let self, !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(self.root, currentRoot) else { return }
             if result.droppedCount > 0 || result.errorMessage != nil {
                 self.errorMessage = IPadShortNoteService.mergedOutboxDropWarning(
                     existingError: self.errorMessage,
@@ -478,7 +478,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let currentRoot = root else { return }
         Task { [weak self] in
             let result = await IPadShareInboxService.drainInboxInBackground(workspaceRoot: currentRoot)
-            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
+            guard let self, !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(self.root, currentRoot) else { return }
             if result.quarantinedCount > 0, self.errorMessage == nil {
                 self.errorMessage = result.lastErrorMessage
                     ?? String(localized: "Some shared items could not be imported and were moved to quarantine.")
@@ -542,7 +542,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             ) else {
                 return
             }
-            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
+            guard let self, !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(self.root, currentRoot) else { return }
             self.searchEntries = result.entries
             self.rawTagIndex = result.tagIndex
             let filteredTagIndex = IPadLockedNotePrivacyPolicy.filterTagIndex(
@@ -1243,7 +1243,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 starterTemplate: starterTemplate,
                 in: dir
             )
-            guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return nil }
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return nil }
             applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
             if selectImmediately {
                 selectedDocument = created
@@ -1251,7 +1251,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return created
         } catch {
-            if !Task.isCancelled, root?.standardizedFileURL == expectedRoot { setErrorMessage(error) }
+            if !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) { setErrorMessage(error) }
             return nil
         }
     }
@@ -1296,13 +1296,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let expectedRoot = root?.standardizedFileURL
         do {
             let guide = try await IPadWorkspaceDocumentFactory.createStarterGuide(in: dir)
-            guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return nil }
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return nil }
             applyLocalInsert(guide.folder)
             selectedDocument = guide.welcome
             refresh(selecting: guide.welcome.url)
             return guide.welcome
         } catch {
-            if !Task.isCancelled, root?.standardizedFileURL == expectedRoot { setErrorMessage(error) }
+            if !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) { setErrorMessage(error) }
             return nil
         }
     }

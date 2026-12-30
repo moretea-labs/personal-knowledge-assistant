@@ -27,7 +27,7 @@ enum IPadFileTagEditorProtectionPolicy {
 
     static func hasSwitchedWorkspace(expectedRoot: URL?, currentRoot: URL?) -> Bool {
         guard let expectedRoot else { return false }
-        return currentRoot?.standardizedFileURL != expectedRoot.standardizedFileURL
+        return !LeafspanWorkspacePathUtilities.isSamePath(currentRoot, expectedRoot)
     }
 
     static func canProceedWithMutation(
@@ -167,7 +167,7 @@ enum IPadLibraryTagEditorLaunchPolicy {
                 }
             }
         ) {
-            guard workspace.root?.standardizedFileURL == expectedRoot,
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                   !appLock.isLocked else { return }
             if wasContentProtected, appLock.protectionEpoch != epochBeforeAuth {
                 return

@@ -262,7 +262,7 @@ enum IPadLibraryBatchPolicy {
                 }
             }
         ) {
-            guard !appLock.isLocked, workspace.root?.standardizedFileURL == expectedRootStd else { return }
+            guard !appLock.isLocked, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRootStd) else { return }
             var protectedMovedCount = 0
             for doc in partitioned.protected where workspace.moveDocument(doc, toFolder: destination) {
                 protectedMovedCount += 1
@@ -365,7 +365,7 @@ enum IPadLibraryBatchPolicy {
                 }
             }
         ) {
-            guard !appLock.isLocked, workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard !appLock.isLocked, LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) else { return }
             var protectedProcessedIDs = Set<String>()
             for item in partitioned.protected where perform(item) {
                 protectedProcessedIDs.insert(item.id)

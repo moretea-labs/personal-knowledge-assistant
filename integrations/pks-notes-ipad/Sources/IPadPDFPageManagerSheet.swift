@@ -39,7 +39,7 @@ enum IPadPDFPageMutationPolicy {
     ) -> Bool {
         guard !isCancelled, !isAppLocked, !isContentProtected else { return false }
         if let expectedRoot {
-            return currentRoot?.standardizedFileURL == expectedRoot.standardizedFileURL
+            return LeafspanWorkspacePathUtilities.isSamePath(currentRoot, expectedRoot)
         }
         return true
     }
@@ -54,7 +54,7 @@ enum IPadPDFPageMutationPolicy {
     ) {
         appLock.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: extractedURL)
         if let expectedRoot,
-           workspace.root?.standardizedFileURL != expectedRoot.standardizedFileURL {
+           !LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) {
             return
         }
         workspace.registerCreatedDocument(at: extractedURL, kind: .pdf, selectImmediately: false)

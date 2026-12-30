@@ -184,7 +184,7 @@ struct LocalRelationshipGraphView: View {
             let rebuilt = await Task.detached(priority: .utility) {
                 LeafspanWorkspaceIndex.rebuild(workspaceRoot: targetRoot)
             }.value
-            guard !Task.isCancelled, root.standardizedFileURL == targetRoot else { return }
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, targetRoot) else { return }
             workspaceIndex = rebuilt
         }
     }

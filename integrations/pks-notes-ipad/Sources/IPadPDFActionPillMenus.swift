@@ -610,7 +610,7 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                 noteURL.deletingPathExtension().lastPathComponent
                             )
                             IPadPDFStudyNoteActionSupport.performWithOneShotNoteAuthorization(at: noteURL, appLock: appLock, reason: reason) {
-                                guard workspace.root?.standardizedFileURL == expectedRoot,
+                                guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                                       !appLock.isLocked,
                                       appLock.protectionEpoch == expectedEpoch,
                                       !appLock.isNoteContentProtected(targetPDF) else { return }
@@ -625,14 +625,14 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                             language: lang,
                                             canMutate: {
                                                 !Task.isCancelled
-                                                    && workspace.root?.standardizedFileURL == expectedRoot
+                                                    && LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot)
                                                     && !appLock.isLocked
                                                     && appLock.protectionEpoch == expectedEpoch
                                                     && !appLock.isNoteContentProtected(targetPDF)
                                             }
                                         )
                                         guard !Task.isCancelled,
-                                              workspace.root?.standardizedFileURL == expectedRoot,
+                                              LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                                               !appLock.isLocked,
                                               appLock.protectionEpoch == expectedEpoch,
                                               !appLock.isNoteContentProtected(targetPDF) else { return }
@@ -656,7 +656,7 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                         return
                                     } catch {
                                         if !Task.isCancelled,
-                                           workspace.root?.standardizedFileURL == expectedRoot,
+                                           LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
                                            !appLock.isLocked,
                                            appLock.protectionEpoch == expectedEpoch,
                                            !appLock.isNoteContentProtected(targetPDF) {

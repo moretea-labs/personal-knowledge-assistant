@@ -3,7 +3,7 @@ import SwiftUI
 
 enum IPadVersionHistoryActionPolicy {
     static func isWorkspaceActive(currentRoot: URL?, expectedRoot: URL) -> Bool {
-        currentRoot?.standardizedFileURL == expectedRoot.standardizedFileURL
+        LeafspanWorkspacePathUtilities.isSamePath(currentRoot, expectedRoot)
     }
 
     static func canStartLoad(

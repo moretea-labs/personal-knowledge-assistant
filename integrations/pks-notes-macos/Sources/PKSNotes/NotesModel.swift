@@ -2804,7 +2804,7 @@ final class NotesModel: ObservableObject {
             return false
         }
 
-        guard self.root?.standardizedFileURL == root.standardizedFileURL,
+        guard LeafspanWorkspacePathUtilities.isSamePath(self.root, root),
               WorkspaceFiles.contains(note, in: root) else {
             message = AppLanguage.current.text("The original file is no longer available.")
             return false
@@ -3141,7 +3141,7 @@ final class NotesModel: ObservableObject {
             }
         }.value
 
-        guard root.standardizedFileURL == expectedRoot else {
+        guard LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else {
             // The import belongs to the workspace in which it started. Do not
             // publish old-workspace filesystem state into a newly-selected vault.
             return nil
@@ -3924,7 +3924,7 @@ final class NotesModel: ObservableObject {
             return false
         }
 
-        guard self.root?.standardizedFileURL == root.standardizedFileURL,
+        guard LeafspanWorkspacePathUtilities.isSamePath(self.root, root),
               WorkspaceFiles.contains(target, in: root) else {
             message = AppLanguage.current.text("The original item is no longer available.")
             return false
