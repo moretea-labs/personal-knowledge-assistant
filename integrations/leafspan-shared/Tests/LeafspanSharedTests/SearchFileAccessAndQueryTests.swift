@@ -202,4 +202,60 @@ final class SearchFileAccessAndQueryTests: XCTestCase {
         XCTAssertTrue(result.hits.isEmpty)
         XCTAssertEqual(result.coverage.skippedFiles, 1)
     }
+
+    func testHandwrittenSearchReaderExtractsOCRAndSkipsSymlinksAndEvictedPlaceholders() throws {
+        let parent = try makeTempDirectory(prefix: "leafspan-ocr-reader")
+        defer { try? FileManager.default.removeItem(at: parent) }
+
+        let pkg = parent.appendingPathComponent("Lecture.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+
+        var descriptor = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: LeafspanInkPageID(rawValue: "page-1"),
+                    coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 1000, height: 1400))
+                ),
+                LeafspanInkPageDescriptor(
+                    id: LeafspanInkPageID(rawValue: "page-2"),
+                    coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 1000, height: 1400))
+                )
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(
+                    id: LeafspanInkLayerID(rawValue: "layer-1"),
+                    pageID: LeafspanInkPageID(rawValue: "page-1")
+                ),
+                LeafspanInkLayerDescriptor(
+                    id: LeafspanInkLayerID(rawValue: "layer-2"),
+                    pageID: LeafspanInkPageID(rawValue: "page-2")
+                )
+            ]
+        )
+        let page1 = descriptor.pages[0].id
+        let page2 = descriptor.pages[1].id
+        descriptor.recognizedTextByPage[page1.rawValue] = "Quantum mechanics"
+        descriptor.recognizedTextByPage[page2.rawValue] = "Eigenvalue theorem"
+        descriptor.nodes.append(
+            LeafspanCanvasNode(pageID: page1, title: "Wavefunction", x: 0, y: 0, width: 100, height: 40)
+        )
+
+        let manifestURL = pkg.appendingPathComponent("manifest.json", isDirectory: false)
+        try JSONEncoder().encode(descriptor).write(to: manifestURL, options: [.atomic])
+
+        let extracted = LeafspanHandwrittenSearchReader.searchableText(atPackageURL: pkg)
+        XCTAssertEqual(extracted, "Wavefunction Quantum mechanics Eigenvalue theorem")
+
+        // Symlinked package must be rejected
+        let symlinkPkg = parent.appendingPathComponent("Alias.leafnote", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkPkg, withDestinationURL: pkg)
+        XCTAssertNil(LeafspanHandwrittenSearchReader.searchableText(atPackageURL: symlinkPkg))
+
+        // Evicted .manifest.json.icloud must not fall back to legacy document.json
+        try FileManager.default.removeItem(at: manifestURL)
+        try Data("placeholder".utf8).write(to: pkg.appendingPathComponent(".manifest.json.icloud"))
+        let legacyURL = pkg.appendingPathComponent("document.json", isDirectory: false)
+        try JSONEncoder().encode(descriptor).write(to: legacyURL, options: [.atomic])
+        XCTAssertNil(LeafspanHandwrittenSearchReader.searchableText(atPackageURL: pkg))
+    }
 }

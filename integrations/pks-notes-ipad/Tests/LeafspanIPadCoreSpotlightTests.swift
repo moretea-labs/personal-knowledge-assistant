@@ -467,4 +467,129 @@ final class LeafspanIPadCoreSpotlightTests: XCTestCase {
         )
         XCTAssertEqual(indexer.indexedCount, 2)
     }
+
+    func testHandwrittenNotebookIndexesOCRTextAndUpdatesOnContentRevision() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-spotlight-ocr-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let noteURL = tempRoot.appendingPathComponent("Physics.leafnote", isDirectory: true)
+        try fm.createDirectory(at: noteURL, withIntermediateDirectories: true)
+        let page1 = LeafspanInkPageID(rawValue: "page-1")
+        let page2 = LeafspanInkPageID(rawValue: "page-2")
+        let space = LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 1000, height: 1400))
+        var descriptor = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(id: page1, coordinateSpace: space),
+                LeafspanInkPageDescriptor(id: page2, coordinateSpace: space)
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: page1),
+                LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-2"), pageID: page2)
+            ]
+        )
+        let longPrefix = String(repeating: "Alpha ", count: 50)
+        descriptor.recognizedTextByPage[page1.rawValue] = longPrefix + "Intro"
+        descriptor.recognizedTextByPage[page2.rawValue] = "Schrodinger equation"
+        let manifestURL = noteURL.appendingPathComponent("manifest.json", isDirectory: false)
+        try JSONEncoder().encode(descriptor).write(to: manifestURL, options: [.atomic])
+
+        let client = MockSpotlightIndexClient()
+        let defaults = makeDefaults()
+        let indexer = IPadCoreSpotlightIndexer(client: client, defaults: defaults)
+
+        let fixedDate = Date(timeIntervalSince1970: 5000)
+        let handwrittenDoc = LeafspanDocument(url: noteURL, kind: .handwritten, modifiedAt: fixedDate)
+        await indexer.syncDocuments([handwrittenDoc], workspaceRoot: tempRoot, appLockEnabled: false)
+
+        XCTAssertEqual(client.indexedBatches.count, 1)
+        let item = try XCTUnwrap(client.indexedBatches[0].first)
+        XCTAssertTrue(item.attributeSet.contentDescription?.contains("Alpha") == true)
+        XCTAssertTrue(item.attributeSet.textContent?.contains("Schrodinger equation") == true)
+
+        // Update OCR text on disk without changing doc.modifiedAt and bump content revision
+        descriptor.recognizedTextByPage[page2.rawValue] = "Heisenberg uncertainty"
+        try JSONEncoder().encode(descriptor).write(to: manifestURL, options: [.atomic])
+
+        indexer.markDocumentContentUpdated(at: noteURL)
+        await indexer.syncDocuments([handwrittenDoc], workspaceRoot: tempRoot, appLockEnabled: false)
+
+        XCTAssertEqual(client.indexedBatches.count, 2)
+        let updatedItem = try XCTUnwrap(client.indexedBatches[1].first)
+        XCTAssertTrue(updatedItem.attributeSet.textContent?.contains("Heisenberg uncertainty") == true)
+        XCTAssertFalse(updatedItem.attributeSet.textContent?.contains("Schrodinger equation") == true)
+    }
+
+    func testLockedHandwrittenNotebookExcludesOCRFromSpotlightAndPurgesOnLock() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-spotlight-ocr-lock-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let noteURL = tempRoot.appendingPathComponent("PrivateSketch.leafnote", isDirectory: true)
+        try fm.createDirectory(at: noteURL, withIntermediateDirectories: true)
+        let page1 = LeafspanInkPageID(rawValue: "page-1")
+        let space = LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 1000, height: 1400))
+        var descriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: page1, coordinateSpace: space)],
+            layers: [LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: page1)]
+        )
+        descriptor.recognizedTextByPage[page1.rawValue] = "Confidential PIN 9482"
+        try JSONEncoder().encode(descriptor).write(
+            to: noteURL.appendingPathComponent("manifest.json", isDirectory: false),
+            options: [.atomic]
+        )
+
+        let client = MockSpotlightIndexClient()
+        let defaults = makeDefaults()
+        let indexer = IPadCoreSpotlightIndexer(client: client, defaults: defaults)
+        let doc = LeafspanDocument(url: noteURL, kind: .handwritten, modifiedAt: Date())
+
+        await indexer.syncDocuments([doc], workspaceRoot: tempRoot, appLockEnabled: false)
+        XCTAssertEqual(indexer.indexedCount, 1)
+        XCTAssertTrue(client.indexedBatches.last?.first?.attributeSet.textContent?.contains("Confidential PIN 9482") == true)
+
+        indexer.markDocumentContentUpdated(at: noteURL)
+        await indexer.syncDocuments(
+            [doc],
+            workspaceRoot: tempRoot,
+            appLockEnabled: false,
+            lockedNotePaths: [noteURL.standardizedFileURL.path]
+        )
+        XCTAssertEqual(indexer.indexedCount, 0)
+        XCTAssertEqual(client.deletedIdentifierBatches.last, [IPadSpotlightIdentifierCodec.identifier(for: noteURL)])
+    }
+
+    func testInkPackageSaveCoordinatorPostsNotificationOnWrite() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-ink-save-notify-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let noteURL = tempRoot.appendingPathComponent("Saved.leafnote", isDirectory: true)
+        try fm.createDirectory(at: noteURL, withIntermediateDirectories: true)
+
+        var notifiedURL: URL?
+        let token = NotificationCenter.default.addObserver(
+            forName: .leafspanInkPackageDidSave,
+            object: nil,
+            queue: .main
+        ) { note in
+            notifiedURL = note.object as? URL
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let task = IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: noteURL) { resolved in
+            try Data("ok".utf8).write(to: resolved.appendingPathComponent("marker.txt"))
+        }
+        await task.value
+        XCTAssertEqual(notifiedURL?.standardizedFileURL, noteURL.standardizedFileURL)
+    }
 }

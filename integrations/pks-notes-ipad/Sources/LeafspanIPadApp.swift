@@ -75,6 +75,16 @@ struct LeafspanIPadApp: App {
                     let newURL = notification.userInfo?["newURL"] as? URL
                     appLock.reconcileLocationChange(from: oldURL, to: newURL)
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .leafspanInkPackageDidSave)) { notification in
+                    guard let url = notification.object as? URL else { return }
+                    spotlight.markDocumentContentUpdated(at: url)
+                    Task { await syncSpotlightIndex() }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .leafspanMarkdownDidSave)) { notification in
+                    guard let url = notification.object as? URL else { return }
+                    spotlight.markDocumentContentUpdated(at: url)
+                    Task { await syncSpotlightIndex() }
+                }
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let url = IPadSpotlightIdentifierCodec.documentURL(from: activity) else { return }
                     platform.requestOpenSpotlightDocument(at: url)

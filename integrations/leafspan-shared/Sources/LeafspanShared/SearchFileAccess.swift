@@ -168,3 +168,31 @@ enum LeafspanSearchFileAccess {
         return readLocalMarkdown(targetURL, maxBytes: maxFileBytes)?.text
     }
 }
+
+/// Safe, non-hydrating reader extracting OCR & diagram searchable text from local `.leafnote` bundles.
+public enum LeafspanHandwrittenSearchReader {
+    /// Returns sanitized plain searchable text from a local `.leafnote` package descriptor,
+    /// skipping symbolic links, evicted iCloud placeholders, dataless files, and oversized manifests.
+    public static func searchableText(
+        atPackageURL packageURL: URL,
+        maxBytes: Int = 512 * 1024
+    ) -> String? {
+        guard maxBytes > 0,
+              !LeafspanPathSecurity.isSymbolicLink(at: packageURL),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: packageURL),
+              !LeafspanCloudFileInspector.isDataless(packageURL) else {
+            return nil
+        }
+        var packageInfo = Darwin.stat()
+        guard packageURL.path.withCString({ Darwin.lstat($0, &packageInfo) }) == 0,
+              (packageInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              let descriptorURL = LeafspanSearchFileAccess.resolveLeafnoteDescriptorURL(for: packageURL),
+              let loaded = LeafspanSearchFileAccess.readLeafnoteDescriptor(descriptorURL, maxBytes: maxBytes) else {
+            return nil
+        }
+        let text = loaded.descriptor.searchableText
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        return text.isEmpty ? nil : text
+    }
+}

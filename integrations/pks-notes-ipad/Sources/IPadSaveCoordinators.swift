@@ -4,6 +4,7 @@ import UIKit
 
 extension Notification.Name {
     static let leafspanMarkdownDidSave = Notification.Name("leafspan.ipad.markdownDidSave")
+    static let leafspanInkPackageDidSave = Notification.Name("leafspan.ipad.inkPackageDidSave")
     static let leafspanDocumentFlushPendingEdits = Notification.Name("leafspan.ipad.documentFlushPendingEdits")
     static let leafspanDocumentDidRestore = Notification.Name("leafspan.ipad.documentDidRestore")
 }
@@ -751,10 +752,12 @@ final class IPadInkPackageSaveCoordinator {
                 try await write(relocatedAfter)
                 guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
                 IPadShelfThumbnailCache.shared.invalidate(url: relocatedAfter)
-                LeafspanWorkspaceSearchCache.shared.invalidate(path: relocatedAfter.path)
+                LeafspanWorkspaceSearchCache.shared.invalidateSubtree(path: relocatedAfter.path)
+                NotificationCenter.default.post(name: .leafspanInkPackageDidSave, object: relocatedAfter.standardizedFileURL)
             } else {
                 IPadShelfThumbnailCache.shared.invalidate(url: resolvedAtStart)
-                LeafspanWorkspaceSearchCache.shared.invalidate(path: resolvedAtStart.path)
+                LeafspanWorkspaceSearchCache.shared.invalidateSubtree(path: resolvedAtStart.path)
+                NotificationCenter.default.post(name: .leafspanInkPackageDidSave, object: resolvedAtStart.standardizedFileURL)
             }
         } catch {
             guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
@@ -764,7 +767,8 @@ final class IPadInkPackageSaveCoordinator {
                     try await write(relocatedAfter)
                     guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
                     IPadShelfThumbnailCache.shared.invalidate(url: relocatedAfter)
-                    LeafspanWorkspaceSearchCache.shared.invalidate(path: relocatedAfter.path)
+                    LeafspanWorkspaceSearchCache.shared.invalidateSubtree(path: relocatedAfter.path)
+                    NotificationCenter.default.post(name: .leafspanInkPackageDidSave, object: relocatedAfter.standardizedFileURL)
                 } catch {
                     onError?(error)
                 }

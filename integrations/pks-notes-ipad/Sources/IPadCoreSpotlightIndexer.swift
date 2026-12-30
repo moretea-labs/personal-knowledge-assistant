@@ -36,6 +36,7 @@ struct IPadSpotlightItemSignature: Equatable, Sendable {
     let modifiedAt: Date?
     let name: String
     let kind: LeafspanDocumentKind
+    let contentRevision: UInt64
 }
 
 enum IPadSpotlightIdentifierCodec {
@@ -65,6 +66,7 @@ enum IPadSpotlightIdentifierCodec {
 
 enum IPadSpotlightItemBuilder {
     static let maxSnippetLength = 240
+    static let maxTextContentLength = 4096
 
     static func isSymbolicLink(at url: URL, fileManager: FileManager = .default) -> Bool {
         if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
@@ -82,7 +84,7 @@ enum IPadSpotlightItemBuilder {
     static func buildItem(
         for document: LeafspanDocument,
         workspaceRoot: URL?,
-        snippetProvider: (@Sendable (URL) -> String?)? = defaultMarkdownSnippet
+        snippetProvider: (@Sendable (URL) -> String?)? = defaultSnippet
     ) -> CSSearchableItem? {
         guard document.kind.opensInsideLeafspan,
               !isSymbolicLink(at: document.url) else { return nil }
@@ -104,8 +106,14 @@ enum IPadSpotlightItemBuilder {
         if let relativeFolder, !relativeFolder.isEmpty {
             descriptionParts.append(relativeFolder)
         }
-        if document.kind == .markdown, let snippet = snippetProvider?(document.url), !snippet.isEmpty {
-            descriptionParts.append(snippet)
+        if (document.kind == .markdown || document.kind == .handwritten),
+           let fullSnippet = snippetProvider?(document.url),
+           !fullSnippet.isEmpty {
+            let preview = clippedText(fullSnippet, maxLength: maxSnippetLength)
+            if !preview.isEmpty {
+                descriptionParts.append(preview)
+            }
+            attributes.textContent = clippedText(fullSnippet, maxLength: maxTextContentLength)
         }
         attributes.contentDescription = descriptionParts.joined(separator: " · ")
 
@@ -124,6 +132,31 @@ enum IPadSpotlightItemBuilder {
             domainIdentifier: IPadSpotlightIdentifierCodec.domainIdentifier,
             attributeSet: attributes
         )
+    }
+
+    static func defaultSnippet(for url: URL) -> String? {
+        if url.pathExtension.lowercased() == "leafnote" {
+            return defaultHandwrittenText(at: url)
+        }
+        return defaultMarkdownSnippet(at: url)
+    }
+
+    static func defaultHandwrittenText(at url: URL) -> String? {
+        guard !isSymbolicLink(at: url),
+              let raw = LeafspanHandwrittenSearchReader.searchableText(atPackageURL: url) else {
+            return nil
+        }
+        return clippedText(raw, maxLength: maxTextContentLength)
+    }
+
+    static func clippedText(_ text: String, maxLength: Int) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, maxLength > 0 else { return "" }
+        if trimmed.count <= maxLength {
+            return trimmed
+        }
+        let endIdx = trimmed.index(trimmed.startIndex, offsetBy: maxLength)
+        return String(trimmed[..<endIdx]).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     static func defaultMarkdownSnippet(at url: URL) -> String? {
@@ -249,6 +282,7 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
     private let client: IPadSpotlightIndexClient
     private let defaults: UserDefaults
     private var indexedSignatures: [String: IPadSpotlightItemSignature] = [:]
+    private var contentRevisionsByIdentifier: [String: UInt64] = [:]
     private var persistedIdentifiers: Set<String>
     private var sessionPurgedLockedIdentifiers: Set<String> = []
     private let snippetProvider: (@Sendable (URL) -> String?)?
@@ -257,7 +291,7 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
     init(
         client: IPadSpotlightIndexClient = SystemSpotlightIndexClient(),
         defaults: UserDefaults = .standard,
-        snippetProvider: (@Sendable (URL) -> String?)? = IPadSpotlightItemBuilder.defaultMarkdownSnippet
+        snippetProvider: (@Sendable (URL) -> String?)? = IPadSpotlightItemBuilder.defaultSnippet
     ) {
         self.client = client
         self.defaults = defaults
@@ -276,6 +310,11 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
     func setIndexingEnabled(_ enabled: Bool) {
         isIndexingEnabled = enabled
         defaults.set(enabled, forKey: Self.indexingEnabledKey)
+    }
+
+    func markDocumentContentUpdated(at url: URL) {
+        let identifier = IPadSpotlightIdentifierCodec.identifier(for: url)
+        contentRevisionsByIdentifier[identifier, default: 0] &+= 1
     }
 
     func syncDocuments(
@@ -360,7 +399,8 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
             let signature = IPadSpotlightItemSignature(
                 modifiedAt: doc.modifiedAt,
                 name: doc.name,
-                kind: doc.kind
+                kind: doc.kind,
+                contentRevision: contentRevisionsByIdentifier[identifier] ?? 0
             )
             nextSignatures[identifier] = signature
             if indexedSignatures[identifier] != signature {
