@@ -404,4 +404,54 @@ final class SidebarShortNotesGateTests: XCTestCase {
         XCTAssertFalse(SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: rootA, currentRoot: rootB))
         XCTAssertFalse(SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: rootA, currentRoot: nil))
     }
+
+    func testProtectedShortNoteFilteringHandlesExactAncestorAndICloudPlaceholders() {
+        let now = Date()
+        let makeEntry: (String) -> LeafspanShortNoteStore.Entry = { relPath in
+            LeafspanShortNoteStore.Entry(
+                url: URL(fileURLWithPath: "/tmp/vault/\(relPath)"),
+                note: LeafspanShortNote(
+                    id: relPath,
+                    relativePath: relPath,
+                    title: relPath,
+                    body: relPath,
+                    previewText: relPath,
+                    tags: [],
+                    isPinned: false,
+                    createdAt: now,
+                    modifiedAt: now,
+                    source: "macos"
+                )
+            )
+        }
+        let entries = [
+            makeEntry("Short Notes/public.md"),
+            makeEntry("Short Notes/secret.md"),
+            makeEntry("Short Notes/.secret.md.icloud"),
+            makeEntry("Short Notes/Private/diary.md")
+        ]
+        let protected: Set<String> = ["Short Notes/secret.md", "Short Notes/Private"]
+        let visible = LeafspanShortNoteStore.unprotectedEntries(entries, protectedFilePaths: protected)
+        XCTAssertEqual(visible.map(\.note.relativePath), ["Short Notes/public.md"])
+    }
+
+    @MainActor
+    func testMergeDefaultTitleAndCompletionMessageSupportAllLanguages() {
+        XCTAssertEqual(SidebarShortNotesView.defaultMergeTitle(language: .english), "Short Notes Synthesis")
+        XCTAssertEqual(SidebarShortNotesView.defaultMergeTitle(language: .simplifiedChinese), "短笔记汇编")
+        XCTAssertEqual(SidebarShortNotesView.defaultMergeTitle(language: .japanese), "ショートノートまとめ")
+
+        XCTAssertEqual(
+            SidebarShortNotesView.mergeCompletionMessage(count: 3, removedOriginals: false, language: .english),
+            "Merged 3 short notes into a long note (originals kept)."
+        )
+        XCTAssertEqual(
+            SidebarShortNotesView.mergeCompletionMessage(count: 3, removedOriginals: true, language: .simplifiedChinese),
+            "已将 3 条短笔记合并为长笔记（原短笔记已移至废纸篓）。"
+        )
+        XCTAssertEqual(
+            SidebarShortNotesView.mergeCompletionMessage(count: 2, removedOriginals: true, language: .japanese),
+            "2 件のショートノートを長いノートに統合しました（元のノートはゴミ箱に移動しました）。"
+        )
+    }
 }

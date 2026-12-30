@@ -23,6 +23,7 @@ struct SidebarShortNotesView: View {
     var onDeleteShortNote: ((URL) async -> Bool)? = nil
     var onPrepareReadShortNotes: (([URL]) async throws -> Void)? = nil
     var currentWorkspaceRoot: (() -> URL?)? = nil
+    var protectedFilePaths: Set<String> = []
     let onWorkspaceMutated: () -> Void
     let onShowMessage: (String) -> Void
 
@@ -32,6 +33,9 @@ struct SidebarShortNotesView: View {
     @State private var activeFilter: SidebarShortNotesFilter = .all
     @State private var mergeSelection: Set<URL> = []
     @State private var isSelectingForMerge = false
+    @State private var showingMergeSheet = false
+    @State private var mergeTitleInput = ""
+    @State private var mergeRemoveOriginals = false
     @State private var reloadNonce = 0
     @State private var showsLegacyMigrationBanner = false
     @State private var evictedShortNotesCount = 0
@@ -79,24 +83,28 @@ struct SidebarShortNotesView: View {
         Self.formattedRelativeDate(date, language: language)
     }
 
+    private var unprotectedEntries: [LeafspanShortNoteStore.Entry] {
+        LeafspanShortNoteStore.unprotectedEntries(entries, protectedFilePaths: protectedFilePaths)
+    }
+
     private var allTags: [String] {
-        LeafspanFrontmatterTagEditor.normalizedTags(entries.flatMap { $0.note.tags })
+        LeafspanFrontmatterTagEditor.normalizedTags(unprotectedEntries.flatMap { $0.note.tags })
     }
 
     private var hasPinnedEntries: Bool {
-        entries.contains { $0.note.isPinned }
+        unprotectedEntries.contains { $0.note.isPinned }
     }
 
     private var hasVoiceEntries: Bool {
-        entries.contains { $0.note.source?.hasPrefix("voice") == true }
+        unprotectedEntries.contains { $0.note.source?.hasPrefix("voice") == true }
     }
 
     private var showsFilterBar: Bool {
-        !entries.isEmpty && (hasPinnedEntries || hasVoiceEntries || !allTags.isEmpty)
+        !unprotectedEntries.isEmpty && (hasPinnedEntries || hasVoiceEntries || !allTags.isEmpty)
     }
 
     private var filteredEntries: [LeafspanShortNoteStore.Entry] {
-        SidebarShortNotesFilter.filter(entries, by: activeFilter)
+        SidebarShortNotesFilter.filter(unprotectedEntries, by: activeFilter)
     }
 
     var body: some View {
@@ -119,7 +127,7 @@ struct SidebarShortNotesView: View {
                 tagFilterRow
             }
 
-            if isLoading && entries.isEmpty {
+            if isLoading && unprotectedEntries.isEmpty {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text(language.localized(en: "Loading short notes…", zh: "正在读取短笔记…", ja: "ショートノートを読み込み中…"))
@@ -140,6 +148,12 @@ struct SidebarShortNotesView: View {
             }
         }
         .padding(.vertical, 6)
+        .sheet(isPresented: $showingMergeSheet) {
+            mergeConfirmationSheet
+        }
+        .onChange(of: protectedFilePaths) { _, newProtected in
+            reconcileSelectionAndFilter(protectedPaths: newProtected)
+        }
         .task(id: SidebarShortNotesSyncPolicy.reloadTaskKey(root: root, workspaceRevision: workspaceRevision, reloadNonce: reloadNonce)) {
             await loadShortNotes()
         }
@@ -287,7 +301,7 @@ struct SidebarShortNotesView: View {
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)
             Button(language.localized(en: "Merge to Note", zh: "合并为长笔记", ja: "ノートに統合")) {
-                mergeSelectedShortNotes()
+                presentMergeConfirmation()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.mini)
@@ -542,15 +556,21 @@ struct SidebarShortNotesView: View {
         guard !Task.isCancelled, isCurrentWorkspace(root) else { return }
         entries = result.0.entries
         evictedShortNotesCount = result.0.evictedCount
-        let validURLs = Set(entries.map { $0.url.standardizedFileURL })
+        reconcileSelectionAndFilter(protectedPaths: protectedFilePaths)
+        showsLegacyMigrationBanner = result.1
+        isLoading = false
+    }
+
+    private func reconcileSelectionAndFilter(protectedPaths: Set<String>) {
+        let safe = LeafspanShortNoteStore.unprotectedEntries(entries, protectedFilePaths: protectedPaths)
+        let validURLs = Set(safe.map { $0.url.standardizedFileURL })
         mergeSelection.formIntersection(validURLs)
         if isSelectingForMerge && validURLs.count < 2 {
             isSelectingForMerge = false
             mergeSelection.removeAll()
+            showingMergeSheet = false
         }
-        activeFilter = SidebarShortNotesFilter.reconciled(activeFilter, for: entries)
-        showsLegacyMigrationBanner = result.1
-        isLoading = false
+        activeFilter = SidebarShortNotesFilter.reconciled(activeFilter, for: safe)
     }
 
     private func saveInlineShortNote() {
@@ -647,13 +667,52 @@ struct SidebarShortNotesView: View {
         }
     }
 
-    private func mergeSelectedShortNotes() {
+    private var mergeConfirmationSheet: some View {
+        SidebarShortNotesMergeSheet(
+            selectedCount: mergeSelection.count,
+            isMerging: mutationGate.isMerging,
+            titleInput: $mergeTitleInput,
+            removeOriginals: $mergeRemoveOriginals,
+            onCancel: { showingMergeSheet = false },
+            onConfirm: { title, removeOriginals in
+                showingMergeSheet = false
+                mergeSelectedShortNotes(title: title, removeOriginals: removeOriginals)
+            }
+        )
+    }
+
+    static func defaultMergeTitle(language: AppLanguage) -> String {
+        SidebarShortNotesMergeSheet.defaultTitle(language: language)
+    }
+
+    static func mergeCompletionMessage(
+        count: Int,
+        removedOriginals: Bool,
+        language: AppLanguage
+    ) -> String {
+        SidebarShortNotesMergeSheet.completionMessage(
+            count: count,
+            removedOriginals: removedOriginals,
+            language: language
+        )
+    }
+
+    private func presentMergeConfirmation() {
+        guard root != nil, mergeSelection.count >= 2, !mutationGate.isMerging else { return }
+        mergeTitleInput = Self.defaultMergeTitle(language: language)
+        mergeRemoveOriginals = false
+        showingMergeSheet = true
+    }
+
+    private func mergeSelectedShortNotes(title: String? = nil, removeOriginals: Bool = false) {
         guard let root, mergeSelection.count >= 2 else { return }
-        let selectedURLs = entries
+        let selectedURLs = unprotectedEntries
             .map(\.url)
             .filter { mergeSelection.contains($0.standardizedFileURL) }
-        guard selectedURLs.count >= 2, mutationGate.beginMerge() else { return }
-        let defaultTitle = language.localized(en: "Short Notes Synthesis", zh: "短笔记汇编", ja: "ショートノートまとめ")
+        let mergedCount = selectedURLs.count
+        guard mergedCount >= 2, mutationGate.beginMerge() else { return }
+        let effectiveTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? Self.defaultMergeTitle(language: language)
         Task {
             defer { mutationGate.endMerge() }
             do {
@@ -664,9 +723,9 @@ struct SidebarShortNotesView: View {
                 let mergedURL = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.mergeToLongNote(
                         urls: selectedURLs,
-                        title: defaultTitle,
+                        title: effectiveTitle,
                         workspaceRoot: root,
-                        removeOriginals: false
+                        removeOriginals: removeOriginals
                     )
                 }.value
                 guard isCurrentWorkspace(root) else { return }
@@ -675,7 +734,13 @@ struct SidebarShortNotesView: View {
                 reloadNonce &+= 1
                 onWorkspaceMutated()
                 onOpenFile(mergedURL)
-                onShowMessage(language.localized(en: "Merged into Long Note", zh: "已合并为长笔记", ja: "長いノートに統合しました"))
+                onShowMessage(
+                    Self.mergeCompletionMessage(
+                        count: mergedCount,
+                        removedOriginals: removeOriginals,
+                        language: language
+                    )
+                )
             } catch {
                 guard isCurrentWorkspace(root) else { return }
                 onShowMessage(error.localizedDescription)

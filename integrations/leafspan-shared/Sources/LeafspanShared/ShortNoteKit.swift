@@ -784,6 +784,48 @@ public enum LeafspanShortNoteStore {
         return destination
     }
 
+    /// Normalize a relative path for protected-note matching:
+    /// trims leading/trailing slashes and unwraps iCloud placeholder names (`.foo.md.icloud` -> `foo.md`).
+    public static func normalizedProtectedRelativePath(_ rawPath: String) -> String {
+        let normalized = rawPath
+            .replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map { component -> String in
+                var segment = String(component)
+                if segment.hasPrefix("."), segment.lowercased().hasSuffix(".icloud") {
+                    segment.removeFirst()
+                    segment.removeLast(".icloud".count)
+                }
+                return segment
+            }
+        return normalized.joined(separator: "/").precomposedStringWithCanonicalMapping
+    }
+
+    public static func isProtectedRelativePath(
+        _ relativePath: String,
+        protectedFilePaths: Set<String>
+    ) -> Bool {
+        guard !protectedFilePaths.isEmpty else { return false }
+        let candidate = normalizedProtectedRelativePath(relativePath).lowercased()
+        guard !candidate.isEmpty else { return false }
+        for rawProtected in protectedFilePaths {
+            let protected = normalizedProtectedRelativePath(rawProtected).lowercased()
+            guard !protected.isEmpty else { continue }
+            if candidate == protected || candidate.hasPrefix(protected + "/") {
+                return true
+            }
+        }
+        return false
+    }
+
+    public static func unprotectedEntries(
+        _ entries: [Entry],
+        protectedFilePaths: Set<String>
+    ) -> [Entry] {
+        guard !protectedFilePaths.isEmpty else { return entries }
+        return entries.filter { !isProtectedRelativePath($0.note.relativePath, protectedFilePaths: protectedFilePaths) }
+    }
+
     public static func hasLegacyQuickCapture(in workspaceRoot: URL?) -> Bool {
         guard let root = workspaceRoot else { return false }
         let legacyURL = root.appendingPathComponent("Quick Capture.md")
