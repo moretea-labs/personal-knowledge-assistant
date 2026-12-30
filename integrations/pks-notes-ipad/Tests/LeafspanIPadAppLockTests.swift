@@ -9,6 +9,7 @@ private final class StubAppLockEvaluator: IPadAppLockAuthEvaluating {
     var available = true
     var unavailableMessage: String?
     var nextResult: IPadAppLockAuthResult = .authenticated
+    var onEvaluate: (() async -> Void)?
     private(set) var evaluateCallCount = 0
 
     func canAuthenticate() -> (available: Bool, errorMessage: String?) {
@@ -17,6 +18,7 @@ private final class StubAppLockEvaluator: IPadAppLockAuthEvaluating {
 
     func evaluate(reason: String) async -> IPadAppLockAuthResult {
         evaluateCallCount += 1
+        await onEvaluate?()
         return nextResult
     }
 }
@@ -2847,6 +2849,24 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         await IPadLibraryLockTogglePolicy.performToggleLock(for: doc, workspace: workspace, appLock: controller)
         XCTAssertFalse(controller.isNoteLocked(noteURL))
         XCTAssertEqual(workspace.errorMessage, "Passcode required")
+
+        // 4. Switching workspaces during auth must not leak errorMessage onto the new workspace.
+        let otherRoot = fm.temporaryDirectory.appendingPathComponent("leafspan-lock-toggle-other-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: otherRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: otherRoot) }
+        workspace.errorMessage = nil
+        evaluator.available = true
+        evaluator.unavailableMessage = nil
+        evaluator.nextResult = .failed("Biometry failed after switch")
+        evaluator.onEvaluate = {
+            await MainActor.run {
+                workspace.openWorkspaceForUITest(otherRoot)
+            }
+        }
+        await IPadLibraryLockTogglePolicy.performToggleLock(for: doc, workspace: workspace, appLock: controller)
+        evaluator.onEvaluate = nil
+        XCTAssertFalse(controller.isNoteLocked(noteURL))
+        XCTAssertNil(workspace.errorMessage)
     }
 
     func testAssetStudyNoteAndCompanionPickersExcludeLockedDocumentsAndGuardMidFlightLock() async throws {

@@ -609,10 +609,12 @@ struct IPadSettingsView: View {
     private func exportLocalDiagnostics() async {
         let platformName = UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
-        let roots = workspace.root.map { [$0] } ?? []
+        let expectedRoot = workspace.root?.standardizedFileURL
+        let roots = expectedRoot.map { [$0] } ?? []
         if workspace.storageInventory == nil {
             await workspace.refreshStorageInventory()
         }
+        guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
         let snapshot = workspace.storageInventory ?? LeafspanStorageInventorySnapshot(
             canonicalDocumentsBytes: 0,
             canonicalDocumentCount: 0,

@@ -165,15 +165,20 @@ struct IPadLibraryHubView: View {
         }
         guard let targetDir = currentFolder?.url ?? workspace.root else { return }
         let root = workspace.root
+        let expectedRoot = root?.standardizedFileURL
         Task {
             do {
                 _ = try await IPadShortNoteService.createQuickCaptureDocumentAsync(
                     body: trimmed, title: "", tags: [],
                     targetDirectory: targetDir, workspaceRoot: root, source: "voice-hold"
                 )
+                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
                 workspace.refresh()
                 showShelfToast(String(localized: "Saved Voice Note"))
-            } catch { workspace.errorMessage = error.localizedDescription }
+            } catch {
+                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+                workspace.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -187,16 +192,21 @@ struct IPadLibraryHubView: View {
         let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedBody.isEmpty, let targetDir = currentFolder?.url ?? workspace.root else { return }
         let root = workspace.root
+        let expectedRoot = root?.standardizedFileURL
         Task {
             do {
                 let result = try await IPadShortNoteService.createQuickCaptureDocumentAsync(
                     body: trimmedBody, title: title, tags: tags,
                     targetDirectory: targetDir, workspaceRoot: root, source: source
                 )
+                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
                 let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
                 workspace.refresh(selecting: openAfterSave ? result.url : nil)
                 if openAfterSave { onOpenDocument(doc) } else { showShelfToast(result.isShortNote ? String(localized: "Saved Short Note") : String(localized: "Saved Note")) }
-            } catch { workspace.errorMessage = error.localizedDescription }
+            } catch {
+                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+                workspace.errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -390,6 +400,8 @@ struct IPadLibraryHubView: View {
             selectedTag = nil
             shortNotesFilter = .all
             tagEditorTarget = nil
+            quickCapturePresentation = nil
+            showsCloudConflictsSheet = false
             isCompactSearchExpanded = false
             selectedSection = isCompact ? .recent : .all
             visibleLimit = initialBatchSize

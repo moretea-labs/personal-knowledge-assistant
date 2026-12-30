@@ -2329,6 +2329,8 @@ struct NotesWindow: View {
                 }
             } catch is CancellationError {
             } catch {
+                guard !Task.isCancelled,
+                      model.root?.standardizedFileURL == expectedRoot else { return }
                 model.message = error.localizedDescription
             }
         }
@@ -2373,6 +2375,8 @@ struct NotesWindow: View {
                 }
             } catch is CancellationError {
             } catch {
+                guard !Task.isCancelled,
+                      model.root?.standardizedFileURL == expectedRoot else { return }
                 model.message = error.localizedDescription
             }
         }
@@ -2407,6 +2411,8 @@ struct NotesWindow: View {
                 )
             } catch is CancellationError {
             } catch {
+                guard !Task.isCancelled,
+                      model.root?.standardizedFileURL == expectedRoot else { return }
                 model.message = error.localizedDescription
             }
         }

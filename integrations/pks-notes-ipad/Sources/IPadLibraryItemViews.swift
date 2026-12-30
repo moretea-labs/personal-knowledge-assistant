@@ -8,7 +8,9 @@ enum IPadLibraryLockTogglePolicy {
         workspace: IPadWorkspaceCoordinator,
         appLock: IPadAppLockController
     ) async {
+        let expectedRoot = workspace.root?.standardizedFileURL
         let ok = await appLock.toggleNoteLock(for: item.url, title: item.name)
+        guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
         if !ok, let errorMessage = appLock.lastErrorMessage, !errorMessage.isEmpty {
             workspace.errorMessage = errorMessage
         }
