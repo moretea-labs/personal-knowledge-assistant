@@ -153,6 +153,8 @@ struct SidebarIconRailView: View {
         }
         .help(title)
         .accessibilityLabel(title)
-        .accessibilityIdentifier("pks-sidebar-\(tab.rawValue.lowercased())")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityRemoveTraits(selected ? [] : .isSelected)
+        .accessibilityIdentifier(tab.accessibilityIdentifier)
     }
 }

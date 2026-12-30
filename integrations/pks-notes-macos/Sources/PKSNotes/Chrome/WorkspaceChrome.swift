@@ -265,6 +265,17 @@ enum SidebarTab: String, CaseIterable {
         case .notes: language.text("Notes")
         }
     }
+
+    var accessibilityIdentifier: String {
+        switch self {
+        case .notes: "pks-sidebar-notes"
+        case .shortNotes: "pks-sidebar-short-notes"
+        case .recent: "pks-sidebar-recent"
+        case .favorites: "pks-sidebar-favorites"
+        case .tags: "pks-sidebar-tags"
+        case .search: "pks-sidebar-search"
+        }
+    }
 }
 
 enum ReadingMode: String, CaseIterable {

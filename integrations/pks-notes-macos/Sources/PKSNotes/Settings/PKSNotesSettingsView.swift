@@ -1,38 +1,38 @@
 import SwiftUI
 
+enum PKSNotesSettingsPane: String, CaseIterable {
+    case appearance
+    case pro
+    case search
+
+    var accessibilityIdentifier: String {
+        "pks-settings-pane-\(rawValue)"
+    }
+}
+
 struct PKSNotesSettingsView: View {
     @EnvironmentObject private var purchases: ProPurchases
     @Environment(\.notesLanguage) private var language
-    @State private var showingPro = false
-    @State private var showingGlobalSearch = false
+    @State private var selectedPane: PKSNotesSettingsPane = .appearance
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 settingsPaneButton(
+                    pane: .appearance,
                     title: language.text("Appearance"),
-                    symbol: "textformat.size",
-                    selected: !showingPro && !showingGlobalSearch
-                ) {
-                    showingPro = false
-                    showingGlobalSearch = false
-                }
+                    symbol: "textformat.size"
+                )
                 settingsPaneButton(
+                    pane: .pro,
                     title: language.text("Pro"),
-                    symbol: (purchases.unlocked || ProAccess.isLocalQA) ? "checkmark.seal.fill" : "sparkles",
-                    selected: showingPro
-                ) {
-                    showingPro = true
-                    showingGlobalSearch = false
-                }
+                    symbol: (purchases.unlocked || ProAccess.isLocalQA) ? "checkmark.seal.fill" : "sparkles"
+                )
                 settingsPaneButton(
+                    pane: .search,
                     title: language.text("Search"),
-                    symbol: "magnifyingglass",
-                    selected: showingGlobalSearch
-                ) {
-                    showingGlobalSearch = true
-                    showingPro = false
-                }
+                    symbol: "magnifyingglass"
+                )
             }
             .frame(width: 350)
             .padding(.top, 16)
@@ -41,12 +41,13 @@ struct PKSNotesSettingsView: View {
             Divider()
 
             Group {
-                if showingGlobalSearch {
+                switch selectedPane {
+                case .search:
                     GlobalSearchSettingsView()
-                } else if showingPro {
+                case .pro:
                     ProSettingsView(isEmbeddedInSettings: true)
                         .environmentObject(purchases)
-                } else {
+                case .appearance:
                     NotesAppearanceSettings()
                 }
             }
@@ -57,12 +58,14 @@ struct PKSNotesSettingsView: View {
     }
 
     private func settingsPaneButton(
+        pane: PKSNotesSettingsPane,
         title: String,
-        symbol: String,
-        selected: Bool,
-        action: @escaping () -> Void
+        symbol: String
     ) -> some View {
-        Button(action: action) {
+        let selected = selectedPane == pane
+        return Button {
+            selectedPane = pane
+        } label: {
             Label(title, systemImage: symbol)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
@@ -72,7 +75,10 @@ struct PKSNotesSettingsView: View {
                 )
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier(selected ? "pks-settings-selected-pane" : "pks-settings-other-pane")
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityRemoveTraits(selected ? [] : .isSelected)
+        .accessibilityIdentifier(pane.accessibilityIdentifier)
     }
 }
 
@@ -85,4 +91,3 @@ enum PKSNotesSettingsCopy {
         )
     }
 }
-
