@@ -1,11 +1,34 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadVersionHistoryActionPolicy {
+    static func isWorkspaceActive(currentRoot: URL?, expectedRoot: URL) -> Bool {
+        currentRoot?.standardizedFileURL == expectedRoot.standardizedFileURL
+    }
+
+    static func canStartLoad(
+        isContentProtected: Bool,
+        isWorkspaceActive: Bool,
+        isMutating: Bool
+    ) -> Bool {
+        !isContentProtected && isWorkspaceActive && !isMutating
+    }
+
+    static func canStartMutation(
+        isContentProtected: Bool,
+        isWorkspaceActive: Bool,
+        isMutating: Bool
+    ) -> Bool {
+        !isContentProtected && isWorkspaceActive && !isMutating
+    }
+}
+
 struct IPadVersionHistorySheet: View {
     let document: LeafspanDocument
     let workspaceRoot: URL
     var onRestored: ((String) -> Void)? = nil
 
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.dismiss) private var dismiss
@@ -13,13 +36,26 @@ struct IPadVersionHistorySheet: View {
     @State private var versions: [LeafspanDocumentVersionEntry] = []
     @State private var isLoading = true
     @State private var isSavingSnapshot = false
+    @State private var deletingEntryIDs: Set<String> = []
     @State private var loadGeneration: UInt64 = 0
+    @State private var mutationGeneration: UInt64 = 0
     @State private var selectedEntry: LeafspanDocumentVersionEntry?
     @State private var statusBanner: String?
     @State private var errorMessage: String?
 
     private var isContentProtected: Bool {
         appLock.isNoteContentProtected(document.url)
+    }
+
+    private var isWorkspaceActive: Bool {
+        IPadVersionHistoryActionPolicy.isWorkspaceActive(
+            currentRoot: workspace.root,
+            expectedRoot: workspaceRoot
+        )
+    }
+
+    private var isMutating: Bool {
+        isSavingSnapshot || !deletingEntryIDs.isEmpty
     }
 
     var body: some View {
@@ -40,11 +76,13 @@ struct IPadVersionHistorySheet: View {
                     List {
                         ForEach(versions) { entry in
                             Button {
+                                guard !isMutating, isWorkspaceActive else { return }
                                 selectedEntry = entry
                             } label: {
                                 versionRow(for: entry)
                             }
                             .buttonStyle(.plain)
+                            .disabled(isMutating || !isWorkspaceActive)
                             .accessibilityIdentifier("leafspan.versionHistory.row.\(entry.id)")
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 if entry.isDeletable {
@@ -53,6 +91,7 @@ struct IPadVersionHistorySheet: View {
                                     } label: {
                                         Label(String(localized: "Delete"), systemImage: "trash")
                                     }
+                                    .disabled(isMutating || !isWorkspaceActive)
                                 }
                             }
                         }
@@ -80,7 +119,7 @@ struct IPadVersionHistorySheet: View {
                                 Label(String(localized: "Save Snapshot"), systemImage: "camera.aperture")
                             }
                         }
-                        .disabled(isSavingSnapshot)
+                        .disabled(isMutating || !isWorkspaceActive)
                         .accessibilityIdentifier("leafspan.versionHistory.saveSnapshot")
                     }
                 }
@@ -116,16 +155,18 @@ struct IPadVersionHistorySheet: View {
                     workspaceRoot: workspaceRoot,
                     entry: entry,
                     onRestored: { message in
+                        guard isWorkspaceActive else { return }
                         loadVersions()
                         showStatus(message)
                         onRestored?(message)
                     }
                 )
+                .environmentObject(workspace)
                 .environmentObject(appearance)
                 .environmentObject(appLock)
             }
-            .task(id: "\(document.id)#\(isContentProtected)") {
-                if isContentProtected {
+            .task(id: "\(document.id)#\(isContentProtected)#\(isWorkspaceActive)") {
+                if isContentProtected || !isWorkspaceActive {
                     clearLoadedVersionsState()
                 } else {
                     loadVersions()
@@ -134,6 +175,12 @@ struct IPadVersionHistorySheet: View {
             .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
                 if isContentProtected {
                     clearLoadedVersionsState()
+                }
+            }
+            .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+                if !isWorkspaceActive {
+                    clearLoadedVersionsState()
+                    dismiss()
                 }
             }
         }
@@ -166,9 +213,14 @@ struct IPadVersionHistorySheet: View {
                 .lineLimit(1)
             }
             Spacer(minLength: 4)
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(appearance.theme.mutedInk)
+            if deletingEntryIDs.contains(entry.id) {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(appearance.theme.mutedInk)
+            }
         }
         .padding(.vertical, 2)
     }
@@ -218,19 +270,30 @@ struct IPadVersionHistorySheet: View {
     }
 
     private func loadVersions() {
-        guard !isContentProtected else {
+        guard !isContentProtected, isWorkspaceActive else {
             clearLoadedVersionsState()
+            return
+        }
+        guard IPadVersionHistoryActionPolicy.canStartLoad(
+            isContentProtected: isContentProtected,
+            isWorkspaceActive: isWorkspaceActive,
+            isMutating: isMutating
+        ) else {
             return
         }
         loadGeneration &+= 1
         let expectedGeneration = loadGeneration
+        let expectedMutationGeneration = mutationGeneration
         let targetDocument = document
         let docURL = document.url
         let rootURL = workspaceRoot
         Task { @MainActor in
             await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: targetDocument)
-            guard loadGeneration == expectedGeneration, !isContentProtected else {
-                if isContentProtected { clearLoadedVersionsState() }
+            guard loadGeneration == expectedGeneration,
+                  mutationGeneration == expectedMutationGeneration,
+                  !isContentProtected,
+                  isWorkspaceActive else {
+                if isContentProtected || !isWorkspaceActive { clearLoadedVersionsState() }
                 return
             }
             let loaded = await Task.detached(priority: .userInitiated) {
@@ -239,8 +302,11 @@ struct IPadVersionHistorySheet: View {
                     workspaceRoot: rootURL
                 )
             }.value
-            guard loadGeneration == expectedGeneration, !isContentProtected else {
-                if isContentProtected { clearLoadedVersionsState() }
+            guard loadGeneration == expectedGeneration,
+                  mutationGeneration == expectedMutationGeneration,
+                  !isContentProtected,
+                  isWorkspaceActive else {
+                if isContentProtected || !isWorkspaceActive { clearLoadedVersionsState() }
                 return
             }
             versions = loaded
@@ -249,8 +315,14 @@ struct IPadVersionHistorySheet: View {
     }
 
     private func saveManualSnapshot() {
-        guard !isContentProtected, !isSavingSnapshot else { return }
+        guard IPadVersionHistoryActionPolicy.canStartMutation(
+            isContentProtected: isContentProtected,
+            isWorkspaceActive: isWorkspaceActive,
+            isMutating: isMutating
+        ) else { return }
         isSavingSnapshot = true
+        mutationGeneration &+= 1
+        let expectedMutationGeneration = mutationGeneration
         let targetDocument = document
         let docURL = document.url
         let rootURL = workspaceRoot
@@ -259,11 +331,14 @@ struct IPadVersionHistorySheet: View {
                 let created = try await IPadWorkspaceSaveLifecycle.performManualVersionSnapshot(
                     for: targetDocument,
                     workspaceRoot: rootURL,
-                    canMutate: { !isContentProtected }
+                    canMutate: { !isContentProtected && isWorkspaceActive }
                 )
-                guard !Task.isCancelled, !isContentProtected else {
+                guard !Task.isCancelled,
+                      !isContentProtected,
+                      isWorkspaceActive,
+                      mutationGeneration == expectedMutationGeneration else {
                     isSavingSnapshot = false
-                    if isContentProtected { clearLoadedVersionsState() }
+                    if isContentProtected || !isWorkspaceActive { clearLoadedVersionsState() }
                     return
                 }
                 let loaded = await Task.detached(priority: .userInitiated) {
@@ -272,9 +347,12 @@ struct IPadVersionHistorySheet: View {
                         workspaceRoot: rootURL
                     )
                 }.value
-                guard !Task.isCancelled, !isContentProtected else {
+                guard !Task.isCancelled,
+                      !isContentProtected,
+                      isWorkspaceActive,
+                      mutationGeneration == expectedMutationGeneration else {
                     isSavingSnapshot = false
-                    if isContentProtected { clearLoadedVersionsState() }
+                    if isContentProtected || !isWorkspaceActive { clearLoadedVersionsState() }
                     return
                 }
                 loadGeneration &+= 1
@@ -287,12 +365,12 @@ struct IPadVersionHistorySheet: View {
                 }
             } catch is CancellationError {
                 isSavingSnapshot = false
-                if isContentProtected {
+                if isContentProtected || !isWorkspaceActive {
                     clearLoadedVersionsState()
                 }
             } catch {
                 isSavingSnapshot = false
-                if isContentProtected {
+                if isContentProtected || !isWorkspaceActive {
                     clearLoadedVersionsState()
                 } else if !Task.isCancelled {
                     errorMessage = error.localizedDescription
@@ -302,7 +380,14 @@ struct IPadVersionHistorySheet: View {
     }
 
     private func deleteSnapshot(_ entry: LeafspanDocumentVersionEntry) {
-        guard !isContentProtected else { return }
+        guard IPadVersionHistoryActionPolicy.canStartMutation(
+            isContentProtected: isContentProtected,
+            isWorkspaceActive: isWorkspaceActive,
+            isMutating: isMutating
+        ) else { return }
+        deletingEntryIDs.insert(entry.id)
+        mutationGeneration &+= 1
+        let expectedMutationGeneration = mutationGeneration
         let targetDocument = document
         let rootURL = workspaceRoot
         Task { @MainActor in
@@ -311,10 +396,14 @@ struct IPadVersionHistorySheet: View {
                     entry,
                     for: targetDocument,
                     workspaceRoot: rootURL,
-                    canMutate: { !isContentProtected }
+                    canMutate: { !isContentProtected && isWorkspaceActive }
                 )
-                guard !Task.isCancelled, !isContentProtected else {
-                    if isContentProtected { clearLoadedVersionsState() }
+                deletingEntryIDs.remove(entry.id)
+                guard !Task.isCancelled,
+                      !isContentProtected,
+                      isWorkspaceActive,
+                      mutationGeneration == expectedMutationGeneration else {
+                    if isContentProtected || !isWorkspaceActive { clearLoadedVersionsState() }
                     return
                 }
                 loadGeneration &+= 1
@@ -324,11 +413,13 @@ struct IPadVersionHistorySheet: View {
                 }
                 showStatus(String(localized: "Snapshot deleted"))
             } catch is CancellationError {
-                if isContentProtected {
+                deletingEntryIDs.remove(entry.id)
+                if isContentProtected || !isWorkspaceActive {
                     clearLoadedVersionsState()
                 }
             } catch {
-                if isContentProtected {
+                deletingEntryIDs.remove(entry.id)
+                if isContentProtected || !isWorkspaceActive {
                     clearLoadedVersionsState()
                 } else if !Task.isCancelled {
                     errorMessage = error.localizedDescription
@@ -358,6 +449,7 @@ private struct IPadVersionHistoryDetailSheet: View {
     let entry: LeafspanDocumentVersionEntry
     var onRestored: ((String) -> Void)?
 
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.dismiss) private var dismiss
@@ -371,6 +463,13 @@ private struct IPadVersionHistoryDetailSheet: View {
 
     private var isContentProtected: Bool {
         appLock.isNoteContentProtected(document.url)
+    }
+
+    private var isWorkspaceActive: Bool {
+        IPadVersionHistoryActionPolicy.isWorkspaceActive(
+            currentRoot: workspace.root,
+            expectedRoot: workspaceRoot
+        )
     }
 
     private var addedCount: Int {
@@ -440,7 +539,7 @@ private struct IPadVersionHistoryDetailSheet: View {
                                     .fontWeight(.semibold)
                             }
                         }
-                        .disabled(isRestoring)
+                        .disabled(isRestoring || !isWorkspaceActive)
                         .accessibilityIdentifier("leafspan.versionHistory.restore")
                     }
                 }
@@ -468,8 +567,8 @@ private struct IPadVersionHistoryDetailSheet: View {
             } message: {
                 Text(errorMessage ?? "")
             }
-            .task(id: "\(entry.id)#\(isContentProtected)") {
-                if isContentProtected {
+            .task(id: "\(entry.id)#\(isContentProtected)#\(isWorkspaceActive)") {
+                if isContentProtected || !isWorkspaceActive {
                     clearLoadedDiffState()
                     return
                 }
@@ -477,8 +576,8 @@ private struct IPadVersionHistoryDetailSheet: View {
                 let docURL = document.url
                 let targetEntry = entry
                 await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: targetDocument)
-                guard !Task.isCancelled, !isContentProtected else {
-                    if isContentProtected { clearLoadedDiffState() }
+                guard !Task.isCancelled, !isContentProtected, isWorkspaceActive else {
+                    if isContentProtected || !isWorkspaceActive { clearLoadedDiffState() }
                     return
                 }
                 let result = await Task.detached(priority: .userInitiated) {
@@ -487,8 +586,8 @@ private struct IPadVersionHistoryDetailSheet: View {
                         versionEntry: targetEntry
                     )
                 }.value
-                guard !Task.isCancelled, !isContentProtected else {
-                    if isContentProtected { clearLoadedDiffState() }
+                guard !Task.isCancelled, !isContentProtected, isWorkspaceActive else {
+                    if isContentProtected || !isWorkspaceActive { clearLoadedDiffState() }
                     return
                 }
                 switch result {
@@ -503,6 +602,12 @@ private struct IPadVersionHistoryDetailSheet: View {
             .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
                 if isContentProtected {
                     clearLoadedDiffState()
+                }
+            }
+            .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+                if !isWorkspaceActive {
+                    clearLoadedDiffState()
+                    dismiss()
                 }
             }
         }
@@ -581,7 +686,11 @@ private struct IPadVersionHistoryDetailSheet: View {
     }
 
     private func performRestore() {
-        guard !isContentProtected, !isRestoring else { return }
+        guard IPadVersionHistoryActionPolicy.canStartMutation(
+            isContentProtected: isContentProtected,
+            isWorkspaceActive: isWorkspaceActive,
+            isMutating: isRestoring
+        ) else { return }
         isRestoring = true
         let targetEntry = entry
         let targetDocument = document
@@ -592,10 +701,10 @@ private struct IPadVersionHistoryDetailSheet: View {
                     targetEntry,
                     for: targetDocument,
                     workspaceRoot: rootURL,
-                    canMutate: { !isContentProtected }
+                    canMutate: { !isContentProtected && isWorkspaceActive }
                 )
                 isRestoring = false
-                guard !isContentProtected else {
+                guard !isContentProtected, isWorkspaceActive else {
                     clearLoadedDiffState()
                     return
                 }
@@ -603,12 +712,12 @@ private struct IPadVersionHistoryDetailSheet: View {
                 dismiss()
             } catch is CancellationError {
                 isRestoring = false
-                if isContentProtected {
+                if isContentProtected || !isWorkspaceActive {
                     clearLoadedDiffState()
                 }
             } catch {
                 isRestoring = false
-                if isContentProtected {
+                if isContentProtected || !isWorkspaceActive {
                     clearLoadedDiffState()
                 } else if !Task.isCancelled {
                     errorMessage = error.localizedDescription

@@ -628,4 +628,73 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertFalse(remaining.contains(where: { $0.id == firstSnap.id }))
         XCTAssertTrue(remaining.contains(where: { $0.id == safetySnapshot.id }))
     }
+
+    func testVersionHistoryActionPolicyGuardsWorkspaceSwitchProtectionAndBusyMutations() {
+        let rootA = URL(fileURLWithPath: "/tmp/leafspan-root-a")
+        let rootAEquivalent = URL(fileURLWithPath: "/tmp/leafspan-root-a/../leafspan-root-a")
+        let rootB = URL(fileURLWithPath: "/tmp/leafspan-root-b")
+
+        XCTAssertTrue(IPadVersionHistoryActionPolicy.isWorkspaceActive(currentRoot: rootA, expectedRoot: rootA))
+        XCTAssertTrue(IPadVersionHistoryActionPolicy.isWorkspaceActive(currentRoot: rootAEquivalent, expectedRoot: rootA))
+        XCTAssertFalse(IPadVersionHistoryActionPolicy.isWorkspaceActive(currentRoot: rootB, expectedRoot: rootA))
+        XCTAssertFalse(IPadVersionHistoryActionPolicy.isWorkspaceActive(currentRoot: nil, expectedRoot: rootA))
+
+        XCTAssertTrue(
+            IPadVersionHistoryActionPolicy.canStartLoad(
+                isContentProtected: false,
+                isWorkspaceActive: true,
+                isMutating: false
+            )
+        )
+        XCTAssertFalse(
+            IPadVersionHistoryActionPolicy.canStartLoad(
+                isContentProtected: true,
+                isWorkspaceActive: true,
+                isMutating: false
+            )
+        )
+        XCTAssertFalse(
+            IPadVersionHistoryActionPolicy.canStartLoad(
+                isContentProtected: false,
+                isWorkspaceActive: false,
+                isMutating: false
+            )
+        )
+        XCTAssertFalse(
+            IPadVersionHistoryActionPolicy.canStartLoad(
+                isContentProtected: false,
+                isWorkspaceActive: true,
+                isMutating: true
+            )
+        )
+
+        XCTAssertTrue(
+            IPadVersionHistoryActionPolicy.canStartMutation(
+                isContentProtected: false,
+                isWorkspaceActive: true,
+                isMutating: false
+            )
+        )
+        XCTAssertFalse(
+            IPadVersionHistoryActionPolicy.canStartMutation(
+                isContentProtected: false,
+                isWorkspaceActive: true,
+                isMutating: true
+            )
+        )
+        XCTAssertFalse(
+            IPadVersionHistoryActionPolicy.canStartMutation(
+                isContentProtected: false,
+                isWorkspaceActive: false,
+                isMutating: false
+            )
+        )
+        XCTAssertFalse(
+            IPadVersionHistoryActionPolicy.canStartMutation(
+                isContentProtected: true,
+                isWorkspaceActive: true,
+                isMutating: false
+            )
+        )
+    }
 }

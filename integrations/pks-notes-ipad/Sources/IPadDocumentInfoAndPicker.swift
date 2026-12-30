@@ -50,12 +50,13 @@ struct IPadDocumentInfoView: View {
                     document: document,
                     workspaceRoot: root,
                     onRestored: { message in
+                        guard workspace.root?.standardizedFileURL == root.standardizedFileURL else { return }
                         versionHistoryBanner = message
                         metadataReloadToken &+= 1
-                        guard workspace.root?.standardizedFileURL == root.standardizedFileURL else { return }
                         workspace.refresh(selecting: workspace.selectedDocument?.url)
                     }
                 )
+                .environmentObject(workspace)
                 .environmentObject(appearance)
                 .environmentObject(appLock)
             }
@@ -73,13 +74,16 @@ struct IPadDocumentInfoView: View {
                 return
             }
             isLoadingBacklinks = true
+            let expectedRoot = workspace.root?.standardizedFileURL
             let targetURL = document.url
             let targetKind = document.kind
             let meta = await IPadDocumentInfoMetadataLoader.loadMetadata(
                 for: targetURL,
                 kind: targetKind
             )
-            guard !Task.isCancelled, !isContentProtected else { return }
+            guard !Task.isCancelled,
+                  !isContentProtected,
+                  workspace.root?.standardizedFileURL == expectedRoot else { return }
             sizeText = meta.0
             modifiedText = meta.1
             extraMetrics = meta.2
@@ -88,13 +92,23 @@ struct IPadDocumentInfoView: View {
             async let loadedOutlinks = workspace.outlinks(for: document)
             let resolvedBacklinks = await loadedBacklinks
             let resolvedOutlinks = await loadedOutlinks
-            guard !Task.isCancelled, !isContentProtected else { return }
+            guard !Task.isCancelled,
+                  !isContentProtected,
+                  workspace.root?.standardizedFileURL == expectedRoot else { return }
             backlinks = resolvedBacklinks
             outlinks = resolvedOutlinks
             isLoadingBacklinks = false
             isLoadingOutlinks = false
         }
         .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            metadataReloadToken &+= 1
+        }
+        .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+            if let root = workspaceRoot,
+               workspace.root?.standardizedFileURL != root.standardizedFileURL {
+                showVersionHistory = false
+                versionHistoryBanner = nil
+            }
             metadataReloadToken &+= 1
         }
     }
