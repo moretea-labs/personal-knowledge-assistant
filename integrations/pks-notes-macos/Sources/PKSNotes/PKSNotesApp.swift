@@ -4838,7 +4838,10 @@ struct NotesWindow: View {
                         history: model.navigationHistory, loading: model.loadingNote,
                         onBack: { model.navigateBack() }, onForward: { model.navigateForward() }
                     )
+                    .layoutPriority(1)
                     documentTitleToolbar
+                        .frame(minWidth: 96, idealWidth: 240, maxWidth: 360, alignment: .leading)
+                        .layoutPriority(-1)
                 }.buttonStyle(.plain)
             }
 
@@ -5133,6 +5136,7 @@ struct NotesWindow: View {
                     ) {
                         toggleRelationships()
                     }
+                    .frame(width: 30, height: 30)
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                     .help(language.text("Links and related notes"))
                     .accessibilityLabel(language.text("Links and related notes"))

@@ -57,4 +57,29 @@ final class AccessibilityIdentifierTests: XCTestCase {
             )
         }
     }
+
+    func testNavigationTitleToolbarIsWidthBoundedForNarrowWindows() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: packageRoot.appendingPathComponent("Sources/PKSNotes/PKSNotesApp.swift"),
+            encoding: .utf8
+        )
+        let lines = source.components(separatedBy: .newlines)
+        let navIndex = try XCTUnwrap(
+            lines.firstIndex(where: { $0.contains("ToolbarItem(placement: .navigation)") }),
+            "Missing navigation ToolbarItem in PKSNotesApp.swift"
+        )
+        let snippet = lines[navIndex..<min(lines.count, navIndex + 16)].joined(separator: "\n")
+        XCTAssertTrue(
+            snippet.contains("maxWidth: 360"),
+            "documentTitleToolbar must cap maxWidth inside .navigation ToolbarItem so narrow windows (920-960pt) keep core .primaryAction controls visible"
+        )
+        XCTAssertTrue(
+            snippet.contains(".layoutPriority(-1)"),
+            "documentTitleToolbar must yield layout priority to history controls and .primaryAction toolbar items"
+        )
+    }
 }
