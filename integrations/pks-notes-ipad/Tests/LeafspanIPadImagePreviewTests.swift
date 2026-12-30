@@ -146,6 +146,40 @@ final class LeafspanIPadImagePreviewTests: XCTestCase {
         XCTAssertTrue(session.isCurrent(gen2))
     }
 
+    func testAnnotationSessionStateInvalidatesInFlightSaveAcrossDisappearCancelAndReload() {
+        let session = IPadImageAnnotationSessionState()
+        _ = session.beginLoadGeneration()
+        let save1 = session.beginSaveGeneration()
+        XCTAssertTrue(session.isSaveCurrent(loadGeneration: save1.loadGeneration, saveGeneration: save1.saveGeneration))
+
+        // Transient disappear + reappear must keep prior in-flight save invalidated.
+        session.markDisappeared()
+        XCTAssertFalse(session.isSaveCurrent(loadGeneration: save1.loadGeneration, saveGeneration: save1.saveGeneration))
+        session.markAppeared()
+        XCTAssertFalse(session.isSaveCurrent(loadGeneration: save1.loadGeneration, saveGeneration: save1.saveGeneration))
+
+        // Cancel invalidates active save generation immediately.
+        let save2 = session.beginSaveGeneration()
+        XCTAssertTrue(session.isSaveCurrent(loadGeneration: save2.loadGeneration, saveGeneration: save2.saveGeneration))
+        session.cancelActiveSave()
+        XCTAssertFalse(session.isSaveCurrent(loadGeneration: save2.loadGeneration, saveGeneration: save2.saveGeneration))
+
+        // Reload advances both load and save generations.
+        let save3 = session.beginSaveGeneration()
+        _ = session.beginLoadGeneration()
+        XCTAssertFalse(session.isSaveCurrent(loadGeneration: save3.loadGeneration, saveGeneration: save3.saveGeneration))
+    }
+
+    func testCloudEvictedImageFailurePolicySurfacesDownloadAndRetryActions() {
+        let evicted = IPadPDFLoadFailurePolicy.resolve(isCloudEvicted: true, trackerState: nil)
+        XCTAssertTrue(evicted.showsDownloadButton)
+        XCTAssertFalse(evicted.isDownloading)
+
+        let downloading = IPadPDFLoadFailurePolicy.resolve(isCloudEvicted: true, trackerState: .downloading)
+        XCTAssertFalse(downloading.showsDownloadButton)
+        XCTAssertTrue(downloading.isDownloading)
+    }
+
     func testImageAnnotationToolbarPolicyEnforcesTargetsSaveGateSelectionAndZoomFormatting() {
         XCTAssertGreaterThanOrEqual(IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget, 44)
 

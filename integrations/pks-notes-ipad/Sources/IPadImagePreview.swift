@@ -3,61 +3,19 @@ import PencilKit
 import SwiftUI
 import UIKit
 
-enum IPadImageAnnotationToolbarPolicy {
-    static let minimumInteractiveTarget: CGFloat = LeafspanDesignMetrics.minimumInteractiveTarget
-
-    static func canSave(strokeCount: Int, isSaving: Bool) -> Bool {
-        !isSaving && strokeCount > 0
-    }
-
-    static func showsColorSwatches(toolKind: Int) -> Bool {
-        toolKind != 2
-    }
-
-    static func showsStrokeWidthTiers(toolKind: Int) -> Bool {
-        toolKind == 0
-    }
-
-    static func isToolSelected(_ index: Int, activeToolKind: Int) -> Bool {
-        index == activeToolKind
-    }
-
-    static func isSwatchSelected(_ index: Int, activeColorIndex: Int) -> Bool {
-        index == activeColorIndex
-    }
-
-    static func isWidthTierSelected(_ tier: Int, activeWidthTier: Int) -> Bool {
-        tier == activeWidthTier
-    }
-
-    static func showsFingerDrawToggle(isPhone: Bool) -> Bool {
-        !isPhone
-    }
-
-    static func isFingerDrawSelected(_ fingerDraws: Bool) -> Bool {
-        fingerDraws
-    }
-
-    static func fingerDrawStatusMessage(fingerDraws: Bool) -> String {
-        fingerDraws
-            ? String(localized: "Finger drawing enabled")
-            : String(localized: "Apple Pencil only · Finger scrolls")
-    }
-
-    static func zoomPercentageText(effectiveScale: CGFloat) -> String {
-        "\(Int(round(effectiveScale * 100)))%"
-    }
-}
-
 struct LocalImagePreview: View {
     let url: URL
     var isActive: Bool = true
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @ObservedObject private var downloadTracker = IPadCloudDownloadTracker.shared
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = false
     @State private var loadedImage: UIImage?
     @State private var didFail = false
+    @State private var loadFailedIsCloudEvicted = false
     @State private var imageReloadToken = 0
     @State private var isSavingAnnotation = false
     @State private var confirmsDiscardAnnotation = false
@@ -75,7 +33,12 @@ struct LocalImagePreview: View {
     @State private var canvasSize: CGSize = .zero
     @State private var statusMessage: String?
     @State private var statusToastTask: Task<Void, Never>?
+    @State private var saveTask: Task<Void, Never>?
     @StateObject private var annotationSession = IPadImageAnnotationSessionState()
+
+    private var isContentProtected: Bool {
+        appLock.isNoteContentProtected(url)
+    }
 
     private var effectiveScale: CGFloat {
         isAnnotating ? 1 : min(max(scale * pinchScale, 1), 4.5)
@@ -174,19 +137,37 @@ struct LocalImagePreview: View {
                         }
                     }
             } else if didFail {
+                let presentation = IPadPDFLoadFailurePolicy.resolve(
+                    isCloudEvicted: loadFailedIsCloudEvicted,
+                    trackerState: downloadTracker.state(for: url)
+                )
                 ContentUnavailableView {
-                    Label(
-                        String(localized: "Unable to Open Document"),
-                        systemImage: "exclamationmark.triangle"
-                    )
+                    Label(presentation.title, systemImage: presentation.symbolName)
                 } description: {
-                    EmptyView()
-                } actions: {
-                    Button(String(localized: "Refresh")) {
-                        imageReloadToken &+= 1
+                    if let description = presentation.description {
+                        Text(description)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("leafspan.imagePreview.refresh")
+                } actions: {
+                    HStack(spacing: 10) {
+                        if presentation.isDownloading {
+                            ProgressView().controlSize(.small)
+                        } else if presentation.showsDownloadButton {
+                            Button(String(localized: "Download")) {
+                                IPadCloudDownloadActions.triggerDownload(for: url) { result in
+                                    if result.firstErrorMessage == nil {
+                                        imageReloadToken &+= 1
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("leafspan.imagePreview.download")
+                        }
+                        Button(presentation.refreshButtonTitle) {
+                            imageReloadToken &+= 1
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("leafspan.imagePreview.refresh")
+                    }
                 }
             } else {
                 ProgressView()
@@ -215,6 +196,10 @@ struct LocalImagePreview: View {
                         IPadFloatingGlassPill(cornerRadius: 20) {
                             HStack(spacing: 6) {
                                 Button {
+                                    guard LeafspanImageAnnotationSavePolicy.canBeginAnnotation(
+                                        hasImage: loadedImage != nil,
+                                        isContentProtected: isContentProtected
+                                    ) else { return }
                                     withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                                         scale = 1
                                         offset = .zero
@@ -272,7 +257,10 @@ struct LocalImagePreview: View {
                                 Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
 
                                 Button {
-                                    if let img = loadedImage {
+                                    if LeafspanImageAnnotationSavePolicy.canCopyImage(
+                                        hasImage: loadedImage != nil,
+                                        isContentProtected: isContentProtected
+                                    ), let img = loadedImage {
                                         UIPasteboard.general.image = img
                                         showToast(String(localized: "Copied image"))
                                     }
@@ -321,28 +309,41 @@ struct LocalImagePreview: View {
             annotationSession.markAppeared()
         }
         .onDisappear {
+            cancelActiveAnnotationWork(clearLoadedImage: false)
             annotationSession.markDisappeared()
             statusToastTask?.cancel()
             statusToastTask = nil
         }
-        .task(id: "\(url.standardizedFileURL.path)#\(imageReloadToken)") {
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            if isContentProtected { cancelActiveAnnotationWork(clearLoadedImage: true) }
+        }
+        .onChange(of: appLock.isLocked) { _, isLocked in
+            if isLocked || isContentProtected { cancelActiveAnnotationWork(clearLoadedImage: true) }
+        }
+        .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+            cancelActiveAnnotationWork(clearLoadedImage: false)
+        }
+        .task(id: "\(url.standardizedFileURL.path)#\(imageReloadToken)#\(isContentProtected)") {
+            cancelActiveAnnotationWork(clearLoadedImage: true)
             _ = annotationSession.beginLoadGeneration()
-            loadedImage = nil
             didFail = false
+            loadFailedIsCloudEvicted = false
             scale = 1
             offset = .zero
-            isSavingAnnotation = false
-            isAnnotating = false
-            drawing = PKDrawing()
-            drawingHistory.reset()
+            guard LeafspanImageAnnotationSavePolicy.canLoad(isContentProtected: isContentProtected) else { return }
             let targetURL = url
-            let decoded = await Task.detached(priority: .userInitiated) {
-                IPadCoordinatedFileReader.loadDownsampledImage(from: targetURL)
+            let expectedRoot = workspace.root?.standardizedFileURL
+            let (decoded, isEvicted) = await Task.detached(priority: .userInitiated) {
+                let image = IPadCoordinatedFileReader.loadDownsampledImage(from: targetURL)
+                let evicted = image == nil && IPadCoordinatedFileReader.isEvictedPlaceholder(at: targetURL)
+                return (image, evicted)
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isContentProtected,
+                  workspace.root?.standardizedFileURL == expectedRoot else { return }
             if let decoded {
                 loadedImage = decoded
             } else {
+                loadFailedIsCloudEvicted = isEvicted
                 didFail = true
             }
         }
@@ -568,54 +569,99 @@ struct LocalImagePreview: View {
         .accessibilityIdentifier("leafspan.imagePreview.ink.fingerDraw")
     }
 
+    private func cancelActiveAnnotationWork(clearLoadedImage: Bool) {
+        saveTask?.cancel()
+        saveTask = nil
+        annotationSession.cancelActiveSave()
+        isSavingAnnotation = false
+        confirmsDiscardAnnotation = false
+        drawing = PKDrawing()
+        drawingHistory.reset()
+        isAnnotating = false
+        if clearLoadedImage {
+            loadedImage = nil
+        }
+    }
+
     private func saveAnnotatedImage() {
-        guard !isSavingAnnotation else { return }
-        let targetURL = url
-        let expectedGeneration = annotationSession.generation
-        let currentDrawing = drawing
         let overlaySize = canvasSize
-        let fallbackImage = loadedImage
-        guard !currentDrawing.strokes.isEmpty, overlaySize.width > 1, overlaySize.height > 1 else {
-            isAnnotating = false
+        let currentDrawing = drawing
+        guard LeafspanImageAnnotationSavePolicy.canStartSave(
+            isSaving: isSavingAnnotation,
+            isContentProtected: isContentProtected,
+            strokeCount: currentDrawing.strokes.count,
+            overlaySize: overlaySize
+        ) else {
+            if currentDrawing.strokes.isEmpty { isAnnotating = false }
             return
         }
+        let targetURL = url
+        let expectedRoot = workspace.root?.standardizedFileURL
+        let fallbackImage = loadedImage
+        let tokens = annotationSession.beginSaveGeneration()
+        saveTask?.cancel()
         isSavingAnnotation = true
-        Task.detached(priority: .userInitiated) {
-            let baseImage = (try? IPadCoordinatedFileReader.readData(from: targetURL)).flatMap { UIImage(data: $0) } ?? fallbackImage
-            guard let baseImage,
-                  let (rendered, data) = Self.renderAnnotatedImageData(
+        saveTask = Task { @MainActor in
+            defer {
+                if annotationSession.saveGeneration == tokens.saveGeneration {
+                    isSavingAnnotation = false
+                    saveTask = nil
+                }
+            }
+            let renderResult = await Task.detached(priority: .userInitiated) { () -> (UIImage, Data)? in
+                guard !Task.isCancelled else { return nil }
+                let baseImage = (try? IPadCoordinatedFileReader.readData(from: targetURL)).flatMap { UIImage(data: $0) } ?? fallbackImage
+                guard !Task.isCancelled, let baseImage else { return nil }
+                return Self.renderAnnotatedImageData(
                     baseImage: baseImage,
                     drawing: currentDrawing,
                     overlaySize: overlaySize,
                     pathExtension: targetURL.pathExtension
-                  ) else {
-                await MainActor.run {
-                    guard annotationSession.isCurrent(expectedGeneration) else { return }
-                    isSavingAnnotation = false
-                    showToast(String(localized: "Failed to save annotated image"))
-                }
+                )
+            }.value
+            let canCommit = LeafspanImageAnnotationSavePolicy.canCommitSave(
+                isCancelled: Task.isCancelled,
+                isSessionCurrent: annotationSession.isSaveCurrent(
+                    loadGeneration: tokens.loadGeneration,
+                    saveGeneration: tokens.saveGeneration
+                ),
+                isContentProtected: isContentProtected,
+                expectedWorkspaceRoot: expectedRoot,
+                currentWorkspaceRoot: workspace.root
+            )
+            guard canCommit else { return }
+            guard let (rendered, data) = renderResult else {
+                showToast(String(localized: "Failed to save annotated image"))
                 return
             }
             do {
-                try Self.writeCoordinatedImageData(data, to: targetURL)
-                await MainActor.run {
-                    IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                    guard annotationSession.isCurrent(expectedGeneration) else { return }
-                    isSavingAnnotation = false
-                    loadedImage = rendered
-                    drawing = PKDrawing()
-                    drawingHistory.reset()
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-                        isAnnotating = false
-                    }
-                    showToast(String(localized: "Saved annotated image"))
+                try await Task.detached(priority: .userInitiated) {
+                    try Self.writeCoordinatedImageData(data, to: targetURL)
+                }.value
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                guard LeafspanImageAnnotationSavePolicy.canCommitSave(
+                    isCancelled: Task.isCancelled,
+                    isSessionCurrent: annotationSession.isSaveCurrent(
+                        loadGeneration: tokens.loadGeneration,
+                        saveGeneration: tokens.saveGeneration
+                    ),
+                    isContentProtected: isContentProtected,
+                    expectedWorkspaceRoot: expectedRoot,
+                    currentWorkspaceRoot: workspace.root
+                ) else { return }
+                loadedImage = rendered
+                drawing = PKDrawing()
+                drawingHistory.reset()
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                    isAnnotating = false
                 }
+                showToast(String(localized: "Saved annotated image"))
             } catch {
-                await MainActor.run {
-                    guard annotationSession.isCurrent(expectedGeneration) else { return }
-                    isSavingAnnotation = false
-                    showToast(error.localizedDescription)
-                }
+                guard annotationSession.isSaveCurrent(
+                    loadGeneration: tokens.loadGeneration,
+                    saveGeneration: tokens.saveGeneration
+                ), !isContentProtected else { return }
+                showToast(error.localizedDescription)
             }
         }
     }
@@ -682,101 +728,6 @@ struct LocalImagePreview: View {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     statusMessage = nil
                 }
-            }
-        }
-    }
-}
-
-@MainActor
-final class IPadImageAnnotationSessionState: ObservableObject {
-    private(set) var generation: Int = 0
-    private(set) var isMounted: Bool = true
-
-    @discardableResult
-    func beginLoadGeneration() -> Int {
-        isMounted = true
-        generation &+= 1
-        return generation
-    }
-
-    func markAppeared() {
-        isMounted = true
-    }
-
-    func markDisappeared() {
-        isMounted = false
-    }
-
-    func isCurrent(_ expectedGeneration: Int) -> Bool {
-        isMounted && generation == expectedGeneration
-    }
-}
-
-struct IPadImageInkCanvas: UIViewRepresentable {
-    @Binding var drawing: PKDrawing
-    let tool: PKTool
-    var drawingPolicy: PKCanvasViewDrawingPolicy = .anyInput
-    let onStrokeCommitted: (PKDrawing, PKDrawing) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(drawing: $drawing, onStrokeCommitted: onStrokeCommitted)
-    }
-
-    func makeUIView(context: Context) -> PKCanvasView {
-        let canvas = LeafspanPKCanvasView()
-        canvas.backgroundColor = .clear
-        canvas.isOpaque = false
-        canvas.isScrollEnabled = false
-        canvas.drawingPolicy = drawingPolicy
-        canvas.tool = tool
-        Self.syncCanvas(canvas, drawing: drawing, coordinator: context.coordinator)
-        canvas.delegate = context.coordinator
-        return canvas
-    }
-
-    func updateUIView(_ canvas: PKCanvasView, context: Context) {
-        context.coordinator.drawing = $drawing
-        context.coordinator.onStrokeCommitted = onStrokeCommitted
-        if canvas.drawingPolicy != drawingPolicy {
-            canvas.drawingPolicy = drawingPolicy
-        }
-        canvas.tool = tool
-        Self.syncCanvas(canvas, drawing: drawing, coordinator: context.coordinator)
-    }
-
-    static func syncCanvas(_ canvas: PKCanvasView, drawing: PKDrawing, coordinator: Coordinator) {
-        if canvas.drawing != drawing {
-            coordinator.isSyncing = true
-            canvas.drawing = drawing
-            canvas.undoManager?.removeAllActions()
-            coordinator.lastKnownDrawing = drawing
-            coordinator.isSyncing = false
-        } else if coordinator.lastKnownDrawing != drawing {
-            coordinator.lastKnownDrawing = drawing
-        }
-    }
-
-    final class Coordinator: NSObject, PKCanvasViewDelegate {
-        var drawing: Binding<PKDrawing>
-        var onStrokeCommitted: (PKDrawing, PKDrawing) -> Void
-        var isSyncing = false
-        var lastKnownDrawing: PKDrawing
-
-        init(drawing: Binding<PKDrawing>, onStrokeCommitted: @escaping (PKDrawing, PKDrawing) -> Void) {
-            self.drawing = drawing
-            self.onStrokeCommitted = onStrokeCommitted
-            self.lastKnownDrawing = drawing.wrappedValue
-        }
-
-        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            guard !isSyncing else { return }
-            let previous = lastKnownDrawing
-            let updated = canvasView.drawing
-            guard updated != previous else { return }
-            lastKnownDrawing = updated
-            DispatchQueue.main.async {
-                self.onStrokeCommitted(previous, updated)
-                self.drawing.wrappedValue = updated
             }
         }
     }
