@@ -41,6 +41,7 @@ final class AccessibilityIdentifierTests: XCTestCase {
             ("Sources/PKSNotes/PKSNotesApp.swift", "pks-markdown-document-host"),
             ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-relationships-scroll"),
             ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-auxiliary-list-panel"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "pks-markdown-edit-pane"),
         ]
         for contract in contracts {
             let source = try String(contentsOf: packageRoot.appendingPathComponent(contract.file), encoding: .utf8)
@@ -74,8 +75,16 @@ final class AccessibilityIdentifierTests: XCTestCase {
         )
         let snippet = lines[navIndex..<min(lines.count, navIndex + 16)].joined(separator: "\n")
         XCTAssertTrue(
-            snippet.contains("maxWidth: 360"),
+            snippet.contains("maxWidth: 300"),
             "documentTitleToolbar must cap maxWidth inside .navigation ToolbarItem so narrow windows (920-960pt) keep core .primaryAction controls visible"
+        )
+        XCTAssertFalse(
+            snippet.contains("idealWidth:"),
+            "documentTitleToolbar must not force an idealWidth that prevents AppKit NSToolbar from shrinking in narrow windows"
+        )
+        XCTAssertTrue(
+            snippet.contains(".clipped()"),
+            "documentTitleToolbar must clip overflowing title/path text inside its .navigation ToolbarItem bounds"
         )
         XCTAssertTrue(
             snippet.contains(".layoutPriority(-1)"),

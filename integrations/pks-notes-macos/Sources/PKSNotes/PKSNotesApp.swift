@@ -1431,7 +1431,7 @@ struct NotesWindow: View {
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .layoutPriority(-1)
                                         .help(path.fullPath)
                                         .accessibilityLabel(path.breadcrumb)
                                         .accessibilityIdentifier("pks-document-path-toolbar")
@@ -1470,14 +1470,13 @@ struct NotesWindow: View {
                                         .accessibilityIdentifier("pks-document-path-copy")
                                     }
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .layoutPriority(-1)
                             }
                         }
                     }
                     // Keep toolbar title height invariant across Markdown and Mind Map modes
                     // while letting the single-line Mind Map title stay vertically centered.
                     .frame(minHeight: 34, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
                     .contextMenu {
                         if let fileURL = activeDocumentFileURL {
@@ -4196,6 +4195,7 @@ struct NotesWindow: View {
         }
         .help(row.item.url.path)
         .id(row.id)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(row.item.isFolder ? "pks-folder-\(row.item.name)" : row.item.id)
     }
 
@@ -4840,7 +4840,8 @@ struct NotesWindow: View {
                     )
                     .layoutPriority(1)
                     documentTitleToolbar
-                        .frame(minWidth: 96, idealWidth: 240, maxWidth: 360, alignment: .leading)
+                        .frame(minWidth: 80, maxWidth: 300, alignment: .leading)
+                        .clipped()
                         .layoutPriority(-1)
                 }.buttonStyle(.plain)
             }
@@ -7421,6 +7422,7 @@ struct NotesWindow: View {
                     .allowsHitTesting(effectiveMode != .read)
                     .disabled(effectiveMode == .read || model.loadingNote)
                     .accessibilityHidden(effectiveMode == .read)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("pks-markdown-edit-pane")
                     .zIndex(effectiveMode == .read ? 0 : 1)
 
