@@ -570,4 +570,29 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertGreaterThan(png?.count ?? 0, 500)
         XCTAssertEqual(Array((png ?? Data()).prefix(4)), [0x89, 0x50, 0x4E, 0x47])
     }
+
+    @MainActor
+    func testDiagramExportFeedbackCopyAndReentrancyGuard() {
+        XCTAssertEqual(LeafspanDiagramCopy.exporting(.english), "Exporting…")
+        XCTAssertEqual(LeafspanDiagramCopy.exporting(.simplifiedChinese), "正在导出…")
+        XCTAssertEqual(LeafspanDiagramCopy.exporting(.japanese), "書き出し中…")
+        XCTAssertEqual(LeafspanDiagramCopy.exported(.english, filename: "diagram.png"), "Exported diagram.png")
+        XCTAssertEqual(LeafspanDiagramCopy.exported(.simplifiedChinese, filename: "diagram.png"), "已导出 diagram.png")
+        XCTAssertEqual(LeafspanDiagramCopy.exported(.japanese, filename: "diagram.png"), "diagram.png を書き出しました")
+        XCTAssertEqual(LeafspanDiagramCopy.copiedImage(.english), "Copied image")
+
+        let controller = LeafspanRichWebBlockController()
+        XCTAssertFalse(controller.isExporting)
+        XCTAssertNil(controller.statusMessage)
+        controller.isExporting = true
+        controller.exportPNG()
+        controller.exportPDF()
+        controller.exportSVG()
+        controller.copyRenderedImage()
+        XCTAssertTrue(controller.isExporting)
+        XCTAssertNil(controller.errorMessage)
+        controller.isExporting = false
+        controller.flashStatus(LeafspanDiagramCopy.copiedImage(.english))
+        XCTAssertEqual(controller.statusMessage, "Copied image")
+    }
 }

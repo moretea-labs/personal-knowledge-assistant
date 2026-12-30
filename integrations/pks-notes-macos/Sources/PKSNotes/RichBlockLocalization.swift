@@ -49,6 +49,22 @@ enum LeafspanDiagramCopy {
         language.localized(en: "Export SVG", zh: "导出 SVG", ja: "SVG を書き出す")
     }
 
+    static func exporting(_ language: AppLanguage) -> String {
+        language.localized(en: "Exporting…", zh: "正在导出…", ja: "書き出し中…")
+    }
+
+    static func exported(_ language: AppLanguage, filename: String) -> String {
+        language.localized(
+            en: "Exported \(filename)",
+            zh: "已导出 \(filename)",
+            ja: "\(filename) を書き出しました"
+        )
+    }
+
+    static func copiedImage(_ language: AppLanguage) -> String {
+        language.localized(en: "Copied image", zh: "已复制图片", ja: "画像をコピーしました")
+    }
+
     static func diagramActions(_ language: AppLanguage) -> String {
         language.localized(en: "Diagram actions", zh: "图表操作", ja: "図の操作")
     }

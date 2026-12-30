@@ -364,12 +364,15 @@ private struct LeafspanMathExpandedView: View {
                         Button { rendererController.copyRenderedImage() } label: {
                             Label(language.localized(en: "Copy image", zh: "复制图片", ja: "画像をコピー"), systemImage: "photo.on.rectangle")
                         }
+                        .disabled(rendererController.isExporting)
                         Button { rendererController.exportPNG() } label: {
                             Label(language.localized(en: "Export PNG", zh: "导出 PNG", ja: "PNG を書き出す"), systemImage: "square.and.arrow.down")
                         }
+                        .disabled(rendererController.isExporting)
                         Button { rendererController.exportPDF() } label: {
                             Label(language.localized(en: "Export PDF", zh: "导出 PDF", ja: "PDF を書き出す"), systemImage: "doc")
                         }
+                        .disabled(rendererController.isExporting)
                         Button { rendererController.resetZoom() } label: {
                             Label(language.localized(en: "Actual size", zh: "实际大小", ja: "実際のサイズ"), systemImage: "1.magnifyingglass")
                         }
@@ -387,6 +390,14 @@ private struct LeafspanMathExpandedView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 .help(language.localized(en: "Close", zh: "关闭", ja: "閉じる"))
+            }
+            .overlay(alignment: .leading) {
+                LeafspanExportFeedbackPill(
+                    isExporting: rendererController.isExporting,
+                    statusMessage: rendererController.statusMessage,
+                    language: language
+                )
+                .offset(x: -132)
             }
             .padding(.top, 12)
             .padding(.trailing, 12)

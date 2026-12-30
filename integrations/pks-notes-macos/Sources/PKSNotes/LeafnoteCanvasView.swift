@@ -598,6 +598,8 @@ struct LeafnoteCanvasView: View {
     @State private var loadError: String?
     @State private var saveError: String?
     @State private var statusBanner: String?
+    @State private var isExporting = false
+    @State private var exportProgressText: String?
     @State private var undoStack: [([LeafspanCanvasNode], [LeafspanCanvasConnector])] = []
     @State private var redoStack: [([LeafspanCanvasNode], [LeafspanCanvasConnector])] = []
     /// Tail of the serial save queue; each `persist` waits for the previous write.
@@ -1784,12 +1786,27 @@ struct LeafnoteCanvasView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .disabled(isExporting)
                 .help(language.text("Export whiteboard as PNG or PDF"))
             }
 
             Spacer(minLength: 8)
 
-            if let statusBanner {
+            if isExporting, let exportProgressText {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(exportProgressText)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                .accessibilityIdentifier("pks-leafnote-export-progress")
+                .transition(.opacity)
+            } else if let statusBanner {
                 Text(statusBanner)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.accentColor)
@@ -3691,7 +3708,13 @@ struct LeafnoteCanvasView: View {
 
     @MainActor
     private func exportPNG() async {
-        guard let page = activePage else { return }
+        guard !isExporting, let page = activePage else { return }
+        isExporting = true
+        exportProgressText = LeafspanDiagramCopy.exporting(language)
+        defer {
+            isExporting = false
+            exportProgressText = nil
+        }
         let pageInk = await renderInkImage(for: page)
         guard let data = LeafnoteCanvasExporter.pngData(
             page: page,
@@ -3702,6 +3725,7 @@ struct LeafnoteCanvasView: View {
             flashStatus(language.text("Export failed"))
             return
         }
+        exportProgressText = nil
         presentSavePanel(
             data: data,
             suggestedFilename: url.deletingPathExtension().lastPathComponent + ".png",
@@ -3711,9 +3735,18 @@ struct LeafnoteCanvasView: View {
 
     @MainActor
     private func exportPDF() async {
-        guard let descriptor, !descriptor.pages.isEmpty else { return }
+        guard !isExporting, let descriptor, !descriptor.pages.isEmpty else { return }
+        isExporting = true
+        let total = descriptor.pages.count
+        defer {
+            isExporting = false
+            exportProgressText = nil
+        }
         var pageInputs: [(page: LeafspanInkPageDescriptor, inkImage: NSImage?, nodes: [LeafspanCanvasNode], connectors: [LeafspanCanvasConnector])] = []
-        for page in descriptor.pages {
+        for (index, page) in descriptor.pages.enumerated() {
+            exportProgressText = total > 1
+                ? "\(LeafspanDiagramCopy.exporting(language)) \(index + 1)/\(total)"
+                : LeafspanDiagramCopy.exporting(language)
             let pageInk = await renderInkImage(for: page)
             let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
             let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
@@ -3723,6 +3756,7 @@ struct LeafnoteCanvasView: View {
             flashStatus(language.text("Export failed"))
             return
         }
+        exportProgressText = nil
         presentSavePanel(
             data: data,
             suggestedFilename: url.deletingPathExtension().lastPathComponent + ".pdf",

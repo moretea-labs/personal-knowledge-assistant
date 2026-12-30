@@ -54,10 +54,17 @@ struct LeafspanDiagramSurface: View {
             }
             .frame(maxWidth: .infinity)
 
-            controls
-                .padding(.top, 4)
-                .padding(.trailing, 4)
-                .opacity(showingSource ? 1 : 0.76)
+            HStack(spacing: 6) {
+                LeafspanExportFeedbackPill(
+                    isExporting: rendererController.isExporting,
+                    statusMessage: rendererController.statusMessage,
+                    language: language
+                )
+                controls
+            }
+            .padding(.top, 4)
+            .padding(.trailing, 4)
+            .opacity(showingSource || rendererController.isExporting || rendererController.statusMessage != nil ? 1 : 0.76)
         }
         .frame(maxWidth: .infinity)
         .background(theme.canvas)
@@ -126,28 +133,28 @@ struct LeafspanDiagramSurface: View {
                 } label: {
                     Label(LeafspanDiagramCopy.copyImage(language), systemImage: "photo.on.rectangle")
                 }
-                .disabled(showingSource)
+                .disabled(showingSource || rendererController.isExporting)
 
                 Button {
                     rendererController.exportPNG()
                 } label: {
                     Label(LeafspanDiagramCopy.exportPNG(language), systemImage: "square.and.arrow.down")
                 }
-                .disabled(showingSource)
+                .disabled(showingSource || rendererController.isExporting)
 
                 Button {
                     rendererController.exportPDF()
                 } label: {
                     Label(LeafspanDiagramCopy.exportPDF(language), systemImage: "doc")
                 }
-                .disabled(showingSource)
+                .disabled(showingSource || rendererController.isExporting)
 
                 Button {
                     rendererController.exportSVG()
                 } label: {
                     Label(LeafspanDiagramCopy.exportSVG(language), systemImage: "curlybraces.square")
                 }
-                .disabled(showingSource)
+                .disabled(showingSource || rendererController.isExporting)
             } label: {
                 controlIcon("ellipsis")
                     .help(LeafspanDiagramCopy.diagramActions(language))
@@ -347,24 +354,28 @@ struct LeafspanDiagramExpandedView: View {
                         } label: {
                             Label(LeafspanDiagramCopy.copyImage(language), systemImage: "photo.on.rectangle")
                         }
+                        .disabled(rendererController.isExporting)
 
                         Button {
                             rendererController.exportPNG()
                         } label: {
                             Label(LeafspanDiagramCopy.exportPNG(language), systemImage: "square.and.arrow.down")
                         }
+                        .disabled(rendererController.isExporting)
 
                         Button {
                             rendererController.exportPDF()
                         } label: {
                             Label(LeafspanDiagramCopy.exportPDF(language), systemImage: "doc")
                         }
+                        .disabled(rendererController.isExporting)
 
                         Button {
                             rendererController.exportSVG()
                         } label: {
                             Label(LeafspanDiagramCopy.exportSVG(language), systemImage: "curlybraces.square")
                         }
+                        .disabled(rendererController.isExporting)
 
                         Button {
                             rendererController.zoomOut()
@@ -473,8 +484,23 @@ struct LeafspanDiagramExpandedView: View {
 
 final class LeafspanRichWebBlockController: ObservableObject {
     @Published var errorMessage: String?
+    @Published var isExporting = false
+    @Published var statusMessage: String?
 
     private weak var webView: WKWebView?
+    private var statusClearTask: Task<Void, Never>?
+
+    func flashStatus(_ text: String) {
+        statusClearTask?.cancel()
+        statusMessage = text
+        statusClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(2_200))
+            guard !Task.isCancelled else { return }
+            if self?.statusMessage == text {
+                self?.statusMessage = nil
+            }
+        }
+    }
 
     func attach(_ webView: WKWebView) {
         self.webView = webView
@@ -570,67 +596,85 @@ final class LeafspanRichWebBlockController: ObservableObject {
     }
 
     func copyRenderedImage() {
+        guard !isExporting else { return }
+        isExporting = true
         snapshotDiagramPNG { [weak self] result in
             DispatchQueue.main.async {
+                guard let self else { return }
+                self.isExporting = false
                 switch result {
                 case .success(let data):
                     NSPasteboard.general.clearContents()
                     if !NSPasteboard.general.setData(data, forType: .png) {
-                        self?.errorMessage = LeafspanDiagramCopy.couldNotCopyRenderedDiagram(.current)
+                        self.errorMessage = LeafspanDiagramCopy.couldNotCopyRenderedDiagram(.current)
+                    } else {
+                        self.flashStatus(LeafspanDiagramCopy.copiedImage(.current))
                     }
                 case .failure(let error):
-                    self?.errorMessage = error.localizedDescription
+                    self.errorMessage = error.localizedDescription
                 }
             }
         }
     }
 
     func exportPNG() {
+        guard !isExporting else { return }
+        isExporting = true
         snapshotDiagramPNG { [weak self] result in
             DispatchQueue.main.async {
+                guard let self else { return }
+                self.isExporting = false
                 switch result {
                 case .success(let data):
-                    self?.save(
+                    self.save(
                         data: data,
                         suggestedName: "Leafspan Diagram.png",
                         contentType: .png
                     )
                 case .failure(let error):
-                    self?.errorMessage = error.localizedDescription
+                    self.errorMessage = error.localizedDescription
                 }
             }
         }
     }
 
     func exportPDF() {
+        guard !isExporting else { return }
+        isExporting = true
         diagramPDFData { [weak self] result in
             DispatchQueue.main.async {
+                guard let self else { return }
+                self.isExporting = false
                 switch result {
                 case .success(let data):
-                    self?.save(
+                    self.save(
                         data: data,
                         suggestedName: "Leafspan Diagram.pdf",
                         contentType: .pdf
                     )
                 case .failure(let error):
-                    self?.errorMessage = error.localizedDescription
+                    self.errorMessage = error.localizedDescription
                 }
             }
         }
     }
 
     func exportSVG() {
+        guard !isExporting else { return }
+        isExporting = true
         styledSVGData { [weak self] result in
             DispatchQueue.main.async {
+                guard let self else { return }
+                self.isExporting = false
                 switch result {
                 case .success(let data):
-                    self?.save(
+                    self.save(
                         data: data,
                         suggestedName: "Leafspan Diagram.svg",
                         contentType: .svg
                     )
                 case .failure(let error):
-                    self?.errorMessage = error.localizedDescription
+                    self.errorMessage = error.localizedDescription
                 }
             }
         }
@@ -798,6 +842,7 @@ final class LeafspanRichWebBlockController: ObservableObject {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
+            flashStatus(LeafspanDiagramCopy.exported(.current, filename: url.lastPathComponent))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -840,6 +885,40 @@ enum DiagramExportError: LocalizedError {
                 zh: "渲染后的 SVG 尚不可用。",
                 ja: "レンダリングされた SVG がまだ利用できません。"
             )
+        }
+    }
+}
+
+struct LeafspanExportFeedbackPill: View {
+    let isExporting: Bool
+    let statusMessage: String?
+    let language: AppLanguage
+
+    var body: some View {
+        if isExporting {
+            HStack(spacing: 5) {
+                ProgressView()
+                    .controlSize(.mini)
+                Text(LeafspanDiagramCopy.exporting(language))
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+            .accessibilityIdentifier("pks-export-progress-pill")
+            .transition(.opacity)
+        } else if let statusMessage {
+            Text(statusMessage)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                .accessibilityIdentifier("pks-export-status-pill")
+                .transition(.opacity)
         }
     }
 }
