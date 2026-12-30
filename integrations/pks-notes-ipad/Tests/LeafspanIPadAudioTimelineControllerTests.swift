@@ -513,4 +513,38 @@ final class LeafspanIPadAudioTimelineControllerTests: XCTestCase {
             IPadAudioTimelineController.localizedMessage(for: .manifestInCloud)
         )
     }
+
+    func testStartRecordingResetsStaleMemoryWhenManifestMissingAndPersistsInitialMarker() async throws {
+        let pkg = tempDirectory.appendingPathComponent("MissingManifestBeforeStart.leafnote", isDirectory: true)
+        let store = LeafspanAudioTimelineStore(packageRootURL: pkg)
+        let staleEntry = store.makeNewRecordingEntry(title: "Stale", id: "stale-rec")
+        try store.saveManifest(LeafspanAudioTimelineManifest(recordings: [staleEntry]))
+
+        let controller = IPadAudioTimelineController(
+            requestRecordPermission: { true },
+            startRecorderAtURL: { url, settings, delegate in
+                let recorder = try AVAudioRecorder(url: url, settings: settings)
+                recorder.delegate = delegate
+                try Data("audio".utf8).write(to: url)
+                return recorder
+            }
+        )
+        controller.configure(packageURL: pkg)
+        XCTAssertEqual(controller.manifest.recordings.count, 1)
+
+        // Remove timeline.json externally before recording starts.
+        try FileManager.default.removeItem(at: store.manifestURL)
+        await controller.startRecording(currentPageIndex: 3)
+
+        XCTAssertTrue(controller.isRecording)
+        XCTAssertNil(controller.errorMessage)
+        XCTAssertEqual(controller.manifest.recordings.count, 1)
+        XCTAssertNotEqual(controller.manifest.recordings.first?.id, staleEntry.id)
+        XCTAssertEqual(controller.selectedMarkers.map(\.pageIndex), [3])
+
+        controller.stopRecording()
+        XCTAssertFalse(controller.isRecording)
+        XCTAssertEqual(store.loadManifest().recordings.count, 1)
+        XCTAssertEqual(store.loadManifest().markers.map(\.pageIndex), [3])
+    }
 }

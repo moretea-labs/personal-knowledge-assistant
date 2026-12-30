@@ -183,47 +183,54 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             errorMessage = String(localized: "Microphone permission is required to record audio notes.")
             return
         }
+        guard prepareManifestForRecording(using: store) else { return }
+        beginRecordingSession(using: store, currentPageIndex: currentPageIndex)
+    }
+
+    private static let recordingSettings: [String: Any] = [
+        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: 44100.0,
+        AVNumberOfChannelsKey: 1,
+        AVEncoderBitRateKey: 64000,
+        AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+    ]
+
+    private func prepareManifestForRecording(using store: LeafspanAudioTimelineStore) -> Bool {
         switch store.loadManifestStatus() {
         case .evictedPlaceholder:
             manifestBlockedByCloudPlaceholder = true
             let target = LeafspanCloudFileInspector.downloadTargetURL(for: store.manifestURL)
             try? FileManager.default.startDownloadingUbiquitousItem(at: target)
             errorMessage = String(localized: "Audio timeline index is still downloading from iCloud.")
-            return
+            return false
         case .unreadable(let reason):
             manifestBlockedByCloudPlaceholder = true
             errorMessage = Self.localizedUnreadableReason(reason)
-            return
+            return false
         case .loaded(let latest):
             manifest = latest
             manifestBlockedByCloudPlaceholder = false
-        case .corrupt:
+            return true
+        case .corrupt, .missing:
             manifest = LeafspanAudioTimelineManifest()
             manifestBlockedByCloudPlaceholder = false
-        case .missing:
-            manifestBlockedByCloudPlaceholder = false
+            return true
         }
+    }
 
+    private func beginRecordingSession(using store: LeafspanAudioTimelineStore, currentPageIndex: Int) {
         var createdTargetURL: URL?
         var didStartRecorder = false
         var didAttemptAudioActivation = false
         do {
             try store.ensureAudioDirectory()
-            let title = nextUniqueRecordingTitle()
-            let entry = store.makeNewRecordingEntry(title: title)
+            let entry = store.makeNewRecordingEntry(title: nextUniqueRecordingTitle())
             let targetURL = try store.audioFileURL(for: entry)
             createdTargetURL = targetURL
 
-            let settings: [String: Any] = [
-                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 44100.0,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderBitRateKey: 64000,
-                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-            ]
             _ = bumpAudioSessionGeneration()
             didAttemptAudioActivation = true
-            guard let newRecorder = try startRecorderAtURL(targetURL, settings, self) else {
+            guard let newRecorder = try startRecorderAtURL(targetURL, Self.recordingSettings, self) else {
                 try? FileManager.default.removeItem(at: targetURL)
                 errorMessage = String(localized: "Could not start audio recording.")
                 deactivateAudioSession()
@@ -233,13 +240,9 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
 
             var updatedManifest = manifest
             updatedManifest.recordings.append(entry)
-            let startMarker = LeafspanAudioTimelineMarker(
-                recordingID: entry.id,
-                pageIndex: currentPageIndex,
-                timestampSeconds: 0,
-                label: String.localizedStringWithFormat(String(localized: "Page %d"), currentPageIndex + 1)
+            updatedManifest.markers.append(
+                makePageMarker(recordingID: entry.id, pageIndex: currentPageIndex, timestampSeconds: 0)
             )
-            updatedManifest.markers.append(startMarker)
             guard persistManifest(updatedManifest, using: store) else {
                 newRecorder.delegate = nil
                 newRecorder.stop()
@@ -249,15 +252,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
                 return
             }
 
-            recorder = newRecorder
-            activeRecordingEntry = entry
-            selectedRecordingID = entry.id
-            manifest = updatedManifest
-
-            isRecording = true
-            currentTimeSeconds = 0
-            durationSeconds = 0
-            startTimer()
+            activateRecordingState(recorder: newRecorder, entry: entry, updatedManifest: updatedManifest)
         } catch {
             if !didStartRecorder, let createdTargetURL {
                 try? FileManager.default.removeItem(at: createdTargetURL)
@@ -267,6 +262,34 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             }
             errorMessage = localizedErrorMessage(for: error)
         }
+    }
+
+    private func activateRecordingState(
+        recorder newRecorder: AVAudioRecorder,
+        entry: LeafspanAudioRecordingEntry,
+        updatedManifest: LeafspanAudioTimelineManifest
+    ) {
+        recorder = newRecorder
+        activeRecordingEntry = entry
+        selectedRecordingID = entry.id
+        manifest = updatedManifest
+        isRecording = true
+        currentTimeSeconds = 0
+        durationSeconds = 0
+        startTimer()
+    }
+
+    private func makePageMarker(
+        recordingID: String,
+        pageIndex: Int,
+        timestampSeconds: Double
+    ) -> LeafspanAudioTimelineMarker {
+        LeafspanAudioTimelineMarker(
+            recordingID: recordingID,
+            pageIndex: pageIndex,
+            timestampSeconds: max(0, timestampSeconds),
+            label: String.localizedStringWithFormat(String(localized: "Page %d"), pageIndex + 1)
+        )
     }
 
     func stopRecording() {
@@ -420,11 +443,10 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             return
         }
         let stamp = isRecording ? (recorder?.currentTime ?? currentTimeSeconds) : currentTimeSeconds
-        let marker = LeafspanAudioTimelineMarker(
+        let marker = makePageMarker(
             recordingID: entry.id,
             pageIndex: pageIndex,
-            timestampSeconds: max(0, stamp),
-            label: String.localizedStringWithFormat(String(localized: "Page %d"), pageIndex + 1)
+            timestampSeconds: stamp
         )
         var updated = manifest
         updated.markers.append(marker)
