@@ -3260,4 +3260,113 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         IPadMarkdownLinkResolver.splitLeafnote(otherDoc, foundation: foundation, appLock: controller)
         XCTAssertEqual(foundation.interaction.companionDocumentID, otherDoc.id)
     }
+
+    @MainActor
+    func testPerformProtectedShareFlushesAndGuardsWorkspaceAndRelock() async throws {
+        let fm = FileManager.default
+        let rootA = fm.temporaryDirectory.appendingPathComponent("leafspan-share-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory.appendingPathComponent("leafspan-share-b-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        let noteURL = rootA.appendingPathComponent("Draft.md")
+        try "# Initial".write(to: noteURL, atomically: true, encoding: .utf8)
+        let doc = LeafspanDocument(url: noteURL, kind: .markdown, modifiedAt: Date())
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(rootA)
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+
+        // 1. Unlocked note flushes pending edits before invoking share.
+        var sharedURLs: [URL] = []
+        var flushCount = 0
+        IPadLockedNotePrivacyPolicy.performProtectedShare(
+            for: doc,
+            workspace: workspace,
+            appLock: controller,
+            flushPendingEdits: { flushedDoc in
+                flushCount += 1
+                try? "# Flushed".write(to: flushedDoc.url, atomically: true, encoding: .utf8)
+            },
+            share: { url in
+                sharedURLs.append(url)
+            }
+        )
+        for _ in 0..<20 where sharedURLs.isEmpty {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(flushCount, 1)
+        XCTAssertEqual(sharedURLs.map(\.standardizedFileURL), [noteURL.standardizedFileURL])
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# Flushed")
+
+        // 2. Workspace switch during flush aborts share.
+        sharedURLs.removeAll()
+        IPadLockedNotePrivacyPolicy.performProtectedShare(
+            for: doc,
+            workspace: workspace,
+            appLock: controller,
+            flushPendingEdits: { _ in
+                workspace.openWorkspaceForUITest(rootB)
+            },
+            share: { url in
+                sharedURLs.append(url)
+            }
+        )
+        for _ in 0..<15 {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(sharedURLs.isEmpty)
+
+        // 3. Locking an open session-unlocked note mid-flush increments protectionEpoch and aborts share.
+        workspace.openWorkspaceForUITest(rootA)
+        let didLockNote = await controller.toggleNoteLock(for: noteURL, title: "Draft")
+        XCTAssertTrue(didLockNote)
+        let didUnlockNote = await controller.unlockNote(at: noteURL, title: "Draft")
+        XCTAssertTrue(didUnlockNote)
+        XCTAssertFalse(controller.isNoteContentProtected(noteURL))
+        sharedURLs.removeAll()
+        IPadLockedNotePrivacyPolicy.performProtectedShare(
+            for: doc,
+            workspace: workspace,
+            appLock: controller,
+            flushPendingEdits: { flushedDoc in
+                controller.lockNoteNow(flushedDoc.url)
+            },
+            share: { url in
+                sharedURLs.append(url)
+            }
+        )
+        for _ in 0..<15 {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(sharedURLs.isEmpty)
+        XCTAssertTrue(controller.isNoteContentProtected(noteURL))
+
+        // 4. Protected note authenticates via one-shot auth, flushes, and shares without leaving note unlocked.
+        evaluator.nextResult = .authenticated
+        sharedURLs.removeAll()
+        IPadLockedNotePrivacyPolicy.performProtectedShare(
+            for: doc,
+            workspace: workspace,
+            appLock: controller,
+            flushPendingEdits: { _ in },
+            share: { url in
+                sharedURLs.append(url)
+            }
+        )
+        for _ in 0..<20 where sharedURLs.isEmpty {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(sharedURLs.map(\.standardizedFileURL), [noteURL.standardizedFileURL])
+        XCTAssertTrue(controller.isNoteContentProtected(noteURL))
+    }
 }

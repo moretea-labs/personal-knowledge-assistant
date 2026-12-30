@@ -488,6 +488,7 @@ struct IPadDocumentToolbarMenu: View {
     let onSwapPanes: (LeafspanDocument, LeafspanDocument) -> Void
 
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var purchases: LeafspanProPurchases
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var appLock: IPadAppLockController
@@ -642,7 +643,13 @@ struct IPadDocumentToolbarMenu: View {
         }
 
         Button {
-            platform.share(url: document.url)
+            IPadLockedNotePrivacyPolicy.performProtectedShare(
+                for: document,
+                workspace: workspace,
+                appLock: appLock
+            ) { url in
+                platform.share(url: url)
+            }
         } label: {
             Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
         }

@@ -419,6 +419,46 @@ enum IPadLockedNotePrivacyPolicy {
         return wasProtectedBeforeAuth || !isContentProtectedNow
     }
 
+    @MainActor
+    static func performProtectedShare(
+        for document: LeafspanDocument,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController,
+        flushPendingEdits: @escaping @MainActor (LeafspanDocument) async -> Void = { doc in
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: doc)
+        },
+        share: @escaping @MainActor (URL) -> Void
+    ) {
+        let expectedRoot = workspace.root?.standardizedFileURL
+        let expectedEpoch = appLock.protectionEpoch
+        let wasProtected = appLock.isNoteContentProtected(document.url)
+        appLock.performAfterUnlock(
+            forDocuments: [document],
+            batchReason: String(localized: "Unlock Leafspan to view your notes."),
+            onDenied: { errorMessage in
+                if let errorMessage, !errorMessage.isEmpty {
+                    workspace.errorMessage = errorMessage
+                }
+            }
+        ) {
+            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+            Task { @MainActor in
+                await flushPendingEdits(document)
+                guard canShareAfterFlush(
+                    isAppLocked: appLock.isLocked,
+                    currentRoot: workspace.root,
+                    expectedRoot: expectedRoot,
+                    currentProtectionEpoch: appLock.protectionEpoch,
+                    expectedProtectionEpoch: expectedEpoch,
+                    wasProtectedBeforeAuth: wasProtected,
+                    isContentProtectedNow: appLock.isNoteContentProtected(document.url),
+                    fileExists: FileManager.default.fileExists(atPath: document.url.path)
+                ) else { return }
+                share(document.url)
+            }
+        }
+    }
+
     private static func hasProtectedAncestor(_ url: URL, protectedPaths: Set<String>) -> Bool {
         guard !protectedPaths.isEmpty else { return false }
         for candidate in candidateLogicalURLs(for: url) {

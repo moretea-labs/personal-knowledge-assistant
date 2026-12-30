@@ -238,7 +238,17 @@ struct IPadDocumentInfoView: View {
                                         .buttonStyle(.plain)
                                         .accessibilityIdentifier("leafspan.docInfo.outlink.\(linkDoc.url.lastPathComponent)")
 
-                                        if let onOpenBacklinkInSplit {
+                                        if appLock.isNoteContentProtected(linkDoc.url) {
+                                            Image(systemName: "lock.fill")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.accent)
+                                                .frame(
+                                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                )
+                                                .accessibilityLabel(String(localized: "Locked"))
+                                        } else if let onOpenBacklinkInSplit,
+                                                  canOpenInSplit(linkDoc) {
                                             Button {
                                                 onOpenBacklinkInSplit(linkDoc)
                                             } label: {
@@ -351,7 +361,17 @@ struct IPadDocumentInfoView: View {
                                     .buttonStyle(.plain)
                                     .accessibilityIdentifier("leafspan.docInfo.backlink.\(linkDoc.url.lastPathComponent)")
 
-                                    if let onOpenBacklinkInSplit {
+                                    if appLock.isNoteContentProtected(linkDoc.url) {
+                                        Image(systemName: "lock.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(appearance.theme.accent)
+                                            .frame(
+                                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                            )
+                                            .accessibilityLabel(String(localized: "Locked"))
+                                    } else if let onOpenBacklinkInSplit,
+                                              canOpenInSplit(linkDoc) {
                                         Button {
                                             onOpenBacklinkInSplit(linkDoc)
                                         } label: {
@@ -383,6 +403,14 @@ struct IPadDocumentInfoView: View {
             }
             .padding(20)
         }
+    }
+
+    private func canOpenInSplit(_ target: LeafspanDocument) -> Bool {
+        IPadLockedNotePrivacyPolicy.canOpenCompanion(
+            targetURL: target.url,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
     }
 
     private func infoRow(label: String, value: String) -> some View {

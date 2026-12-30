@@ -534,9 +534,16 @@ struct IPadLocalGraphPopover: View {
                     }
                     .buttonStyle(.plain)
 
-                    if horizontalSizeClass != .compact, let onOpenSideBySide, let workspaceRoot {
+                    if horizontalSizeClass != .compact,
+                       let onOpenSideBySide,
+                       let workspaceRoot,
+                       let target = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: node.relativePath, in: workspaceRoot),
+                       IPadLockedNotePrivacyPolicy.canOpenCompanion(
+                           targetURL: target,
+                           isAppLocked: appLock.isLocked,
+                           protectedPaths: protectedPaths
+                       ) {
                         Button {
-                            guard let target = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: node.relativePath, in: workspaceRoot) else { return }
                             onOpenSideBySide(target.path)
                         } label: {
                             Image(systemName: "rectangle.split.2x1")

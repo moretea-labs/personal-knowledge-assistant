@@ -179,13 +179,12 @@ struct IPadLibraryDocumentContextMenu: View {
     }
 
     private func shareItem(_ item: LeafspanDocument) {
-        performProtectedSingleAction(for: item) { expectedRoot in
-            Task { @MainActor in
-                await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: item)
-                guard workspace.root?.standardizedFileURL == expectedRoot,
-                      FileManager.default.fileExists(atPath: item.url.path) else { return }
-                platform.share(url: item.url)
-            }
+        IPadLockedNotePrivacyPolicy.performProtectedShare(
+            for: item,
+            workspace: workspace,
+            appLock: appLock
+        ) { url in
+            platform.share(url: url)
         }
     }
 
