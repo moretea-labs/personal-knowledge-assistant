@@ -456,10 +456,14 @@ enum IPadPDFMindMapSyncCoordinator {
         document: PDFDocument?,
         sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
         options: LeafspanPDFMindMapProjectionOptions = .init(),
-        language: LeafspanStudyLanguage = .english
+        language: LeafspanStudyLanguage = .english,
+        canMutate: (@MainActor () -> Bool)? = nil
     ) async throws -> LeafspanPDFMindMapSyncResult {
         let targetDoc = LeafspanDocument(url: mindMapURL, kind: .markdown)
         await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: targetDoc)
+        if Task.isCancelled || (canMutate.map { !$0() } ?? false) {
+            throw CancellationError()
+        }
         let resolvedSidecar = sidecarRecords ?? LeafspanPDFAnnotationInterop.loadSidecarRecords(
             for: pdfURL,
             in: workspaceRoot
@@ -477,9 +481,13 @@ enum IPadPDFMindMapSyncCoordinator {
         for item in embedded where !existingIDs.contains(item.id) {
             merged.append(item)
         }
+        if Task.isCancelled || (canMutate.map { !$0() } ?? false) {
+            throw CancellationError()
+        }
         let result = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
             at: mindMapURL.standardizedFileURL
         ) { serializedURL in
+            try Task.checkCancellation()
             do {
                 return try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
                     mindMapURL: serializedURL,
@@ -573,7 +581,8 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                         let expectedRoot = workspace.root?.standardizedFileURL
                         let lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
                         IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
-                            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+                            guard workspace.root?.standardizedFileURL == expectedRoot,
+                                  !appLock.isNoteContentProtected(noteURL) else { return }
                             Task { @MainActor in
                                 do {
                                     let result = try await IPadPDFMindMapSyncCoordinator.syncMindMapAnnotationsSafely(
@@ -582,9 +591,16 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                         workspaceRoot: root,
                                         document: doc,
                                         options: options,
-                                        language: lang
+                                        language: lang,
+                                        canMutate: {
+                                            !Task.isCancelled
+                                                && workspace.root?.standardizedFileURL == expectedRoot
+                                                && !appLock.isNoteContentProtected(noteURL)
+                                        }
                                     )
-                                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+                                    guard !Task.isCancelled,
+                                          workspace.root?.standardizedFileURL == expectedRoot,
+                                          !appLock.isNoteContentProtected(noteURL) else { return }
                                     studyNoteError = nil
                                     if result.addedCount > 0 {
                                         NotificationCenter.default.post(
@@ -601,8 +617,12 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                     } else {
                                         onShowStatus(String(localized: "No new PDF highlights to sync."))
                                     }
+                                } catch is CancellationError {
+                                    return
                                 } catch {
-                                    if workspace.root?.standardizedFileURL == expectedRoot {
+                                    if !Task.isCancelled,
+                                       workspace.root?.standardizedFileURL == expectedRoot,
+                                       !appLock.isNoteContentProtected(noteURL) {
                                         studyNoteError = error.localizedDescription
                                     }
                                 }

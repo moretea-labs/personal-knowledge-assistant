@@ -892,4 +892,42 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertNil(coordinator.selectedDocument)
         XCTAssertFalse(coordinator.documents.contains { $0.url.deletingLastPathComponent().standardizedFileURL == rootB.standardizedFileURL })
     }
+
+    @MainActor
+    func testSyncMindMapAnnotationsSafelyAbortsWhenCanMutateIsFalse() async throws {
+        let root = try makeTempWorkspace()
+        let mindMapURL = root.appendingPathComponent("Study-Map.md")
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        let originalMarkdown = "# Study Map\n\nExisting content.\n"
+        try originalMarkdown.write(to: mindMapURL, atomically: true, encoding: .utf8)
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let record = LeafspanPDFStudyRecord(
+            pdfKey: "Paper.pdf",
+            page: 1,
+            quote: "Important finding",
+            note: "Review later",
+            color: .yellow
+        )
+
+        var didThrowCancellation = false
+        do {
+            _ = try await IPadPDFMindMapSyncCoordinator.syncMindMapAnnotationsSafely(
+                mindMapURL: mindMapURL,
+                pdfURL: pdfURL,
+                workspaceRoot: root,
+                document: nil,
+                sidecarRecords: [record],
+                options: .init(),
+                language: .english,
+                canMutate: { false }
+            )
+        } catch is CancellationError {
+            didThrowCancellation = true
+        }
+
+        XCTAssertTrue(didThrowCancellation)
+        let afterMarkdown = try String(contentsOf: mindMapURL, encoding: .utf8)
+        XCTAssertEqual(afterMarkdown, originalMarkdown)
+    }
 }

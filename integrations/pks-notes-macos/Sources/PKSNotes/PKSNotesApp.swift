@@ -8033,6 +8033,7 @@ struct NotesWindow: View {
                     language: studyLanguage
                 )
             }.value
+            guard !Task.isCancelled, model.root?.standardizedFileURL == root.standardizedFileURL else { return }
             guard case .success(let candidate) = result else {
                 if case .failure(let failure) = result {
                     model.message = language.text(failure.message)

@@ -926,7 +926,7 @@ enum IPadPDFStudyNoteActionSupport {
                                 onInserted(md, noteURL)
                             }
                         } catch {
-                            if isSameWorkspace() {
+                            if !Task.isCancelled, isSameWorkspace(), !appLock.isNoteContentProtected(noteURL) {
                                 onError(error.localizedDescription)
                             }
                         }
