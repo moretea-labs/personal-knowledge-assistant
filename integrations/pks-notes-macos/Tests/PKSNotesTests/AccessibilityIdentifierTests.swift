@@ -55,6 +55,7 @@ final class AccessibilityIdentifierTests: XCTestCase {
             ("Sources/PKSNotes/PDFReaderFeedbackOverlays.swift", "pks-pdf-cited-regions-list"),
             ("Sources/PKSNotes/Session/SecondaryNotePaneView.swift", "pks-secondary-note-pane"),
             ("Sources/PKSNotes/Session/SecondaryWorkspacePaneView.swift", "pks-secondary-workspace-pane"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "pks-compact-document-header"),
         ]
         for contract in contracts {
             let source = try String(contentsOf: packageRoot.appendingPathComponent(contract.file), encoding: .utf8)
@@ -82,14 +83,23 @@ final class AccessibilityIdentifierTests: XCTestCase {
             encoding: .utf8
         )
         let lines = source.components(separatedBy: .newlines)
-        let navIndex = try XCTUnwrap(
-            lines.firstIndex(where: { $0.contains("ToolbarItem(placement: .navigation)") }),
-            "Missing navigation ToolbarItem in PKSNotesApp.swift"
+        let historyIndex = try XCTUnwrap(
+            lines.firstIndex(where: { $0.contains("ToolbarItem(id: \"navigation-history\", placement: .navigation)") }),
+            "Missing navigation-history ToolbarItem in PKSNotesApp.swift"
         )
-        let snippet = lines[navIndex..<min(lines.count, navIndex + 16)].joined(separator: "\n")
+        let navIndex = try XCTUnwrap(
+            lines.firstIndex(where: { $0.contains("ToolbarItem(id: \"document-title\", placement: .navigation)") }),
+            "Missing conditional document-title ToolbarItem in PKSNotesApp.swift"
+        )
+        XCTAssertTrue(
+            lines[max(0, navIndex - 2)..<navIndex].joined(separator: "\n").contains("if !isCompactToolbarTitle"),
+            "document-title ToolbarItem must be omitted in narrow detail columns (< 660pt) so core .primaryAction controls stay visible"
+        )
+        XCTAssertLessThan(historyIndex, navIndex, "navigation-history must precede document-title in .navigation placement")
+        let snippet = lines[navIndex..<min(lines.count, navIndex + 10)].joined(separator: "\n")
         XCTAssertTrue(
             snippet.contains("maxWidth: 220"),
-            "documentTitleToolbar must cap maxWidth inside .navigation ToolbarItem so narrow windows (920-960pt) keep core .primaryAction controls visible"
+            "documentTitleToolbar must cap maxWidth inside .navigation ToolbarItem so narrow windows keep core .primaryAction controls visible"
         )
         XCTAssertFalse(
             snippet.contains("idealWidth:"),
@@ -102,6 +112,10 @@ final class AccessibilityIdentifierTests: XCTestCase {
         XCTAssertTrue(
             snippet.contains(".layoutPriority(-1)"),
             "documentTitleToolbar must yield layout priority to history controls and .primaryAction toolbar items"
+        )
+        XCTAssertTrue(
+            source.contains("pks-compact-document-header"),
+            "Compact inline document header must render documentTitleToolbar when omitted from .navigation"
         )
 
         let titleBodyStart = try XCTUnwrap(

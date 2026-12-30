@@ -487,3 +487,37 @@ struct DualPrimaryHeaderActionsView: View {
         }
     }
 }
+
+struct CompactToolbarWidthModifier: ViewModifier {
+    let width: CGFloat
+    let threshold: CGFloat
+    @Binding var isCompact: Bool
+
+    func body(content: Content) -> some View {
+        let compact = width < threshold
+        content
+            .onAppear {
+                if isCompact != compact { isCompact = compact }
+            }
+            .onChange(of: compact) { _, next in
+                if isCompact != next { isCompact = next }
+            }
+    }
+}
+
+enum WorkspaceTitlebarHelper {
+    static func ancestorFolders(for fileURL: URL, root: URL?) -> [URL] {
+        var folders: [URL] = []
+        var cursor = fileURL.standardizedFileURL.deletingLastPathComponent()
+        let rootPath = root?.standardizedFileURL.path
+        for _ in 0..<6 {
+            guard cursor.path != "/" && !cursor.path.isEmpty else { break }
+            folders.append(cursor)
+            if let rootPath, cursor.path == rootPath { break }
+            let parent = cursor.deletingLastPathComponent()
+            if parent.path == cursor.path { break }
+            cursor = parent
+        }
+        return folders
+    }
+}

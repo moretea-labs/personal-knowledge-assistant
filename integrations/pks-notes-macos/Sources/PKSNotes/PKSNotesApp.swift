@@ -683,6 +683,7 @@ struct NotesWindow: View {
     @State private var copiedDocumentTitle = false
     @State private var copiedDocumentPath = false
     @State private var cancellingDocumentTitleEdit = false
+    @State private var isCompactToolbarTitle = false
     @State private var folderTrashCandidate: URL?
     @State private var confirmingFolderTrash = false
     @State private var expandedFolderPaths: Set<String> = []
@@ -1361,18 +1362,7 @@ struct NotesWindow: View {
     }
 
     private func titlebarAncestorFolders(for fileURL: URL) -> [URL] {
-        var folders: [URL] = []
-        var cursor = fileURL.standardizedFileURL.deletingLastPathComponent()
-        let rootPath = model.root?.standardizedFileURL.path
-        for _ in 0..<6 {
-            guard cursor.path != "/" && !cursor.path.isEmpty else { break }
-            folders.append(cursor)
-            if let rootPath, cursor.path == rootPath { break }
-            let parent = cursor.deletingLastPathComponent()
-            if parent.path == cursor.path { break }
-            cursor = parent
-        }
-        return folders
+        WorkspaceTitlebarHelper.ancestorFolders(for: fileURL, root: model.root)
     }
 
     private var documentTitleToolbar: some View {
@@ -4833,18 +4823,27 @@ struct NotesWindow: View {
 
     @ToolbarContentBuilder
     private var workspaceToolbar: some ToolbarContent {
-            ToolbarItem(placement: .navigation) {
-                HStack(spacing: 3) {
-                    DocumentHistoryControls(
-                        history: model.navigationHistory, loading: model.loadingNote,
-                        onBack: { model.navigateBack() }, onForward: { model.navigateForward() }
-                    )
-                    .layoutPriority(1)
+            ToolbarItem(id: "navigation-history", placement: .navigation) {
+                DocumentHistoryControls(
+                    history: model.navigationHistory, loading: model.loadingNote,
+                    onBack: { model.navigateBack() }, onForward: { model.navigateForward() }
+                )
+                .buttonStyle(.plain)
+            }
+
+            // Omit documentTitleToolbar from .navigation when the detail column is
+            // narrow (< 660pt, e.g. 920-960pt windows with sidebar open) so AppKit
+            // NSToolbar does not reserve 449pt and push core .primaryAction controls
+            // off-screen. The title/path/copy controls remain visible in an inline
+            // compact header strip at the top of the detail column.
+            if !isCompactToolbarTitle {
+                ToolbarItem(id: "document-title", placement: .navigation) {
                     documentTitleToolbar
                         .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
                         .clipped()
                         .layoutPriority(-1)
-                }.buttonStyle(.plain)
+                        .buttonStyle(.plain)
+                }
             }
 
             // Isolate the mode selector as a stable AppKit toolbar item. In default
@@ -5379,7 +5378,18 @@ struct NotesWindow: View {
                 )
                 let inlineAuxiliary = effectiveAuxiliaryPresentation != "sheet"
 
-                HStack(spacing: NotesGeometry.workspacePanelGap) {
+                VStack(spacing: 0) {
+                    if isCompactToolbarTitle && hasActiveDocumentTitle {
+                        documentTitleToolbar
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("pks-compact-document-header")
+                    }
+
+                    HStack(spacing: NotesGeometry.workspacePanelGap) {
                     DocumentContentInvalidationHost(state: model.documentContentState) {
                         contentInvalidatedDetail
                     }
@@ -5455,6 +5465,8 @@ struct NotesWindow: View {
                             .transition(.identity)
                     }
                 }
+                }
+                .modifier(CompactToolbarWidthModifier(width: geometry.size.width, threshold: 660, isCompact: $isCompactToolbarTitle))
                 .padding(.top, NotesGeometry.workspacePanelInset)
                 .padding(.bottom, NotesGeometry.workspacePanelInset)
                 .padding(.trailing, NotesGeometry.workspacePanelInset)
