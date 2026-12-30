@@ -2988,26 +2988,11 @@ struct NotesWindow: View {
     }
 
     private func createStarterGuideInWorkspace() {
-        guard let root = model.root else {
-            model.chooseWorkspace()
-            return
-        }
-        let currentLanguage = language
-        Task { @MainActor in
-            do {
-                let result = try await LeafspanOnboardingKit.createStarterGuide(
-                    in: root,
-                    language: currentLanguage
-                )
-                model.refresh()
-                expandedFolderPaths.insert(result.folderURL.standardizedFileURL.path)
-                sidebarTab = .notes
-                showingMindMap = false
-                setReadingMode(.read)
-                model.openFile(result.welcomeNoteURL)
-            } catch {
-                model.message = error.localizedDescription
-            }
+        LeafspanOnboardingKit.createStarterGuideInWorkspace(model: model, language: language) { result in
+            expandedFolderPaths.insert(result.folderURL.standardizedFileURL.path)
+            sidebarTab = .notes
+            showingMindMap = false
+            setReadingMode(.read)
         }
     }
 

@@ -2886,37 +2886,25 @@ final class NotesModel: ObservableObject {
             suffix += 1
         }
 
-        let pageID = LeafspanInkPageID(rawValue: "page-1")
-        let descriptor = LeafspanInkDocumentDescriptor(
-            canvasMode: .infinite,
-            paperPreset: .infinite,
-            orientation: .landscape,
-            pages: [
-                LeafspanInkPageDescriptor(
-                    id: pageID,
-                    coordinateSpace: LeafspanInkCoordinateSpace(
-                        canvasSize: LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape)
-                    )
-                )
-            ],
-            layers: [
-                LeafspanInkLayerDescriptor(
-                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
-                    pageID: pageID
-                )
-            ]
-        )
+        let descriptor = LeafspanOnboardingKit.makeInfiniteWhiteboardDescriptor()
 
         do {
             let store = LeafspanInkPackageStore(rootURL: candidate)
             try await store.createDocument(descriptor)
+            guard !Task.isCancelled,
+                  self.root?.standardizedFileURL.resolvingSymlinksInPath() == resolvedRoot else {
+                return nil
+            }
             let indexPatched = patchGlobalFileIndex { $0.adding([candidate]) }
             scheduleFilesystemMutationRefresh(parentFolders: [targetDir], globalIndexHandled: indexPatched)
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
             openFile(candidate)
             return candidate
         } catch {
-            message = error.localizedDescription
+            if !Task.isCancelled,
+               self.root?.standardizedFileURL.resolvingSymlinksInPath() == resolvedRoot {
+                message = error.localizedDescription
+            }
             return nil
         }
     }

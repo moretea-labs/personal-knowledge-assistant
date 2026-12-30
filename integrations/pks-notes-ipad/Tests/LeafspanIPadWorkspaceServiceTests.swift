@@ -781,4 +781,115 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertNil(corruptResult.document)
         XCTAssertEqual(corruptResult.failureState, .generic)
     }
+
+    func testShareAfterFlushGuardRejectsLockedAppWorkspaceSwitchAndRelock() {
+        let rootA = URL(fileURLWithPath: "/tmp/workspace-a", isDirectory: true)
+        let rootB = URL(fileURLWithPath: "/tmp/workspace-b", isDirectory: true)
+
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.canShareAfterFlush(
+                isAppLocked: false,
+                currentRoot: rootA,
+                expectedRoot: rootA,
+                currentProtectionEpoch: 2,
+                expectedProtectionEpoch: 2,
+                wasProtectedBeforeAuth: true,
+                isContentProtectedNow: true,
+                fileExists: true
+            )
+        )
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.canShareAfterFlush(
+                isAppLocked: true,
+                currentRoot: rootA,
+                expectedRoot: rootA,
+                currentProtectionEpoch: 2,
+                expectedProtectionEpoch: 2,
+                wasProtectedBeforeAuth: false,
+                isContentProtectedNow: false,
+                fileExists: true
+            )
+        )
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.canShareAfterFlush(
+                isAppLocked: false,
+                currentRoot: rootB,
+                expectedRoot: rootA,
+                currentProtectionEpoch: 2,
+                expectedProtectionEpoch: 2,
+                wasProtectedBeforeAuth: false,
+                isContentProtectedNow: false,
+                fileExists: true
+            )
+        )
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.canShareAfterFlush(
+                isAppLocked: false,
+                currentRoot: rootA,
+                expectedRoot: rootA,
+                currentProtectionEpoch: 3,
+                expectedProtectionEpoch: 2,
+                wasProtectedBeforeAuth: false,
+                isContentProtectedNow: true,
+                fileExists: true
+            )
+        )
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.canShareAfterFlush(
+                isAppLocked: false,
+                currentRoot: rootA,
+                expectedRoot: rootA,
+                currentProtectionEpoch: 2,
+                expectedProtectionEpoch: 2,
+                wasProtectedBeforeAuth: false,
+                isContentProtectedNow: false,
+                fileExists: false
+            )
+        )
+    }
+
+    @MainActor
+    func testWorkspaceCoordinatorCreateHandwrittenAndStarterGuideGuardWorkspaceSwitch() async throws {
+        let rootA = try makeTempWorkspace()
+        let rootB = try makeTempWorkspace()
+        let coordinator = IPadWorkspaceCoordinator()
+
+        coordinator.openWorkspaceForUITest(rootA)
+        let normalNote = await coordinator.createNewHandwrittenNote(
+            title: "Active Workspace Sketch",
+            inDirectory: rootA,
+            selectImmediately: true
+        )
+        XCTAssertNotNil(normalNote)
+        XCTAssertEqual(coordinator.selectedDocument?.url.standardizedFileURL, normalNote?.url.standardizedFileURL)
+
+        // Start async handwritten creation in rootA, yield until it suspends on disk I/O, then switch to rootB.
+        let asyncHandwritten = Task { @MainActor in
+            await coordinator.createNewHandwrittenNote(
+                title: "Stale Sketch",
+                inDirectory: rootA,
+                selectImmediately: true
+            )
+        }
+        await Task.yield()
+        coordinator.openWorkspaceForUITest(rootB)
+        let staleHandwritten = await asyncHandwritten.value
+        XCTAssertNil(staleHandwritten)
+        XCTAssertEqual(coordinator.root?.standardizedFileURL, rootB.standardizedFileURL)
+        XCTAssertNil(coordinator.selectedDocument)
+        XCTAssertFalse(coordinator.handwrittenDocuments.contains { $0.name.contains("Stale Sketch") })
+
+        // Start async starter guide creation in rootB, yield until it suspends on disk I/O, then switch to rootC.
+        let rootC = try makeTempWorkspace()
+        let asyncGuide = Task { @MainActor in
+            await coordinator.createStarterGuide(inDirectory: rootB)
+        }
+        await Task.yield()
+        coordinator.openWorkspaceForUITest(rootC)
+        let staleGuide = await asyncGuide.value
+        XCTAssertNil(staleGuide)
+        XCTAssertEqual(coordinator.root?.standardizedFileURL, rootC.standardizedFileURL)
+        XCTAssertNil(coordinator.selectedDocument)
+        XCTAssertFalse(coordinator.documents.contains { $0.url.deletingLastPathComponent().standardizedFileURL == rootB.standardizedFileURL })
+    }
 }

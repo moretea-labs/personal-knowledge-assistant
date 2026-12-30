@@ -98,27 +98,41 @@ enum MarkdownSlashCommandHandler {
             )
         }
         let expectedRange = tokenRange
+        let expectedRoot = root.standardizedFileURL
+        let expectedSelection = model.selected?.standardizedFileURL
         let studyLanguage = language.studyLanguage
-        Task { @MainActor in
+        Task { @MainActor [weak textView] in
             do {
                 let created = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
                     baseTitle: baseTitle,
                     in: directory,
                     language: studyLanguage
                 )
-                let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: created)
-                let currentLen = (textView.string as NSString).length
-                if expectedRange.location + expectedRange.length <= currentLen {
-                    replaceToken(
-                        expectedRange,
-                        with: embed,
-                        in: textView,
-                        caretOffsetUTF16: (embed as NSString).length
-                    )
+                guard !Task.isCancelled,
+                      FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: model.root, expectedRoot: expectedRoot) else {
+                    return
+                }
+                if let textView,
+                   textView.window != nil,
+                   FlowchartAsyncCreationGuard.isSameNote(currentSelected: model.selected, expectedSelected: expectedSelection) {
+                    let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: created)
+                    let currentLen = (textView.string as NSString).length
+                    if expectedRange.location + expectedRange.length <= currentLen {
+                        replaceToken(
+                            expectedRange,
+                            with: embed,
+                            in: textView,
+                            caretOffsetUTF16: (embed as NSString).length
+                        )
+                    }
                 }
                 model.refresh()
                 NotificationCenter.default.post(name: .leafspanOpenInSecondarySplitPane, object: created)
             } catch {
+                guard !Task.isCancelled,
+                      FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: model.root, expectedRoot: expectedRoot) else {
+                    return
+                }
                 model.message = error.localizedDescription
             }
         }

@@ -241,7 +241,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         scanTask = Task { [weak self] in
             // Phase 1: Instant top-level scan so sidebar populates immediately even in large iCloud vaults.
             let shallowOutcome = await IPadWorkspaceDocumentTree.scanSummary(root: currentRoot, recursive: false, priority: .userInitiated)
-            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
 
             switch shallowOutcome {
             case .success(let summary):
@@ -400,7 +400,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 lockedNotePaths: lockedPaths,
                 appLockEnabled: appLockEnabled
             )
-            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
             var changed = false
             if self.shortNoteDocuments != collected.documents {
                 self.shortNoteDocuments = collected.documents
@@ -460,7 +460,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let currentRoot = root else { return }
         Task { [weak self] in
             let result = await IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: currentRoot)
-            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
             if result.droppedCount > 0 || result.errorMessage != nil {
                 self.errorMessage = IPadShortNoteService.mergedOutboxDropWarning(
                     existingError: self.errorMessage,
@@ -478,7 +478,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let currentRoot = root else { return }
         Task { [weak self] in
             let result = await IPadShareInboxService.drainInboxInBackground(workspaceRoot: currentRoot)
-            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
             if result.quarantinedCount > 0, self.errorMessage == nil {
                 self.errorMessage = result.lastErrorMessage
                     ?? String(localized: "Some shared items could not be imported and were moved to quarantine.")
@@ -542,7 +542,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             ) else {
                 return
             }
-            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            guard let self, !Task.isCancelled, self.root?.standardizedFileURL == currentRoot.standardizedFileURL else { return }
             self.searchEntries = result.entries
             self.rawTagIndex = result.tagIndex
             let filteredTagIndex = IPadLockedNotePrivacyPolicy.filterTagIndex(
@@ -1255,6 +1255,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         selectImmediately: Bool = true
     ) async -> LeafspanDocument? {
         guard let dir = customDir ?? creationDirectory() else { return nil }
+        let expectedRoot = root?.standardizedFileURL
         do {
             let created = try await IPadWorkspaceDocumentFactory.createHandwrittenNote(
                 title: title,
@@ -1264,6 +1265,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 starterTemplate: starterTemplate,
                 in: dir
             )
+            guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return nil }
             applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
             if selectImmediately {
                 selectedDocument = created
@@ -1271,7 +1273,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return created
         } catch {
-            setErrorMessage(error)
+            if !Task.isCancelled, root?.standardizedFileURL == expectedRoot { setErrorMessage(error) }
             return nil
         }
     }
@@ -1313,14 +1315,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @discardableResult
     func createStarterGuide(inDirectory customDir: URL? = nil) async -> LeafspanDocument? {
         guard let dir = customDir ?? creationDirectory() else { return nil }
+        let expectedRoot = root?.standardizedFileURL
         do {
             let guide = try await IPadWorkspaceDocumentFactory.createStarterGuide(in: dir)
+            guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return nil }
             applyLocalInsert(guide.folder)
             selectedDocument = guide.welcome
             refresh(selecting: guide.welcome.url)
             return guide.welcome
         } catch {
-            setErrorMessage(error)
+            if !Task.isCancelled, root?.standardizedFileURL == expectedRoot { setErrorMessage(error) }
             return nil
         }
     }

@@ -177,6 +177,7 @@ enum IPadMarkdownPreviewActionRouter {
                 appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: created.url)
                 guard !Task.isCancelled,
                       workspace.root?.standardizedFileURL == expectedRoot,
+                      !(appLock?.isLocked ?? false),
                       !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
                     return
                 }
@@ -217,6 +218,7 @@ enum IPadMarkdownPreviewActionRouter {
                 }
                 guard !Task.isCancelled,
                       workspace.root?.standardizedFileURL == expectedRoot,
+                      !(appLock?.isLocked ?? false),
                       sourceURL.map({ appLock?.isNoteContentProtected($0) != true }) ?? true else {
                     return
                 }
@@ -273,7 +275,8 @@ enum IPadMarkdownPreviewActionRouter {
                         selectImmediately: false
                     )
                 }
-                guard !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
+                guard !(appLock?.isLocked ?? false),
+                      !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
                     return
                 }
                 if isCompact {
@@ -296,6 +299,7 @@ enum IPadMarkdownPreviewActionRouter {
             } catch {
                 guard !Task.isCancelled,
                       workspace.root?.standardizedFileURL == expectedRoot,
+                      !(appLock?.isLocked ?? false),
                       !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
                     return
                 }

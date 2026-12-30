@@ -34,6 +34,63 @@ enum LeafspanOnboardingKit {
             flowchartURL: result.flowchartURL
         )
     }
+
+    static func makeInfiniteWhiteboardDescriptor() -> LeafspanInkDocumentDescriptor {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        return LeafspanInkDocumentDescriptor(
+            canvasMode: .infinite,
+            paperPreset: .infinite,
+            orientation: .landscape,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape)
+                    )
+                )
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(
+                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+                    pageID: pageID
+                )
+            ]
+        )
+    }
+
+    @MainActor
+    static func createStarterGuideInWorkspace(
+        model: NotesModel,
+        language: AppLanguage,
+        onCreated: @escaping @MainActor (StarterGuideResult) -> Void
+    ) {
+        guard let root = model.root else {
+            model.chooseWorkspace()
+            return
+        }
+        let expectedRoot = root.standardizedFileURL
+        Task { @MainActor in
+            do {
+                let result = try await createStarterGuide(
+                    in: root,
+                    language: language
+                )
+                guard !Task.isCancelled,
+                      FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: model.root, expectedRoot: expectedRoot) else {
+                    return
+                }
+                model.refresh()
+                onCreated(result)
+                model.openFile(result.welcomeNoteURL)
+            } catch {
+                guard !Task.isCancelled,
+                      FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: model.root, expectedRoot: expectedRoot) else {
+                    return
+                }
+                model.message = error.localizedDescription
+            }
+        }
+    }
 }
 
 /// System-wide Help, Keyboard Shortcuts, and Feature Overview sheet (`⌘/`).

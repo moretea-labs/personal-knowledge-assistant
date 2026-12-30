@@ -330,6 +330,8 @@ struct LeafspanIPadRootView: View {
         .onChange(of: platform.shareCurrentDocumentTrigger) { _, _ in
             if let doc = workspace.selectedDocument {
                 let expectedRoot = workspace.root?.standardizedFileURL
+                let expectedEpoch = appLock.protectionEpoch
+                let wasProtected = appLock.isNoteContentProtected(doc.url)
                 appLock.performAfterUnlock(
                     forDocuments: [doc],
                     batchReason: String(localized: "Unlock Leafspan to view your notes."),
@@ -342,8 +344,16 @@ struct LeafspanIPadRootView: View {
                     guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                     Task { @MainActor in
                         await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: doc)
-                        guard workspace.root?.standardizedFileURL == expectedRoot,
-                              FileManager.default.fileExists(atPath: doc.url.path) else { return }
+                        guard IPadLockedNotePrivacyPolicy.canShareAfterFlush(
+                            isAppLocked: appLock.isLocked,
+                            currentRoot: workspace.root,
+                            expectedRoot: expectedRoot,
+                            currentProtectionEpoch: appLock.protectionEpoch,
+                            expectedProtectionEpoch: expectedEpoch,
+                            wasProtectedBeforeAuth: wasProtected,
+                            isContentProtectedNow: appLock.isNoteContentProtected(doc.url),
+                            fileExists: FileManager.default.fileExists(atPath: doc.url.path)
+                        ) else { return }
                         platform.share(url: doc.url)
                     }
                 }

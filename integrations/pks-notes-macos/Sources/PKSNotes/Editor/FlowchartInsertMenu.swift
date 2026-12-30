@@ -151,6 +151,9 @@ struct FlowchartAndLinkageInsertMenuSection: View {
             )
         }
 
+        let expectedRoot = root.standardizedFileURL
+        let expectedSelection = model.selected?.standardizedFileURL
+
         Task { @MainActor in
             do {
                 let createdURL = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
@@ -158,14 +161,38 @@ struct FlowchartAndLinkageInsertMenuSection: View {
                     in: targetDir,
                     language: studyLanguage
                 )
-                let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: createdURL)
-                insertBlock(embed)
+                guard !Task.isCancelled,
+                      FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: model.root, expectedRoot: expectedRoot) else {
+                    return
+                }
+                if FlowchartAsyncCreationGuard.isSameNote(currentSelected: model.selected, expectedSelected: expectedSelection) {
+                    let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: createdURL)
+                    insertBlock(embed)
+                }
                 model.refresh()
                 onOpenInSplitPane(createdURL)
             } catch {
+                guard !Task.isCancelled,
+                      FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: model.root, expectedRoot: expectedRoot) else {
+                    return
+                }
                 model.message = error.localizedDescription
             }
         }
+    }
+}
+
+enum FlowchartAsyncCreationGuard {
+    static func isSameWorkspace(currentRoot: URL?, expectedRoot: URL) -> Bool {
+        guard let currentRoot else { return false }
+        return currentRoot.standardizedFileURL.resolvingSymlinksInPath()
+            == expectedRoot.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    static func isSameNote(currentSelected: URL?, expectedSelected: URL?) -> Bool {
+        guard let expectedSelected else { return currentSelected == nil }
+        return currentSelected?.standardizedFileURL.resolvingSymlinksInPath()
+            == expectedSelected.standardizedFileURL.resolvingSymlinksInPath()
     }
 }
 
@@ -233,6 +260,7 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
                     onOpenInSplitPane(existingEmbed)
                     return
                 }
+                let expectedRoot = root.standardizedFileURL
                 Task { @MainActor in
                     do {
                         let created = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
@@ -241,10 +269,14 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
                             in: dir,
                             language: studyLanguage
                         )
+                        guard !Task.isCancelled,
+                              FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: model.root, expectedRoot: expectedRoot) else {
+                            return
+                        }
                         let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: created)
                         var embedded = false
                         if let sourceNoteURL,
-                           model.selected?.standardizedFileURL == sourceNoteURL.standardizedFileURL {
+                           FlowchartAsyncCreationGuard.isSameNote(currentSelected: model.selected, expectedSelected: sourceNoteURL) {
                             let updated = LeafspanMermaidEmbedHelper.insertingEmbed(
                                 embed,
                                 afterMermaid: mermaidSource,
@@ -269,6 +301,10 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
                             )
                         onOpenInSplitPane(created)
                     } catch {
+                        guard !Task.isCancelled,
+                              FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: model.root, expectedRoot: expectedRoot) else {
+                            return
+                        }
                         model.message = error.localizedDescription
                     }
                 }

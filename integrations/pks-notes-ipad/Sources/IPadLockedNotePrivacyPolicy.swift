@@ -400,6 +400,25 @@ enum IPadLockedNotePrivacyPolicy {
         return (workspaceName: workspaceRoot.lastPathComponent, folders: options)
     }
 
+    static func canShareAfterFlush(
+        isAppLocked: Bool,
+        currentRoot: URL?,
+        expectedRoot: URL?,
+        currentProtectionEpoch: UInt64,
+        expectedProtectionEpoch: UInt64,
+        wasProtectedBeforeAuth: Bool,
+        isContentProtectedNow: Bool,
+        fileExists: Bool
+    ) -> Bool {
+        guard !isAppLocked,
+              fileExists,
+              currentRoot?.standardizedFileURL == expectedRoot?.standardizedFileURL,
+              currentProtectionEpoch == expectedProtectionEpoch else {
+            return false
+        }
+        return wasProtectedBeforeAuth || !isContentProtectedNow
+    }
+
     private static func hasProtectedAncestor(_ url: URL, protectedPaths: Set<String>) -> Bool {
         guard !protectedPaths.isEmpty else { return false }
         for candidate in candidateLogicalURLs(for: url) {

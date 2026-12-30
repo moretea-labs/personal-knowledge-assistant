@@ -298,4 +298,47 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
             )
         )
     }
+
+    func testFlowchartAsyncCreationGuardDetectsWorkspaceAndNoteSwitches() {
+        let rootA = URL(fileURLWithPath: "/tmp/ws-a", isDirectory: true)
+        let rootB = URL(fileURLWithPath: "/tmp/ws-b", isDirectory: true)
+        let noteA = rootA.appendingPathComponent("Alpha.md")
+        let noteB = rootA.appendingPathComponent("Beta.md")
+
+        XCTAssertTrue(FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: rootA, expectedRoot: rootA))
+        XCTAssertFalse(FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: rootB, expectedRoot: rootA))
+        XCTAssertFalse(FlowchartAsyncCreationGuard.isSameWorkspace(currentRoot: nil, expectedRoot: rootA))
+
+        XCTAssertTrue(FlowchartAsyncCreationGuard.isSameNote(currentSelected: noteA, expectedSelected: noteA))
+        XCTAssertFalse(FlowchartAsyncCreationGuard.isSameNote(currentSelected: noteB, expectedSelected: noteA))
+        XCTAssertFalse(FlowchartAsyncCreationGuard.isSameNote(currentSelected: nil, expectedSelected: noteA))
+        XCTAssertTrue(FlowchartAsyncCreationGuard.isSameNote(currentSelected: nil, expectedSelected: nil))
+    }
+
+    @MainActor
+    func testCreateNewWhiteboardAbortsSelectionAndRefreshOnWorkspaceSwitch() async throws {
+        let rootA = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-wb-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-wb-b-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: rootA)
+            try? FileManager.default.removeItem(at: rootB)
+        }
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(rootA))
+
+        let createTask = Task { @MainActor in
+            await model.createNewWhiteboard(named: "StaleBoard", in: rootA)
+        }
+        await Task.yield()
+        XCTAssertTrue(model.openWorkspace(rootB))
+        let staleResult = await createTask.value
+        XCTAssertNil(staleResult)
+        XCTAssertEqual(model.root?.standardizedFileURL, rootB.standardizedFileURL)
+        XCTAssertNil(model.selected)
+    }
 }
