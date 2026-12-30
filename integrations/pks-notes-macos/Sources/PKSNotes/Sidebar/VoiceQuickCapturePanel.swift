@@ -607,7 +607,7 @@ struct VoiceQuickCaptureHUDView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             let liveRoot = workspaceRootProvider()
-            if liveRoot?.standardizedFileURL != activeWorkspaceRoot?.standardizedFileURL {
+            if !LeafspanWorkspacePathUtilities.isSamePath(liveRoot, activeWorkspaceRoot) {
                 activeWorkspaceRoot = liveRoot
             }
         }

@@ -526,8 +526,7 @@ struct SidebarShortNotesView: View {
 
     nonisolated static func shouldApplyWorkspaceResult(capturedRoot: URL, currentRoot: URL?) -> Bool {
         guard let currentRoot else { return false }
-        return currentRoot.resolvingSymlinksInPath().standardizedFileURL ==
-            capturedRoot.resolvingSymlinksInPath().standardizedFileURL
+        return LeafspanWorkspacePathUtilities.isSamePath(currentRoot, capturedRoot, resolveSymlinks: true)
     }
 
     private func isCurrentWorkspace(_ capturedRoot: URL) -> Bool {

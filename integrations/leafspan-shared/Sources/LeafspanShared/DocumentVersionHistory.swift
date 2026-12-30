@@ -697,7 +697,7 @@ public enum LeafspanDocumentVersionHistory: Sendable {
         }
 
         let newBucket = try validatedBucketURL(for: newRel, workspaceRoot: canonicalRoot, createIfMissing: false, fileManager: fileManager)
-        if oldBucket.standardizedFileURL == newBucket.standardizedFileURL {
+        if LeafspanWorkspacePathUtilities.isSamePath(oldBucket, newBucket) {
             oldManifest.relativePath = newRel
             try saveManifest(oldManifest, at: oldBucket, workspaceRoot: canonicalRoot, fileManager: fileManager)
             return true

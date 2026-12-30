@@ -409,7 +409,7 @@ enum IPadHandwrittenOCRActionHelper {
             pageIndex: pageIndex,
             recognizedText: cleaned
         )
-        let isPrimary = workspace.selectedDocument?.url.standardizedFileURL == sourceURL.standardizedFileURL
+        let isPrimary = LeafspanWorkspacePathUtilities.isSamePath(workspace.selectedDocument?.url, sourceURL)
         guard let created = workspace.createNewNote(
             title: baseName + " Notes",
             inDirectory: sourceURL.deletingLastPathComponent(),

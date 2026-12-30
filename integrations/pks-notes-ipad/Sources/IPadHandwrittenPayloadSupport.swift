@@ -519,9 +519,9 @@ enum IPadHandwrittenAsyncActionPolicy {
         expectedRoot: URL?,
         currentRoot: URL?
     ) -> Bool {
-        expectedURL.standardizedFileURL == currentURL.standardizedFileURL
+        LeafspanWorkspacePathUtilities.isSamePath(expectedURL, currentURL)
             && expectedGeneration == currentGeneration
-            && expectedRoot?.standardizedFileURL == currentRoot?.standardizedFileURL
+            && LeafspanWorkspacePathUtilities.isSamePath(expectedRoot, currentRoot)
     }
 
     static func canStartPageExport(

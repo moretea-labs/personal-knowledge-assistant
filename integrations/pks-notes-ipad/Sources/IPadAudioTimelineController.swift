@@ -67,7 +67,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     }
 
     func configure(packageURL: URL) {
-        let isSamePackage = store?.packageRootURL.standardizedFileURL == packageURL.standardizedFileURL
+        let isSamePackage = LeafspanWorkspacePathUtilities.isSamePath(store?.packageRootURL, packageURL)
         if !isSamePackage || isRecording || isStartingRecording || isPlaying || player != nil || recorder != nil {
             stopAll()
         }
@@ -176,7 +176,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
               recordingGeneration == expectedGeneration,
               !isRecording,
               let store = self.store,
-              store.packageRootURL.standardizedFileURL == expectedPackageURL else {
+              LeafspanWorkspacePathUtilities.isSamePath(store.packageRootURL, expectedPackageURL) else {
             return
         }
         guard granted else {

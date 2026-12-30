@@ -947,7 +947,7 @@ struct IPadHandwrittenNoteView: View {
         enqueueStoreWrite(invalidating: targetURL) { targetStore in
             let rollback = {
                 if packageGeneration == expectedGeneration,
-                   url.standardizedFileURL == targetURL.standardizedFileURL,
+                   LeafspanWorkspacePathUtilities.isSamePath(url, targetURL),
                    descriptor?.customPaperTemplateName == imported.name {
                     descriptor?.customPaperTemplateName = previousName
                     customTemplatePDFPage = previousPage
@@ -961,7 +961,7 @@ struct IPadHandwrittenNoteView: View {
                 try await targetStore.saveBackgroundTemplatePDF(imported.data)
                 try await targetStore.saveDocument(updated)
                 if packageGeneration == expectedGeneration,
-                   url.standardizedFileURL == targetURL.standardizedFileURL,
+                   LeafspanWorkspacePathUtilities.isSamePath(url, targetURL),
                    !isCurrentNoteProtected {
                     showTransientStatus(String(localized: "Custom PDF Template"))
                 }
@@ -2482,7 +2482,7 @@ struct IPadHandwrittenNoteView: View {
         isExporting = true
         let task = Task { @MainActor in
             defer {
-                if packageGeneration == expectedGeneration, url.standardizedFileURL == expectedURL.standardizedFileURL {
+                if packageGeneration == expectedGeneration, LeafspanWorkspacePathUtilities.isSamePath(url, expectedURL) {
                     isExporting = false
                     exportTask = nil
                 }

@@ -138,7 +138,7 @@ struct IPadLibraryShelfHeader: View {
         IPadLibraryBreadcrumbBar(folderStack: $folderStack) { urls, targetURL in
             let destName: String
             if let targetURL,
-               let match = folderStack.first(where: { $0.url.standardizedFileURL == targetURL.standardizedFileURL }) {
+               let match = folderStack.first(where: { LeafspanWorkspacePathUtilities.isSamePath($0.url, targetURL) }) {
                 destName = match.name
             } else {
                 destName = String(localized: "All Files")

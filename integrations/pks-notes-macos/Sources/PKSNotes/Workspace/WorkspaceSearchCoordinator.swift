@@ -66,7 +66,7 @@ final class WorkspaceSearchCoordinator {
         }
         let searchRootPath = searchRoot.standardizedFileURL.path
         let searchPrefix = searchRootPath.hasSuffix("/") ? searchRootPath : searchRootPath + "/"
-        let isNestedScope = searchRoot.standardizedFileURL != workspaceRoot.standardizedFileURL
+        let isNestedScope = !LeafspanWorkspacePathUtilities.isSamePath(searchRoot, workspaceRoot)
 
         if !host.globalFileIndexReady() {
             let loadedFiles = host.files()
@@ -80,7 +80,7 @@ final class WorkspaceSearchCoordinator {
                     ? entries.filter { $0.item.url.standardizedFileURL.path.hasPrefix(searchPrefix) }
                     : entries
             }.value
-            guard !Task.isCancelled, host.root() == workspaceRoot else {
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) else {
                 return WorkspaceSearch.Result()
             }
 
@@ -99,7 +99,7 @@ final class WorkspaceSearchCoordinator {
                 }, onCancel: {
                     partialTask.cancel()
                 })
-                guard !Task.isCancelled, host.root() == workspaceRoot else {
+                guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) else {
                     return WorkspaceSearch.Result()
                 }
                 if !partial.hits.isEmpty {
@@ -122,16 +122,16 @@ final class WorkspaceSearchCoordinator {
     ) async -> WorkspaceSearch.Result {
         var latestResult: WorkspaceSearch.Result?
         for _ in 0..<3 {
-            guard !Task.isCancelled, host.root() == workspaceRoot else {
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) else {
                 return WorkspaceSearch.Result()
             }
             guard await host.ensureGlobalFileIndex() else {
-                if Task.isCancelled || host.root() != workspaceRoot {
+                if Task.isCancelled || !LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) {
                     return WorkspaceSearch.Result()
                 }
                 continue
             }
-            guard !Task.isCancelled, host.root() == workspaceRoot else {
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) else {
                 return WorkspaceSearch.Result()
             }
             let snapshotRevision = host.globalFileIndexRevision()
@@ -167,7 +167,7 @@ final class WorkspaceSearchCoordinator {
             }, onCancel: {
                 localTask.cancel()
             })
-            guard !Task.isCancelled, host.root() == workspaceRoot else {
+            guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) else {
                 return WorkspaceSearch.Result()
             }
             latestResult = result
@@ -209,7 +209,7 @@ final class WorkspaceSearchCoordinator {
             )
             guard !Task.isCancelled,
                   self.presentation.query.trimmingCharacters(in: .whitespacesAndNewlines) == text,
-                  host.root() == workspaceRoot else { return }
+                  LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) else { return }
 
             // Publish local matches immediately; the optional library request must
             // never hold workspace search behind its network timeout.
@@ -220,13 +220,13 @@ final class WorkspaceSearchCoordinator {
                 let remote = try await host.libraryProvider().search(text, mode: "auto", limit: 30, excludeURI: nil)
                 guard !Task.isCancelled,
                       self.presentation.query.trimmingCharacters(in: .whitespacesAndNewlines) == text,
-                      host.root() == workspaceRoot else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) else { return }
                 self.presentation.hits = WorkspaceSearch.merging(local: local.hits, remote: remote)
                 providerAvailable = true
             } catch {
                 guard !Task.isCancelled,
                       self.presentation.query.trimmingCharacters(in: .whitespacesAndNewlines) == text,
-                      host.root() == workspaceRoot else { return }
+                      LeafspanWorkspacePathUtilities.isSamePath(host.root(), workspaceRoot) else { return }
             }
 
             self.presentation.searchFailed = workspaceRoot == nil && !providerAvailable
