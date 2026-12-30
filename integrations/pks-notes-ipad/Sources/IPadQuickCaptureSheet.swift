@@ -81,6 +81,7 @@ struct IPadQuickCaptureSheet: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voiceEngine = IPadVoiceCaptureEngine()
 
     @State private var titleText = ""
@@ -167,6 +168,16 @@ struct IPadQuickCaptureSheet: View {
             voiceStartTask?.cancel()
             voiceStartTask = nil
             voiceEngine.stopRecording()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .background else { return }
+            voiceStartTask?.cancel()
+            voiceStartTask = nil
+            if voiceEngine.isRecording {
+                voiceEngine.pauseRecording()
+            } else if voiceEngine.state == .requestingPermission {
+                voiceEngine.stopRecording()
+            }
         }
     }
 
@@ -435,6 +446,7 @@ struct IPadQuickCaptureSheet: View {
 
 struct IPadLibraryQuickCaptureFAB: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.scenePhase) private var scenePhase
 
     let onQuickNote: () -> Void
     let onVoiceNote: () -> Void
@@ -448,6 +460,7 @@ struct IPadLibraryQuickCaptureFAB: View {
     @State private var holdArmTask: Task<Void, Never>?
     @State private var holdStartTask: Task<Void, Never>?
     @State private var holdFinishTask: Task<Void, Never>?
+    @State private var holdErrorMessage: String?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
@@ -501,16 +514,35 @@ struct IPadLibraryQuickCaptureFAB: View {
         .padding(.trailing, 16)
         .padding(.bottom, 16)
         .animation(.easeOut(duration: 0.16), value: holdGate.isRecording)
+        .onChange(of: holdVoiceEngine.state) { _, newState in
+            guard case .error(let message) = newState else { return }
+            if holdGate.handleEngineError() {
+                holdStartTask?.cancel()
+                holdStartTask = nil
+                holdFinishTask?.cancel()
+                holdFinishTask = nil
+                holdErrorMessage = message
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase != .active else { return }
+            cancelAllHoldCapture()
+        }
         .onDisappear {
-            isPressingMic = false
-            holdArmTask?.cancel()
-            holdArmTask = nil
-            holdStartTask?.cancel()
-            holdStartTask = nil
-            holdFinishTask?.cancel()
-            holdFinishTask = nil
-            holdGate.reset()
-            holdVoiceEngine.stopRecording()
+            cancelAllHoldCapture()
+        }
+        .alert(
+            String(localized: "Action Failed"),
+            isPresented: Binding(
+                get: { holdErrorMessage != nil },
+                set: { if !$0 { holdErrorMessage = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {
+                holdErrorMessage = nil
+            }
+        } message: {
+            Text(holdErrorMessage ?? "")
         }
     }
 
@@ -551,15 +583,16 @@ struct IPadLibraryQuickCaptureFAB: View {
                     }
                     .onEnded { _ in
                         guard isPressingMic else { return }
-                        let wasHold = holdGate.isRecording
-                        let cancelled = holdGate.isCancelling
                         isPressingMic = false
                         holdArmTask?.cancel()
                         holdArmTask = nil
-                        if wasHold {
+                        switch holdGate.handlePressRelease() {
+                        case .finish(let cancelled):
                             finishHoldVoiceCapture(cancelled: cancelled)
-                        } else if holdGate.canArmPress {
+                        case .openVoiceNote:
                             onVoiceNote()
+                        case .none:
+                            break
                         }
                     }
             )
@@ -614,7 +647,21 @@ struct IPadLibraryQuickCaptureFAB: View {
     }
 
     @MainActor
+    private func cancelAllHoldCapture() {
+        isPressingMic = false
+        holdArmTask?.cancel()
+        holdArmTask = nil
+        holdStartTask?.cancel()
+        holdStartTask = nil
+        holdFinishTask?.cancel()
+        holdFinishTask = nil
+        holdGate.reset()
+        holdVoiceEngine.stopRecording()
+    }
+
+    @MainActor
     private func startHoldVoiceCapture() {
+        holdErrorMessage = nil
         guard holdGate.beginHold() else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         holdStartTask?.cancel()
@@ -642,6 +689,12 @@ struct IPadLibraryQuickCaptureFAB: View {
             holdFinishTask = Task { @MainActor in
                 await holdVoiceEngine.finishRecording(gracePeriodMs: 320)
                 guard !Task.isCancelled else { return }
+                if case .error(let message) = holdVoiceEngine.state {
+                    _ = holdGate.handleEngineError()
+                    holdFinishTask = nil
+                    holdErrorMessage = message
+                    return
+                }
                 let captured = holdGate.completeFinish()
                 holdFinishTask = nil
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()

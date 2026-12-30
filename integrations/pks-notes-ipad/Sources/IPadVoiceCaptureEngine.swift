@@ -21,16 +21,24 @@ struct IPadHoldVoiceCaptureGate: Equatable {
     private(set) var isRecording = false
     private(set) var isCancelling = false
     private(set) var isFinalizing = false
+    private(set) var suppressTapOnRelease = false
     var transcript = ""
 
     var canArmPress: Bool {
         !isRecording && !isFinalizing
     }
 
+    enum ReleaseAction: Equatable {
+        case none
+        case openVoiceNote
+        case finish(cancelled: Bool)
+    }
+
     mutating func beginHold() -> Bool {
         guard !isRecording, !isFinalizing else { return false }
         isRecording = true
         isCancelling = false
+        suppressTapOnRelease = false
         transcript = ""
         return true
     }
@@ -51,6 +59,7 @@ struct IPadHoldVoiceCaptureGate: Equatable {
         guard isRecording else { return .none }
         isRecording = false
         isCancelling = false
+        suppressTapOnRelease = false
         if cancelled {
             transcript = ""
             isFinalizing = false
@@ -64,13 +73,40 @@ struct IPadHoldVoiceCaptureGate: Equatable {
         let captured = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         transcript = ""
         isFinalizing = false
+        suppressTapOnRelease = false
         return captured
+    }
+
+    /// Aborts an active hold or grace-period finalization when the speech/audio engine errors,
+    /// suppressing the quick-tap fallback if the user is still pressing the button.
+    mutating func handleEngineError() -> Bool {
+        guard isRecording || isFinalizing else { return false }
+        suppressTapOnRelease = isRecording
+        isRecording = false
+        isCancelling = false
+        isFinalizing = false
+        transcript = ""
+        return true
+    }
+
+    mutating func handlePressRelease() -> ReleaseAction {
+        if isRecording {
+            let cancelled = isCancelling
+            suppressTapOnRelease = false
+            return .finish(cancelled: cancelled)
+        }
+        if suppressTapOnRelease {
+            suppressTapOnRelease = false
+            return .none
+        }
+        return canArmPress ? .openVoiceNote : .none
     }
 
     mutating func reset() {
         isRecording = false
         isCancelling = false
         isFinalizing = false
+        suppressTapOnRelease = false
         transcript = ""
     }
 }

@@ -4985,4 +4985,42 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             )
         )
     }
+
+    func testHoldVoiceCaptureGateRecoversFromEngineErrorsWithoutTapFallback() {
+        var gate = IPadHoldVoiceCaptureGate()
+
+        // 1. Quick tap without holding opens voice capture sheet.
+        XCTAssertEqual(gate.handlePressRelease(), .openVoiceNote)
+
+        // 2. Engine error while finger is still held aborts HUD and suppresses tap fallback on release.
+        XCTAssertTrue(gate.beginHold())
+        gate.transcript = "Partial words"
+        XCTAssertTrue(gate.handleEngineError())
+        XCTAssertFalse(gate.isRecording)
+        XCTAssertFalse(gate.isFinalizing)
+        XCTAssertEqual(gate.transcript, "")
+        XCTAssertTrue(gate.suppressTapOnRelease)
+
+        // Releasing after an in-hold error must NOT trigger openVoiceNote or finish.
+        XCTAssertEqual(gate.handlePressRelease(), .none)
+        XCTAssertFalse(gate.suppressTapOnRelease)
+        XCTAssertTrue(gate.canArmPress)
+
+        // Subsequent tap works cleanly once the failed press ended.
+        XCTAssertEqual(gate.handlePressRelease(), .openVoiceNote)
+
+        // 3. Engine error during grace-period finalization aborts cleanly without suppressing future taps.
+        XCTAssertTrue(gate.beginHold())
+        gate.transcript = "Pending flush"
+        XCTAssertEqual(gate.handlePressRelease(), .finish(cancelled: false))
+        XCTAssertEqual(gate.beginFinish(cancelled: false), .finalize)
+        XCTAssertTrue(gate.handleEngineError())
+        XCTAssertFalse(gate.isFinalizing)
+        XCTAssertFalse(gate.suppressTapOnRelease)
+        XCTAssertEqual(gate.transcript, "")
+        XCTAssertTrue(gate.canArmPress)
+
+        // 4. Repeated error callback from idle is a no-op.
+        XCTAssertFalse(gate.handleEngineError())
+    }
 }
