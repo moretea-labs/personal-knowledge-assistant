@@ -5023,4 +5023,35 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         // 4. Repeated error callback from idle is a no-op.
         XCTAssertFalse(gate.handleEngineError())
     }
+
+    func testSettingsDiagnosticsExportRejectsSymlinkAndWritesRegularFile() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("LeafspanSettingsTests-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let targetURL = try IPadSettingsMaintenanceHelper.writeDiagnostics("Leafspan Diagnostics OK", to: tempDir)
+        XCTAssertEqual(targetURL.lastPathComponent, IPadSettingsMaintenanceHelper.diagnosticsFilename)
+        XCTAssertEqual(try String(contentsOf: targetURL, encoding: .utf8), "Leafspan Diagnostics OK")
+
+        // Replace diagnostics file with a symlink pointing to a victim file and verify it is rejected.
+        let victimURL = tempDir.appendingPathComponent("victim.txt")
+        try "original-content".write(to: victimURL, atomically: true, encoding: .utf8)
+        try fm.removeItem(at: targetURL)
+        try fm.createSymbolicLink(at: targetURL, withDestinationURL: victimURL)
+
+        XCTAssertThrowsError(try IPadSettingsMaintenanceHelper.writeDiagnostics("should-not-overwrite", to: tempDir)) { error in
+            XCTAssertEqual(error as? IPadSettingsMaintenanceHelper.DiagnosticsExportError, .symlinkTargetRejected)
+        }
+        XCTAssertEqual(try String(contentsOf: victimURL, encoding: .utf8), "original-content")
+    }
+
+    func testSettingsClearedCacheMessageFormatting() {
+        let zeroMessage = IPadSettingsMaintenanceHelper.formattedClearedCacheMessage(reclaimedBytes: 0)
+        XCTAssertEqual(zeroMessage, String(localized: "Cleared thumbnail cache"))
+
+        let nonZeroMessage = IPadSettingsMaintenanceHelper.formattedClearedCacheMessage(reclaimedBytes: 2 * 1024 * 1024)
+        XCTAssertFalse(nonZeroMessage.isEmpty)
+        XCTAssertNotEqual(nonZeroMessage, zeroMessage)
+    }
 }

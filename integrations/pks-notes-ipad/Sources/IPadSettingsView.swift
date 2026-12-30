@@ -32,6 +32,45 @@ enum IPadSettingsFeatureGuideFollowUpPlanner {
     }
 }
 
+enum IPadSettingsMaintenanceHelper {
+    enum DiagnosticsExportError: LocalizedError, Equatable {
+        case symlinkTargetRejected
+
+        var errorDescription: String? {
+            switch self {
+            case .symlinkTargetRejected:
+                return String(localized: "Diagnostics export failed")
+            }
+        }
+    }
+
+    static let diagnosticsFilename = "leafspan-diagnostics.txt"
+
+    static func writeDiagnostics(
+        _ text: String,
+        to directory: URL = FileManager.default.temporaryDirectory
+    ) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent(diagnosticsFilename)
+        guard !LeafspanPathSecurity.isSymbolicLink(at: url) else {
+            throw DiagnosticsExportError.symlinkTargetRejected
+        }
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(text.utf8), to: url)
+        return url
+    }
+
+    static func formattedClearedCacheMessage(reclaimedBytes: UInt64) -> String {
+        guard reclaimedBytes > 0 else {
+            return String(localized: "Cleared thumbnail cache")
+        }
+        let sizeText = ByteCountFormatter.string(
+            fromByteCount: Int64(min(reclaimedBytes, UInt64(Int64.max))),
+            countStyle: .file
+        )
+        return String(format: String(localized: "Cleared thumbnail cache (%@)"), sizeText)
+    }
+}
+
 struct IPadSettingsView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var appLock: IPadAppLockController
@@ -56,6 +95,7 @@ struct IPadSettingsView: View {
     @State private var pendingFeatureGuideFollowUp: IPadSettingsFeatureGuideFollowUp?
     @State private var exportedTemplateShare: IPadShareRequest?
     @State private var statusBanner: String?
+    @State private var isClearingCache = false
     @State private var errorTitle: String = String(localized: "Action Failed")
     @State private var errorMessage: String?
 
@@ -432,11 +472,24 @@ struct IPadSettingsView: View {
             .accessibilityIdentifier("leafspan.settings.switchWorkspace")
 
             Button {
-                IPadShelfThumbnailCache.shared.clearMemoryCaches()
-                showStatus(String(localized: "Cleared memory caches"))
+                guard !isClearingCache else { return }
+                isClearingCache = true
+                Task { @MainActor in
+                    defer { isClearingCache = false }
+                    let reclaimed = await workspace.clearRebuildableCaches()
+                    guard !Task.isCancelled else { return }
+                    showStatus(IPadSettingsMaintenanceHelper.formattedClearedCacheMessage(reclaimedBytes: reclaimed))
+                }
             } label: {
-                Label(String(localized: "Clear Thumbnail Cache"), systemImage: "trash.slash")
+                HStack {
+                    Label(String(localized: "Clear Thumbnail Cache"), systemImage: "trash.slash")
+                    if isClearingCache {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
             }
+            .disabled(isClearingCache)
             .accessibilityIdentifier("leafspan.settings.clearThumbnailCache")
 
             NavigationLink {
@@ -588,6 +641,7 @@ struct IPadSettingsView: View {
                 Button {
                     Task {
                         await purchases.restore()
+                        guard !Task.isCancelled else { return }
                         showStatus(purchases.localizedMessage(language: studyLanguage) ?? String(localized: "Checked purchases"))
                     }
                 } label: {
@@ -646,10 +700,9 @@ struct IPadSettingsView: View {
             report.formattedSummary(language: studyLanguage)
         ]
         let text = lines.joined(separator: "\n")
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("leafspan-diagnostics.txt")
         do {
-            try text.write(to: url, atomically: true, encoding: .utf8)
+            let url = try IPadSettingsMaintenanceHelper.writeDiagnostics(text)
+            guard !Task.isCancelled else { return }
             exportedTemplateShare = IPadShareRequest(items: [url])
         } catch {
             presentError(String(localized: "Diagnostics export failed"))

@@ -482,6 +482,8 @@
 "None" = "无";
 "Clear Thumbnail Cache" = "清理缩略图缓存";
 "Cleared memory caches" = "已清理内存缓存";
+"Cleared thumbnail cache" = "已清理缩略图缓存";
+"Cleared thumbnail cache (%@)" = "已清理缩略图缓存（%@）";
 "Status" = "状态";
 "Pro Active" = "Pro 已激活";
 "Free" = "免费版";

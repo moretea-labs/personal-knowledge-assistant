@@ -482,6 +482,8 @@
 "None" = "None";
 "Clear Thumbnail Cache" = "Clear Thumbnail Cache";
 "Cleared memory caches" = "Cleared memory caches";
+"Cleared thumbnail cache" = "Cleared thumbnail cache";
+"Cleared thumbnail cache (%@)" = "Cleared thumbnail cache (%@)";
 "Status" = "Status";
 "Pro Active" = "Pro Active";
 "Free" = "Free";

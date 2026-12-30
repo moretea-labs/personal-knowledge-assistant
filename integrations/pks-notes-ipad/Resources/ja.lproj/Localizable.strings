@@ -482,6 +482,8 @@
 "None" = "なし";
 "Clear Thumbnail Cache" = "サムネイルキャッシュをクリア";
 "Cleared memory caches" = "メモリキャッシュをクリアしました";
+"Cleared thumbnail cache" = "サムネイルキャッシュをクリアしました";
+"Cleared thumbnail cache (%@)" = "サムネイルキャッシュをクリアしました（%@）";
 "Status" = "ステータス";
 "Pro Active" = "Pro 有効";
 "Free" = "無料";
