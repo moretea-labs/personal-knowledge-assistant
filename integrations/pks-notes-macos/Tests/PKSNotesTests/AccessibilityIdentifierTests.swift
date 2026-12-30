@@ -122,4 +122,40 @@ final class AccessibilityIdentifierTests: XCTestCase {
             "documentTitleToolbar must keep its inner container flexible and capped at 220pt so copy buttons stay inside .navigation bounds"
         )
     }
+
+    func testWorkspaceToolbarOmitsConditionalToolbarItemsInsteadOfEmptySlots() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: packageRoot.appendingPathComponent("Sources/PKSNotes/PKSNotesApp.swift"),
+            encoding: .utf8
+        )
+        let lines = source.components(separatedBy: .newlines)
+        let start = try XCTUnwrap(
+            lines.firstIndex(where: { $0.contains("private var workspaceToolbar: some ToolbarContent") }),
+            "Missing workspaceToolbar in PKSNotesApp.swift"
+        )
+        let end = try XCTUnwrap(
+            lines[(start + 1)...].firstIndex(where: { $0.contains("private func toggleOutline()") }),
+            "Missing end of workspaceToolbar in PKSNotesApp.swift"
+        )
+        let body = lines[start..<end]
+        for (offset, line) in body.enumerated() {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("ToolbarItem(id: \"") || trimmed == "ToolbarItemGroup(placement: .primaryAction) {" {
+                let nextLine = offset + 1 < body.count
+                    ? body[start + offset + 1].trimmingCharacters(in: .whitespaces)
+                    : ""
+                if nextLine.hasPrefix("if let pdf = model.previewPDF") ||
+                   nextLine.hasPrefix("if !isLivePreviewEngine") ||
+                   nextLine.hasPrefix("if model.hasActiveMarkdownDocument") ||
+                   nextLine.hasPrefix("if model.root != nil") ||
+                   nextLine.hasPrefix("if ((model.hasActiveMarkdownDocument") {
+                    XCTFail("Toolbar item at line \(start + offset + 1) wraps an empty conditional view instead of conditionally emitting the ToolbarItem: \(trimmed)")
+                }
+            }
+        }
+    }
 }

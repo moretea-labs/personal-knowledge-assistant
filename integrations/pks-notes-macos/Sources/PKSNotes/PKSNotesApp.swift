@@ -4850,11 +4850,11 @@ struct NotesWindow: View {
             // Isolate the mode selector as a stable AppKit toolbar item. In default
             // Typora Live Preview mode, hide the 3-mode Edit / Split / Read bar;
             // users can switch back to Classic Source & Split in Settings.
-            ToolbarItem(id: "reading-mode-picker", placement: .primaryAction) {
-                if !isLivePreviewEngine
-                    && model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewImage == nil
-                    && !model.isTransientExternalDocument {
+            if !isLivePreviewEngine
+                && model.hasActiveMarkdownDocument && model.externalBody == nil
+                && model.previewImage == nil
+                && !model.isTransientExternalDocument {
+                ToolbarItem(id: "reading-mode-picker", placement: .primaryAction) {
                     let pdfStudyActive = model.previewPDF != nil
                     ReadingModePickerView(
                         mode: pdfStudyActive && mode == .split ? .edit : mode,
@@ -4873,10 +4873,10 @@ struct NotesWindow: View {
 
             // The Mind Map toggle changes active state when Read/Edit/Mind Map
             // changes. Keep it in a stable, fixed-size toolbar item as well.
-            ToolbarItem(id: "mind-map-toggle", placement: .primaryAction) {
-                if model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewImage == nil
-                    && !model.isTransientExternalDocument {
+            if model.hasActiveMarkdownDocument && model.externalBody == nil
+                && model.previewImage == nil
+                && !model.isTransientExternalDocument {
+                ToolbarItem(id: "mind-map-toggle", placement: .primaryAction) {
                     HStack(spacing: 0) {
                         LeafspanHoverIconButton(symbol: "point.3.connected.trianglepath.dotted", isActive: showingMindMap) {
                             mindMapToggleBinding.wrappedValue = isLivePreviewEngine ? !showingMindMap : true
@@ -4892,8 +4892,8 @@ struct NotesWindow: View {
             }
 
             // Unified Split-Pane entry across Markdown, Mind Map, PDF, and Whiteboard.
-            ToolbarItem(id: "unified-split-menu", placement: .primaryAction) {
-                if model.root != nil && model.externalBody == nil && !model.isTransientExternalDocument {
+            if model.root != nil && model.externalBody == nil && !model.isTransientExternalDocument {
+                ToolbarItem(id: "unified-split-menu", placement: .primaryAction) {
                     let recentSplitCandidates: [URL] = {
                         let primaryPath = currentPrimaryURL?.standardizedFileURL.path
                         let secondaryPath = secondaryPane?.fileURL?.standardizedFileURL.path
@@ -5003,12 +5003,12 @@ struct NotesWindow: View {
                 }
             }
 
-            ToolbarItemGroup(placement: .primaryAction) {
-                if let pdf = model.previewPDF,
-                   model.selected == nil,
-                   model.externalBody == nil,
-                   model.root != nil,
-                   !model.isTransientExternalDocument {
+            if let pdf = model.previewPDF,
+               model.selected == nil,
+               model.externalBody == nil,
+               model.root != nil,
+               !model.isTransientExternalDocument {
+                ToolbarItemGroup(placement: .primaryAction) {
                     RelationshipStateInvalidationHost(state: model.relationshipState) {
                     if !model.backlinks.isEmpty {
                         Menu {
@@ -5095,18 +5095,17 @@ struct NotesWindow: View {
                     }
                     }
                 }
-
             }
 
             // The inspector control changes its symbol and label when Mind Map
             // replaces the document outline. Keep that update out of the large
             // toolbar group so its frame remains independently stable.
-            ToolbarItem(id: "outline-toggle", placement: .primaryAction) {
-                if ((model.hasActiveMarkdownDocument
-                        && model.previewImage == nil
-                        && !model.isTransientExternalDocument)
-                    || model.previewPDF != nil)
-                    && model.externalBody == nil {
+            if ((model.hasActiveMarkdownDocument
+                    && model.previewImage == nil
+                    && !model.isTransientExternalDocument)
+                || model.previewPDF != nil)
+                && model.externalBody == nil {
+                ToolbarItem(id: "outline-toggle", placement: .primaryAction) {
                     let primaryInspectorAvailable = hasPrimaryInspectorContent
                     LeafspanHoverIconButton(
                         symbol: showingMindMap ? "info.circle" : "list.bullet.indent",
@@ -5126,12 +5125,12 @@ struct NotesWindow: View {
                 }
             }
 
-            ToolbarItemGroup(placement: .primaryAction) {
-                if ((model.hasActiveMarkdownDocument
-                        && model.previewImage == nil
-                        && !model.isTransientExternalDocument)
-                    || model.previewPDF != nil)
-                    && model.externalBody == nil {
+            if ((model.hasActiveMarkdownDocument
+                    && model.previewImage == nil
+                    && !model.isTransientExternalDocument)
+                || model.previewPDF != nil)
+                && model.externalBody == nil {
+                ToolbarItem(id: "relationships-toggle", placement: .primaryAction) {
                     LeafspanHoverIconButton(
                         symbol: "link",
                         isActive: showingBacklinks
@@ -5147,7 +5146,9 @@ struct NotesWindow: View {
                     .accessibilityRemoveTraits(showingBacklinks ? [] : .isSelected)
                     .accessibilityIdentifier("pks-relationships-menu")
                 }
+            }
 
+            ToolbarItemGroup(placement: .primaryAction) {
                 toolbarProgressIndicator
 
                 Menu {
