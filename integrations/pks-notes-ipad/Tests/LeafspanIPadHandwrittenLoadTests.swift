@@ -507,6 +507,219 @@ final class LeafspanIPadHandwrittenLoadTests: XCTestCase {
             )
         )
     }
+
+    func testHandwrittenAsyncActionPolicyGuardsExportTemplateImportAndPackageLoad() {
+        let rootA = URL(fileURLWithPath: "/tmp/workspace-a")
+        let rootB = URL(fileURLWithPath: "/tmp/workspace-b")
+        let noteA = rootA.appendingPathComponent("Sketch.leafnote")
+        let noteB = rootA.appendingPathComponent("Other.leafnote")
+
+        // 1. Page export/copy requires loaded, error-free, unlocked, non-exporting, active page.
+        XCTAssertTrue(
+            IPadHandwrittenAsyncActionPolicy.canStartPageExport(
+                isProtected: false,
+                isExporting: false,
+                suppressDisappearSave: false,
+                hasLoadedPage: true,
+                hasPageLoadError: false,
+                hasValidPage: true
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canStartPageExport(
+                isProtected: true,
+                isExporting: false,
+                suppressDisappearSave: false,
+                hasLoadedPage: true,
+                hasPageLoadError: false,
+                hasValidPage: true
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canStartPageExport(
+                isProtected: false,
+                isExporting: true,
+                suppressDisappearSave: false,
+                hasLoadedPage: true,
+                hasPageLoadError: false,
+                hasValidPage: true
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canStartPageExport(
+                isProtected: false,
+                isExporting: false,
+                suppressDisappearSave: false,
+                hasLoadedPage: false,
+                hasPageLoadError: false,
+                hasValidPage: true
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canStartPageExport(
+                isProtected: false,
+                isExporting: false,
+                suppressDisappearSave: false,
+                hasLoadedPage: true,
+                hasPageLoadError: true,
+                hasValidPage: true
+            )
+        )
+
+        // 2. Template import requires unlocked, editable, active view.
+        XCTAssertTrue(
+            IPadHandwrittenAsyncActionPolicy.canStartTemplateImport(
+                isProtected: false,
+                isReadOnly: false,
+                suppressDisappearSave: false
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canStartTemplateImport(
+                isProtected: true,
+                isReadOnly: false,
+                suppressDisappearSave: false
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canStartTemplateImport(
+                isProtected: false,
+                isReadOnly: true,
+                suppressDisappearSave: false
+            )
+        )
+
+        // 3. Async commit rejects cancellation, generation mismatch, note/workspace switch, disappear, and AppLock.
+        XCTAssertTrue(
+            IPadHandwrittenAsyncActionPolicy.canCommitPackageMutation(
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 3,
+                currentGeneration: 3,
+                expectedRoot: rootA,
+                currentRoot: rootA,
+                suppressDisappearSave: false,
+                isProtected: false
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canCommitPackageMutation(
+                isCancelled: true,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 3,
+                currentGeneration: 3,
+                expectedRoot: rootA,
+                currentRoot: rootA,
+                suppressDisappearSave: false,
+                isProtected: false
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canCommitPackageMutation(
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 3,
+                currentGeneration: 4,
+                expectedRoot: rootA,
+                currentRoot: rootA,
+                suppressDisappearSave: false,
+                isProtected: false
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canCommitPackageMutation(
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteB,
+                expectedGeneration: 3,
+                currentGeneration: 3,
+                expectedRoot: rootA,
+                currentRoot: rootA,
+                suppressDisappearSave: false,
+                isProtected: false
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canCommitPackageMutation(
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 3,
+                currentGeneration: 3,
+                expectedRoot: rootA,
+                currentRoot: rootB,
+                suppressDisappearSave: false,
+                isProtected: false
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canCommitPackageMutation(
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 3,
+                currentGeneration: 3,
+                expectedRoot: rootA,
+                currentRoot: rootA,
+                suppressDisappearSave: true,
+                isProtected: false
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.canCommitPackageMutation(
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 3,
+                currentGeneration: 3,
+                expectedRoot: rootA,
+                currentRoot: rootA,
+                suppressDisappearSave: false,
+                isProtected: true
+            )
+        )
+
+        // 4. Package load error ignores CancellationError and stale generations/contexts, but surfaces real active errors.
+        XCTAssertTrue(
+            IPadHandwrittenAsyncActionPolicy.shouldIgnorePackageLoadError(
+                CancellationError(),
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 2,
+                currentGeneration: 2,
+                expectedRoot: rootA,
+                currentRoot: rootA
+            )
+        )
+        XCTAssertTrue(
+            IPadHandwrittenAsyncActionPolicy.shouldIgnorePackageLoadError(
+                CocoaError(.fileReadCorruptFile),
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 2,
+                currentGeneration: 3,
+                expectedRoot: rootA,
+                currentRoot: rootA
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenAsyncActionPolicy.shouldIgnorePackageLoadError(
+                CocoaError(.fileReadCorruptFile),
+                isCancelled: false,
+                expectedURL: noteA,
+                currentURL: noteA,
+                expectedGeneration: 2,
+                currentGeneration: 2,
+                expectedRoot: rootA,
+                currentRoot: rootA
+            )
+        )
+    }
 }
 
 private final class HandwrittenOCRStubAuthEvaluator: IPadAppLockAuthEvaluating {

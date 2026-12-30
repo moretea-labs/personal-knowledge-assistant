@@ -410,7 +410,6 @@
           "must_contain": [
             "case .pageClear:",
             "pendingProgrammaticInkCallbacks",
-            "autoreleasepool",
             "maxPixelDimension: CGFloat = 2400",
             "ocrTask?.cancel()"
           ],
@@ -418,6 +417,13 @@
             "isPerformingUndoRedo",
             "var renderedImages:"
           ]
+        },
+        {
+          "file": "integrations/pks-notes-ipad/Sources/IPadHandwrittenPayloadSupport.swift",
+          "must_contain": [
+            "autoreleasepool"
+          ],
+          "must_not_contain": []
         },
         {
           "file": "integrations/pks-notes-ipad/Sources/IPadPDFExportService.swift",

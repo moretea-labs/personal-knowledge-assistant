@@ -3,6 +3,7 @@ import PDFKit
 import PencilKit
 import SwiftUI
 import UIKit
+import Vision
 
 struct IPadInkPagePayloadCache {
     let maxEntries: Int
@@ -359,6 +360,42 @@ enum IPadHandwrittenCompositeRenderer {
             }
         }.value
     }
+
+    static func writeCompositePagePNG(
+        page: LeafspanInkPageDescriptor,
+        payload: Data,
+        nodes: [LeafspanCanvasNode],
+        connectors: [LeafspanCanvasConnector],
+        noteURL: URL,
+        pageNumber: Int
+    ) async throws -> URL {
+        let image = await renderCompositePageImage(
+            page: page,
+            payload: payload,
+            nodes: nodes,
+            connectors: connectors
+        )
+        try Task.checkCancellation()
+        return try await Task.detached(priority: .userInitiated) { () throws -> URL in
+            try Task.checkCancellation()
+            guard let data = image.pngData(), !data.isEmpty else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let exportDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LeafspanHandwrittenExports", isDirectory: true)
+            try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+                noteURL.deletingPathExtension().lastPathComponent,
+                fallback: "Leafspan-Note"
+            )
+            let candidateURL = exportDir.appendingPathComponent("\(safeBase)-p\(pageNumber).png")
+            guard !LeafspanPathSecurity.isSymbolicLink(at: candidateURL) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: candidateURL)
+            return candidateURL
+        }.value
+    }
 }
 
 struct IPadImportedCustomPDFTemplate {
@@ -471,4 +508,192 @@ enum IPadCustomPDFTemplateLoader {
             return String(localized: "Could not import PDF template.")
         }
     }
+}
+
+enum IPadHandwrittenAsyncActionPolicy {
+    static func matchesContext(
+        expectedURL: URL,
+        currentURL: URL,
+        expectedGeneration: Int,
+        currentGeneration: Int,
+        expectedRoot: URL?,
+        currentRoot: URL?
+    ) -> Bool {
+        expectedURL.standardizedFileURL == currentURL.standardizedFileURL
+            && expectedGeneration == currentGeneration
+            && expectedRoot?.standardizedFileURL == currentRoot?.standardizedFileURL
+    }
+
+    static func canStartPageExport(
+        isProtected: Bool,
+        isExporting: Bool,
+        suppressDisappearSave: Bool,
+        hasLoadedPage: Bool,
+        hasPageLoadError: Bool,
+        hasValidPage: Bool
+    ) -> Bool {
+        !isProtected
+            && !isExporting
+            && !suppressDisappearSave
+            && hasLoadedPage
+            && !hasPageLoadError
+            && hasValidPage
+    }
+
+    static func canCommitPackageMutation(
+        isCancelled: Bool,
+        expectedURL: URL,
+        currentURL: URL,
+        expectedGeneration: Int,
+        currentGeneration: Int,
+        expectedRoot: URL?,
+        currentRoot: URL?,
+        suppressDisappearSave: Bool,
+        isProtected: Bool
+    ) -> Bool {
+        !isCancelled
+            && !suppressDisappearSave
+            && !isProtected
+            && matchesContext(
+                expectedURL: expectedURL,
+                currentURL: currentURL,
+                expectedGeneration: expectedGeneration,
+                currentGeneration: currentGeneration,
+                expectedRoot: expectedRoot,
+                currentRoot: currentRoot
+            )
+    }
+
+    static func canStartTemplateImport(
+        isProtected: Bool,
+        isReadOnly: Bool,
+        suppressDisappearSave: Bool
+    ) -> Bool {
+        !isProtected && !isReadOnly && !suppressDisappearSave
+    }
+
+    static func canApplyPackageLoadResult(
+        isCancelled: Bool,
+        expectedURL: URL,
+        currentURL: URL,
+        expectedGeneration: Int,
+        currentGeneration: Int,
+        expectedRoot: URL?,
+        currentRoot: URL?
+    ) -> Bool {
+        !isCancelled
+            && matchesContext(
+                expectedURL: expectedURL,
+                currentURL: currentURL,
+                expectedGeneration: expectedGeneration,
+                currentGeneration: currentGeneration,
+                expectedRoot: expectedRoot,
+                currentRoot: currentRoot
+            )
+    }
+
+    static func shouldIgnorePackageLoadError(
+        _ error: Error,
+        isCancelled: Bool,
+        expectedURL: URL,
+        currentURL: URL,
+        expectedGeneration: Int,
+        currentGeneration: Int,
+        expectedRoot: URL?,
+        currentRoot: URL?
+    ) -> Bool {
+        if error is CancellationError {
+            return true
+        }
+        return !canApplyPackageLoadResult(
+            isCancelled: isCancelled,
+            expectedURL: expectedURL,
+            currentURL: currentURL,
+            expectedGeneration: expectedGeneration,
+            currentGeneration: currentGeneration,
+            expectedRoot: expectedRoot,
+            currentRoot: currentRoot
+        )
+    }
+}
+
+enum IPadHandwrittenOCRRunner {
+    static func recognizeText(
+        from drawing: PKDrawing,
+        maxPixelDimension: CGFloat,
+        priority: TaskPriority
+    ) async -> Result<String, Error> {
+        guard !drawing.strokes.isEmpty,
+              let renderSpec = IPadHandwrittenOCRGeometry.renderSpec(
+                  for: drawing.bounds,
+                  maxPixelDimension: maxPixelDimension
+              ) else {
+            return .success("")
+        }
+        let bounds = renderSpec.bounds
+        let renderScale = renderSpec.scale
+        let worker = Task.detached(priority: priority) { () -> Result<String, Error> in
+            let cgImage: CGImage? = autoreleasepool {
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = renderScale
+                let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
+                let snapshot = renderer.image { ctx in
+                    UIColor.white.setFill()
+                    ctx.fill(CGRect(origin: .zero, size: bounds.size))
+                    drawing.image(from: bounds, scale: renderScale)
+                        .draw(in: CGRect(origin: .zero, size: bounds.size))
+                }
+                return snapshot.cgImage
+            }
+            guard !Task.isCancelled else { return .failure(CancellationError()) }
+            guard let cgImage else { return .success("") }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = ["zh-Hans", "zh-Hant", "ja-JP", "en-US"]
+            request.usesLanguageCorrection = true
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([request])
+                guard !Task.isCancelled else { return .failure(CancellationError()) }
+                let lines = (request.results ?? [])
+                    .compactMap { $0.topCandidates(1).first?.string }
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                return .success(lines.joined(separator: "\n"))
+            } catch {
+                return .failure(error)
+            }
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+}
+
+struct IPadHandwrittenDiagramSnapshot {
+    let nodes: [LeafspanCanvasNode]
+    let connectors: [LeafspanCanvasConnector]
+}
+
+struct IPadHandwrittenPageClearSnapshot {
+    let inkPayload: Data
+    let diagram: IPadHandwrittenDiagramSnapshot
+    let ocrState: LeafspanDiagramMutator.PageOCRState
+}
+
+enum IPadHandwrittenEditHistorySource {
+    case ink
+    case diagram
+    case pageClear
+}
+
+struct IPadHandwrittenPageEditHistory {
+    var diagramUndoStack: [IPadHandwrittenDiagramSnapshot] = []
+    var diagramRedoStack: [IPadHandwrittenDiagramSnapshot] = []
+    var pageClearUndoStack: [IPadHandwrittenPageClearSnapshot] = []
+    var pageClearRedoStack: [IPadHandwrittenPageClearSnapshot] = []
+    var editUndoOrder: [IPadHandwrittenEditHistorySource] = []
+    var editRedoOrder: [IPadHandwrittenEditHistorySource] = []
 }

@@ -2,7 +2,6 @@ import LeafspanShared
 import PDFKit
 import PencilKit
 import UniformTypeIdentifiers
-import Vision
 import SwiftUI
 import UIKit
 
@@ -60,6 +59,8 @@ struct IPadHandwrittenNoteView: View {
     @State private var pageLoadTask: Task<Void, Never>?
     @State private var ocrTask: Task<Void, Never>?
     @State private var backgroundOCRTask: Task<Void, Never>?
+    @State private var templateImportTask: Task<Void, Never>?
+    @State private var exportTask: Task<Void, Never>?
     /// The ink layer whose payload is currently in `inkState`. Set only after
     /// `replaceDrawingPayload` succeeded for that page and cleared while a page is
     /// loading, so ink is never saved to a layer looked up by a (possibly stale) index.
@@ -98,31 +99,13 @@ struct IPadHandwrittenNoteView: View {
     @State private var editingConnectorLabel = ""
     @State private var editingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     @State private var editingConnectorFontFamily: LeafspanCanvasFontFamily = .handwritten
-    private struct DiagramSnapshot {
-        let nodes: [LeafspanCanvasNode]
-        let connectors: [LeafspanCanvasConnector]
-    }
-    private struct PageClearSnapshot {
-        let inkPayload: Data
-        let diagram: DiagramSnapshot
-        let ocrState: LeafspanDiagramMutator.PageOCRState
-    }
-    private enum EditHistorySource { case ink, diagram, pageClear }
-    @State private var diagramUndoStack: [DiagramSnapshot] = []
-    @State private var diagramRedoStack: [DiagramSnapshot] = []
-    @State private var pageClearUndoStack: [PageClearSnapshot] = []
-    @State private var pageClearRedoStack: [PageClearSnapshot] = []
-    @State private var editUndoOrder: [EditHistorySource] = []
-    @State private var editRedoOrder: [EditHistorySource] = []
-    private struct PageEditHistory {
-        var diagramUndoStack: [DiagramSnapshot] = []
-        var diagramRedoStack: [DiagramSnapshot] = []
-        var pageClearUndoStack: [PageClearSnapshot] = []
-        var pageClearRedoStack: [PageClearSnapshot] = []
-        var editUndoOrder: [EditHistorySource] = []
-        var editRedoOrder: [EditHistorySource] = []
-    }
-    @State private var pageEditHistoryByID: [LeafspanInkPageID: PageEditHistory] = [:]
+    @State private var diagramUndoStack: [IPadHandwrittenDiagramSnapshot] = []
+    @State private var diagramRedoStack: [IPadHandwrittenDiagramSnapshot] = []
+    @State private var pageClearUndoStack: [IPadHandwrittenPageClearSnapshot] = []
+    @State private var pageClearRedoStack: [IPadHandwrittenPageClearSnapshot] = []
+    @State private var editUndoOrder: [IPadHandwrittenEditHistorySource] = []
+    @State private var editRedoOrder: [IPadHandwrittenEditHistorySource] = []
+    @State private var pageEditHistoryByID: [LeafspanInkPageID: IPadHandwrittenPageEditHistory] = [:]
     @State private var pagePayloadCache = IPadInkPagePayloadCache()
     @State private var preloadTask: Task<Void, Never>?
     @State private var lastPagePullProgress: Double = 0
@@ -490,6 +473,11 @@ struct IPadHandwrittenNoteView: View {
             ocrTask = nil
             backgroundOCRTask?.cancel()
             backgroundOCRTask = nil
+            templateImportTask?.cancel()
+            templateImportTask = nil
+            exportTask?.cancel()
+            exportTask = nil
+            isExporting = false
             programmaticInkResetTask?.cancel()
             programmaticInkResetTask = nil
             audioTimelineController.stopAll()
@@ -522,20 +510,12 @@ struct IPadHandwrittenNoteView: View {
         }
         .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
             if appLock.isNoteContentProtected(url) {
-                pagesFollowUp.cancelPending()
-                ocrFollowUp.cancelPending()
-                ocrTask?.cancel()
-                ocrTask = nil
-                backgroundOCRTask?.cancel()
-                backgroundOCRTask = nil
-                audioTimelineController.stopAll()
-                showingPDFExportSheet = false
-                showsRecognizedTextSheet = false
-                showsCoverPickerSheet = false
-                showsInsertPageSheet = false
-                showsPagesPopover = false
-                editingNode = nil
-                editingConnector = nil
+                cancelSensitiveWorkOnProtection()
+            }
+        }
+        .onChange(of: appLock.isLocked) { _, isLocked in
+            if isLocked {
+                cancelSensitiveWorkOnProtection()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
@@ -560,6 +540,11 @@ struct IPadHandwrittenNoteView: View {
             ocrTask = nil
             backgroundOCRTask?.cancel()
             backgroundOCRTask = nil
+            templateImportTask?.cancel()
+            templateImportTask = nil
+            exportTask?.cancel()
+            exportTask = nil
+            isExporting = false
             packageGeneration &+= 1
             audioTimelineController.stopAll()
         }
@@ -895,30 +880,131 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private func importCustomTemplatePDF(from sourceURL: URL) {
-        let targetURL = url
-        Task {
-            let importResult: Result<IPadImportedCustomPDFTemplate, Error> = await Task.detached(priority: .userInitiated) {
-                Result {
-                    try IPadCustomPDFTemplateLoader.loadTemplate(from: sourceURL)
-                }
-            }.value
+    private var isCurrentNoteProtected: Bool {
+        appLock.isLocked || appLock.isNoteContentProtected(url)
+    }
 
+    private func cancelSensitiveWorkOnProtection() {
+        pagesFollowUp.cancelPending()
+        ocrFollowUp.cancelPending()
+        ocrTask?.cancel()
+        ocrTask = nil
+        backgroundOCRTask?.cancel()
+        backgroundOCRTask = nil
+        templateImportTask?.cancel()
+        templateImportTask = nil
+        exportTask?.cancel()
+        exportTask = nil
+        isExporting = false
+        audioTimelineController.stopAll()
+        showingPDFExportSheet = false
+        showsRecognizedTextSheet = false
+        showsCoverPickerSheet = false
+        showsInsertPageSheet = false
+        showsPagesPopover = false
+        showsTemplatePDFImporter = false
+        editingNode = nil
+        editingConnector = nil
+    }
+
+    private func importCustomTemplatePDF(from sourceURL: URL) {
+        guard IPadHandwrittenAsyncActionPolicy.canStartTemplateImport(
+            isProtected: isCurrentNoteProtected,
+            isReadOnly: isReadOnly,
+            suppressDisappearSave: suppressDisappearSave
+        ) else { return }
+        let targetURL = url
+        let expectedGeneration = packageGeneration
+        let expectedRoot = workspace.root?.standardizedFileURL
+        templateImportTask?.cancel()
+        templateImportTask = Task { @MainActor in
+            defer { templateImportTask = nil }
+            let importResult: Result<IPadImportedCustomPDFTemplate, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try IPadCustomPDFTemplateLoader.loadTemplate(from: sourceURL) }
+            }.value
+            guard canCommitAsyncAction(expectedURL: targetURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
             switch importResult {
             case .success(let imported):
-                guard url == targetURL, var updated = descriptor else { return }
-                updated.customPaperTemplateName = imported.name
-                enqueueStoreWrite(invalidating: targetURL) { targetStore in
-                    try await targetStore.saveBackgroundTemplatePDF(imported.data)
-                    try await targetStore.saveDocument(updated)
-                    descriptor = updated
-                    customTemplatePDFPage = imported.firstPage
-                    showTransientStatus(String(localized: "Custom PDF Template"))
-                }
+                applyImportedCustomTemplate(imported, targetURL: targetURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot)
             case .failure(let error):
                 showTransientStatus(IPadCustomPDFTemplateLoader.localizedErrorMessage(for: error))
             }
         }
+    }
+
+    private func applyImportedCustomTemplate(
+        _ imported: IPadImportedCustomPDFTemplate,
+        targetURL: URL,
+        expectedGeneration: Int,
+        expectedRoot: URL?
+    ) {
+        guard var updated = descriptor else { return }
+        let previousName = updated.customPaperTemplateName
+        let previousPage = customTemplatePDFPage
+        updated.customPaperTemplateName = imported.name
+        descriptor = updated
+        customTemplatePDFPage = imported.firstPage
+        enqueueStoreWrite(invalidating: targetURL) { targetStore in
+            let rollback = {
+                if packageGeneration == expectedGeneration,
+                   url.standardizedFileURL == targetURL.standardizedFileURL,
+                   descriptor?.customPaperTemplateName == imported.name {
+                    descriptor?.customPaperTemplateName = previousName
+                    customTemplatePDFPage = previousPage
+                }
+            }
+            guard canCommitAsyncAction(isCancelled: false, expectedURL: targetURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else {
+                rollback()
+                return
+            }
+            do {
+                try await targetStore.saveBackgroundTemplatePDF(imported.data)
+                try await targetStore.saveDocument(updated)
+                if packageGeneration == expectedGeneration,
+                   url.standardizedFileURL == targetURL.standardizedFileURL,
+                   !isCurrentNoteProtected {
+                    showTransientStatus(String(localized: "Custom PDF Template"))
+                }
+            } catch {
+                rollback()
+                throw error
+            }
+        }
+    }
+
+    private func canCommitAsyncAction(
+        isCancelled: Bool = Task.isCancelled,
+        expectedURL: URL,
+        expectedGeneration: Int,
+        expectedRoot: URL?
+    ) -> Bool {
+        IPadHandwrittenAsyncActionPolicy.canCommitPackageMutation(
+            isCancelled: isCancelled,
+            expectedURL: expectedURL,
+            currentURL: url,
+            expectedGeneration: expectedGeneration,
+            currentGeneration: packageGeneration,
+            expectedRoot: expectedRoot,
+            currentRoot: workspace.root?.standardizedFileURL,
+            suppressDisappearSave: suppressDisappearSave,
+            isProtected: isCurrentNoteProtected
+        )
+    }
+
+    private func canApplyPackageLoad(
+        expectedURL: URL,
+        expectedGeneration: Int,
+        expectedRoot: URL?
+    ) -> Bool {
+        IPadHandwrittenAsyncActionPolicy.canApplyPackageLoadResult(
+            isCancelled: Task.isCancelled,
+            expectedURL: expectedURL,
+            currentURL: url,
+            expectedGeneration: expectedGeneration,
+            currentGeneration: packageGeneration,
+            expectedRoot: expectedRoot,
+            currentRoot: workspace.root?.standardizedFileURL
+        )
     }
 
     private func removeCustomTemplatePDF() {
@@ -1023,7 +1109,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func saveCurrentPageEditHistory(for pageID: LeafspanInkPageID) {
-        pageEditHistoryByID[pageID] = PageEditHistory(
+        pageEditHistoryByID[pageID] = IPadHandwrittenPageEditHistory(
             diagramUndoStack: diagramUndoStack,
             diagramRedoStack: diagramRedoStack,
             pageClearUndoStack: pageClearUndoStack,
@@ -1034,7 +1120,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func restorePageEditHistory(for pageID: LeafspanInkPageID?) {
-        let saved = pageID.flatMap { pageEditHistoryByID[$0] } ?? PageEditHistory()
+        let saved = pageID.flatMap { pageEditHistoryByID[$0] } ?? IPadHandwrittenPageEditHistory()
         diagramUndoStack = saved.diagramUndoStack
         diagramRedoStack = saved.diagramRedoStack
         pageClearUndoStack = saved.pageClearUndoStack
@@ -1066,7 +1152,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func pushDiagramUndoSnapshot(from current: LeafspanInkDocumentDescriptor) {
-        diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+        diagramUndoStack.append(IPadHandwrittenDiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
         if diagramUndoStack.count > 40 {
             diagramUndoStack.removeFirst(diagramUndoStack.count - 40)
         }
@@ -1080,9 +1166,9 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func applyPageClearSnapshot(
-        _ snap: PageClearSnapshot,
-        pushOppositeTo oppositeStack: inout [PageClearSnapshot],
-        pushOrderTo oppositeOrder: inout [EditHistorySource]
+        _ snap: IPadHandwrittenPageClearSnapshot,
+        pushOppositeTo oppositeStack: inout [IPadHandwrittenPageClearSnapshot],
+        pushOrderTo oppositeOrder: inout [IPadHandwrittenEditHistorySource]
     ) {
         guard var current = descriptor else { return }
         ocrTask?.cancel()
@@ -1092,9 +1178,9 @@ struct IPadHandwrittenNoteView: View {
         let currentInk = inkState.drawingPayload
         let currentOCR = LeafspanDiagramMutator.clearPageOCR(forPageID: currentPageID, in: &current)
         oppositeStack.append(
-            PageClearSnapshot(
+            IPadHandwrittenPageClearSnapshot(
                 inkPayload: currentInk,
-                diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors),
+                diagram: IPadHandwrittenDiagramSnapshot(nodes: current.nodes, connectors: current.connectors),
                 ocrState: currentOCR
             )
         )
@@ -1130,7 +1216,7 @@ struct IPadHandwrittenNoteView: View {
                 }
             case .diagram:
                 if let snap = diagramUndoStack.popLast(), var current = descriptor {
-                    diagramRedoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+                    diagramRedoStack.append(IPadHandwrittenDiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
                     editRedoOrder.append(.diagram)
                     current.nodes = snap.nodes
                     current.connectors = snap.connectors
@@ -1162,7 +1248,7 @@ struct IPadHandwrittenNoteView: View {
             beginProgrammaticInkUndoRedo()
             inkState.undo()
         } else if let snap = diagramUndoStack.popLast(), var current = descriptor {
-            diagramRedoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+            diagramRedoStack.append(IPadHandwrittenDiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
             editRedoOrder.append(.diagram)
             current.nodes = snap.nodes
             current.connectors = snap.connectors
@@ -1190,7 +1276,7 @@ struct IPadHandwrittenNoteView: View {
                 }
             case .diagram:
                 if let snap = diagramRedoStack.popLast(), var current = descriptor {
-                    diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+                    diagramUndoStack.append(IPadHandwrittenDiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
                     editUndoOrder.append(.diagram)
                     current.nodes = snap.nodes
                     current.connectors = snap.connectors
@@ -1221,7 +1307,7 @@ struct IPadHandwrittenNoteView: View {
             beginProgrammaticInkUndoRedo()
             inkState.redo()
         } else if let snap = diagramRedoStack.popLast(), var current = descriptor {
-            diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+            diagramUndoStack.append(IPadHandwrittenDiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
             editUndoOrder.append(.diagram)
             current.nodes = snap.nodes
             current.connectors = snap.connectors
@@ -1671,9 +1757,17 @@ struct IPadHandwrittenNoteView: View {
         pageLoadTask?.cancel()
         preloadTask?.cancel()
         preloadTask = nil
+        templateImportTask?.cancel()
+        templateImportTask = nil
+        exportTask?.cancel()
+        exportTask = nil
+        isExporting = false
         pagePayloadCache.removeAll()
         loadedLayer = nil
         packageGeneration &+= 1
+        let expectedURL = url
+        let expectedGeneration = packageGeneration
+        let expectedRoot = workspace.root?.standardizedFileURL
 
         resetEditHistory(clearAllPages: true)
         configureInkStateCallbacks()
@@ -1681,21 +1775,34 @@ struct IPadHandwrittenNoteView: View {
 
         let packageStore = store
         do {
-            await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: url)
-            guard !Task.isCancelled else { return }
+            await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: expectedURL)
+            guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
             if let existing = try await packageStore.loadDocument(), !existing.pages.isEmpty {
-                await applyExistingPackage(existing, using: packageStore)
+                guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
+                await applyExistingPackage(existing, using: packageStore, expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot)
             } else {
-                try await createInitialPackage(using: packageStore)
+                try await createInitialPackage(using: packageStore, expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot)
             }
+            guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
             currentPageIndex = IPadHandwrittenPageNavigationPolicy.initialPageIndex(
                 explicitPage: initialPage,
                 sessionPage: workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page },
                 pageCount: descriptor?.pages.count ?? 1
             )
             await loadPagePayload(at: currentPageIndex)
+            guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
             consumePendingInsertionIfReady()
         } catch {
+            guard !IPadHandwrittenAsyncActionPolicy.shouldIgnorePackageLoadError(
+                error,
+                isCancelled: Task.isCancelled,
+                expectedURL: expectedURL,
+                currentURL: url,
+                expectedGeneration: expectedGeneration,
+                currentGeneration: packageGeneration,
+                expectedRoot: expectedRoot,
+                currentRoot: workspace.root?.standardizedFileURL
+            ) else { return }
             loadErrorMessage = error.localizedDescription
             statusMessage = error.localizedDescription
         }
@@ -1762,7 +1869,10 @@ struct IPadHandwrittenNoteView: View {
 
     private func applyExistingPackage(
         _ loaded: LeafspanInkDocumentDescriptor,
-        using packageStore: LeafspanInkPackageStore
+        using packageStore: LeafspanInkPackageStore,
+        expectedURL: URL,
+        expectedGeneration: Int,
+        expectedRoot: URL?
     ) async {
         var existing = loaded
         if existing.paperTemplate == .dotGrid,
@@ -1774,18 +1884,22 @@ struct IPadHandwrittenNoteView: View {
             }
             UserDefaults.standard.removeObject(forKey: paperPreferenceKey)
         }
+        guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
         paperTemplate = existing.paperTemplate
         paperColorStyle = existing.paperColorStyle
         descriptor = existing
         if existing.customPaperTemplateName != nil,
            let templateData = try? await packageStore.loadBackgroundTemplatePDF(),
            let templateDoc = PDFDocument(data: templateData) {
+            guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
             customTemplatePDFPage = templateDoc.page(at: 0)
         } else {
+            guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
             customTemplatePDFPage = nil
         }
-        if let report = try? await packageStore.verifyPackageIntegrity(),
-           !report.isComplete,
+        let report = try? await packageStore.verifyPackageIntegrity()
+        guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
+        if let report, !report.isComplete,
            (!report.evictedLayerIDs.isEmpty || report.hasUnresolvedConflicts || LeafspanCloudFileInspector.isCloudBackedURL(url)) {
             packageIntegrityReport = report
             if !report.evictedLayerIDs.isEmpty {
@@ -1796,10 +1910,16 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private func createInitialPackage(using packageStore: LeafspanInkPackageStore) async throws {
+    private func createInitialPackage(
+        using packageStore: LeafspanInkPackageStore,
+        expectedURL: URL,
+        expectedGeneration: Int,
+        expectedRoot: URL?
+    ) async throws {
         let seed = IPadHandwrittenPageNavigationPolicy.makeDefaultDocumentDescriptor()
         try await packageStore.saveDocument(seed.descriptor)
         try await packageStore.savePayload(Data(), for: seed.initialLayer)
+        guard canApplyPackageLoad(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
         paperTemplate = seed.descriptor.paperTemplate
         paperColorStyle = seed.descriptor.paperColorStyle
         descriptor = seed.descriptor
@@ -2118,6 +2238,11 @@ struct IPadHandwrittenNoteView: View {
         ocrTask = nil
         backgroundOCRTask?.cancel()
         backgroundOCRTask = nil
+        templateImportTask?.cancel()
+        templateImportTask = nil
+        exportTask?.cancel()
+        exportTask = nil
+        isExporting = false
         preloadTask?.cancel()
         preloadTask = nil
         programmaticInkResetTask?.cancel()
@@ -2153,7 +2278,7 @@ struct IPadHandwrittenNoteView: View {
         generation: Int
     ) {
         let pageKey = layer.pageID.rawValue
-        guard !appLock.isNoteContentProtected(url),
+        guard !isCurrentNoteProtected,
               let currentDesc = descriptor,
               currentDesc.needsOCRUpdate(forPageID: pageKey, payload: payload) else {
             return
@@ -2170,62 +2295,23 @@ struct IPadHandwrittenNoteView: View {
         let fingerprint = LeafspanInkDocumentDescriptor.ocrPayloadFingerprint(for: payload)
         backgroundOCRTask = Task(priority: .utility) { @MainActor in
             try? await Task.sleep(for: .milliseconds(900))
-            guard !Task.isCancelled, packageGeneration == generation else { return }
-            let worker = Task.detached(priority: .utility) { () -> String? in
-                guard !Task.isCancelled,
-                      let drawing = try? PKDrawing(data: payload),
-                      !drawing.strokes.isEmpty,
-                      let renderSpec = IPadHandwrittenOCRGeometry.renderSpec(
-                        for: drawing.bounds,
-                        maxPixelDimension: 1800
-                      ) else {
-                    return nil
-                }
-                let cgImage: CGImage? = autoreleasepool {
-                    let format = UIGraphicsImageRendererFormat()
-                    format.scale = renderSpec.scale
-                    let renderer = UIGraphicsImageRenderer(size: renderSpec.bounds.size, format: format)
-                    let snapshot = renderer.image { ctx in
-                        UIColor.white.setFill()
-                        ctx.fill(CGRect(origin: .zero, size: renderSpec.bounds.size))
-                        let inkImg = drawing.image(from: renderSpec.bounds, scale: renderSpec.scale)
-                        inkImg.draw(in: CGRect(origin: .zero, size: renderSpec.bounds.size))
-                    }
-                    return snapshot.cgImage
-                }
-                guard !Task.isCancelled, let cgImage else { return nil }
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "ja-JP", "en-US"]
-                request.usesLanguageCorrection = true
-                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-                do {
-                    try handler.perform([request])
-                    guard !Task.isCancelled else { return nil }
-                    let lines = (request.results ?? [])
-                        .compactMap { $0.topCandidates(1).first?.string }
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                    return lines.joined(separator: "\n")
-                } catch {
-                    return nil
-                }
-            }
-            let recognized = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
+            guard !Task.isCancelled, packageGeneration == generation,
+                  let drawing = try? PKDrawing(data: payload), !drawing.strokes.isEmpty else { return }
+            let outcome = await IPadHandwrittenOCRRunner.recognizeText(
+                from: drawing,
+                maxPixelDimension: 1800,
+                priority: .utility
+            )
             guard !Task.isCancelled,
                   packageGeneration == generation,
                   var latest = descriptor,
-                  let recognized else { return }
+                  case .success(let recognized) = outcome else { return }
             if IPadHandwrittenPageOCRLifecyclePolicy.commitBackgroundOCR(
                 recognized: recognized,
                 fingerprint: fingerprint,
                 for: layer.pageID,
                 in: &latest,
-                isContentProtected: appLock.isNoteContentProtected(url)
+                isContentProtected: isCurrentNoteProtected
             ) {
                 descriptor = latest
                 persistDescriptor(latest)
@@ -2234,7 +2320,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func recognizeCurrentPageHandwriting() {
-        guard !appLock.isNoteContentProtected(url),
+        guard !isCurrentNoteProtected,
               let currentDesc = descriptor,
               currentDesc.pages.indices.contains(currentPageIndex) else { return }
         let page = currentDesc.pages[currentPageIndex]
@@ -2245,61 +2331,25 @@ struct IPadHandwrittenNoteView: View {
             let payload = inkState.drawingPayload
             resolvedDrawing = payload.isEmpty ? nil : (try? PKDrawing(data: payload))
         }
-        guard let drawing = resolvedDrawing,
-              !drawing.strokes.isEmpty else {
+        guard let drawing = resolvedDrawing, !drawing.strokes.isEmpty else {
             showTransientStatus(String(localized: "No handwriting strokes on this page"))
             return
         }
+        let expectedURL = url
+        let expectedGeneration = packageGeneration
+        let expectedRoot = workspace.root?.standardizedFileURL
         let maxPixelDimension: CGFloat = 2400
-        guard let renderSpec = IPadHandwrittenOCRGeometry.renderSpec(
-            for: drawing.bounds,
-            maxPixelDimension: maxPixelDimension
-        ) else { return }
-        let bounds = renderSpec.bounds
-        let renderScale = renderSpec.scale
         showTransientStatus(String(localized: "Recognizing handwriting…"))
 
         ocrTask?.cancel()
         ocrTask = Task { @MainActor in
-            let worker = Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
-                let cgImage: CGImage? = autoreleasepool {
-                    let format = UIGraphicsImageRendererFormat()
-                    format.scale = renderScale
-                    let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
-                    let snapshot = renderer.image { ctx in
-                        UIColor.white.setFill()
-                        ctx.fill(CGRect(origin: .zero, size: bounds.size))
-                        let inkImg = drawing.image(from: bounds, scale: renderScale)
-                        inkImg.draw(in: CGRect(origin: .zero, size: bounds.size))
-                    }
-                    return snapshot.cgImage
-                }
-                guard !Task.isCancelled else { return .failure(CancellationError()) }
-                guard let cgImage else { return .success("") }
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "ja-JP", "en-US"]
-                request.usesLanguageCorrection = true
-
-                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-                do {
-                    try handler.perform([request])
-                    guard !Task.isCancelled else { return .failure(CancellationError()) }
-                    let lines = (request.results ?? [])
-                        .compactMap { $0.topCandidates(1).first?.string }
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                    return .success(lines.joined(separator: "\n"))
-                } catch {
-                    return .failure(error)
-                }
-            }
-            let outcome = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-            guard !Task.isCancelled, !appLock.isNoteContentProtected(url), currentPageID == page.id else { return }
+            let outcome = await IPadHandwrittenOCRRunner.recognizeText(
+                from: drawing,
+                maxPixelDimension: maxPixelDimension,
+                priority: .userInitiated
+            )
+            guard canCommitAsyncAction(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot),
+                  currentPageID == page.id else { return }
             switch outcome {
             case .success(let recognized):
                 guard !recognized.isEmpty else {
@@ -2364,75 +2414,85 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func copyCurrentPageImage() async {
-        guard !appLock.isNoteContentProtected(url),
-              let descriptor, currentPageIndex < descriptor.pages.count else { return }
-        isExporting = true
-        defer { isExporting = false }
-        let page = descriptor.pages[currentPageIndex]
-        let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
-        let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
-        let image = await IPadHandwrittenCompositeRenderer.renderCompositePageImage(
-            page: page,
-            payload: inkState.drawingPayload,
-            nodes: pageNodes,
-            connectors: pageConnectors
-        )
-        guard !appLock.isNoteContentProtected(url) else { return }
-        platform.copyImage(image)
-        showTransientStatus(String(localized: "Copied image to clipboard"))
+        await runGuardedPageExport { page, pageNodes, pageConnectors, payload, expectedURL, expectedGeneration, expectedRoot in
+            let image = await IPadHandwrittenCompositeRenderer.renderCompositePageImage(
+                page: page, payload: payload, nodes: pageNodes, connectors: pageConnectors
+            )
+            guard canCommitAsyncAction(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
+            platform.copyImage(image)
+            showTransientStatus(String(localized: "Copied image to clipboard"))
+        }
     }
 
     private func copyDiagramAsMermaid() {
-        guard !appLock.isNoteContentProtected(url) else { return }
+        guard !isCurrentNoteProtected else { return }
         let nodes = activePageNodes
         guard !nodes.isEmpty else { return }
-        let mermaid = LeafspanDiagramExporter.mermaid(nodes: nodes, connectors: activePageConnectors)
-        platform.copyText(mermaid)
+        platform.copyText(LeafspanDiagramExporter.mermaid(nodes: nodes, connectors: activePageConnectors))
         showTransientStatus(String(localized: "Copied Mermaid flowchart"))
     }
 
     private func exportCurrentPagePNG() async {
-        guard !appLock.isNoteContentProtected(url),
-              let descriptor, currentPageIndex < descriptor.pages.count else { return }
-        isExporting = true
-        defer { isExporting = false }
+        let pageNumber = currentPageIndex + 1
+        await runGuardedPageExport { page, pageNodes, pageConnectors, payload, expectedURL, expectedGeneration, expectedRoot in
+            do {
+                let tempURL = try await IPadHandwrittenCompositeRenderer.writeCompositePagePNG(
+                    page: page, payload: payload, nodes: pageNodes, connectors: pageConnectors,
+                    noteURL: expectedURL, pageNumber: pageNumber
+                )
+                guard canCommitAsyncAction(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else {
+                    try? FileManager.default.removeItem(at: tempURL)
+                    return
+                }
+                platform.share(url: tempURL)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard canCommitAsyncAction(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
+                showTransientStatus(String(localized: "Could not create export file."))
+            }
+        }
+    }
+
+    private func runGuardedPageExport(
+        _ operation: @escaping @MainActor (
+            _ page: LeafspanInkPageDescriptor,
+            _ pageNodes: [LeafspanCanvasNode],
+            _ pageConnectors: [LeafspanCanvasConnector],
+            _ payload: Data,
+            _ expectedURL: URL,
+            _ expectedGeneration: Int,
+            _ expectedRoot: URL?
+        ) async -> Void
+    ) async {
+        guard IPadHandwrittenAsyncActionPolicy.canStartPageExport(
+            isProtected: isCurrentNoteProtected,
+            isExporting: isExporting,
+            suppressDisappearSave: suppressDisappearSave,
+            hasLoadedPage: loadedLayer != nil,
+            hasPageLoadError: pageLoadErrorMessage != nil,
+            hasValidPage: descriptor.map { currentPageIndex < $0.pages.count } ?? false
+        ), let descriptor else { return }
+        let expectedURL = url
+        let expectedGeneration = packageGeneration
+        let expectedRoot = workspace.root?.standardizedFileURL
         let page = descriptor.pages[currentPageIndex]
         let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
         let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
-        let payload = inkState.drawingPayload
-        do {
-            let image = await IPadHandwrittenCompositeRenderer.renderCompositePageImage(
-                page: page,
-                payload: payload,
-                nodes: pageNodes,
-                connectors: pageConnectors
-            )
-            guard !appLock.isNoteContentProtected(url) else { return }
-            guard let data = image.pngData(), !data.isEmpty else {
-                showTransientStatus(String(localized: "Could not create export file."))
-                return
+        isExporting = true
+        let task = Task { @MainActor in
+            defer {
+                if packageGeneration == expectedGeneration, url.standardizedFileURL == expectedURL.standardizedFileURL {
+                    isExporting = false
+                    exportTask = nil
+                }
             }
-            let exportDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("LeafspanHandwrittenExports", isDirectory: true)
-            try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
-            let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
-                url.deletingPathExtension().lastPathComponent,
-                fallback: "Leafspan-Note"
-            )
-            let tempURL = exportDir.appendingPathComponent("\(safeBase)-p\(currentPageIndex + 1).png")
-            guard !LeafspanPathSecurity.isSymbolicLink(at: tempURL) else {
-                showTransientStatus(String(localized: "Could not create export file."))
-                return
-            }
-            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: tempURL)
-            guard !appLock.isNoteContentProtected(url) else {
-                try? FileManager.default.removeItem(at: tempURL)
-                return
-            }
-            platform.share(url: tempURL)
-        } catch {
-            showTransientStatus(error.localizedDescription)
+            let payload = await inkState.serializedDrawingPayload() ?? inkState.drawingPayload
+            guard canCommitAsyncAction(expectedURL: expectedURL, expectedGeneration: expectedGeneration, expectedRoot: expectedRoot) else { return }
+            await operation(page, pageNodes, pageConnectors, payload, expectedURL, expectedGeneration, expectedRoot)
         }
+        exportTask = task
+        await task.value
     }
 
     private var pagesPopover: some View {
@@ -2534,9 +2594,9 @@ struct IPadHandwrittenNoteView: View {
             let clearedOCR = LeafspanDiagramMutator.clearPageOCR(forPageID: currentPageID, in: &current)
             if hasInk || hasDiagram || !clearedOCR.isEmpty {
                 pageClearUndoStack.append(
-                    PageClearSnapshot(
+                    IPadHandwrittenPageClearSnapshot(
                         inkPayload: currentInk,
-                        diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors),
+                        diagram: IPadHandwrittenDiagramSnapshot(nodes: current.nodes, connectors: current.connectors),
                         ocrState: clearedOCR
                     )
                 )
