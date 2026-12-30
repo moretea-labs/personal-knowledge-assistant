@@ -24,6 +24,7 @@ struct IPadAudioTimelineBar: View {
                             .frame(width: 34, height: 34)
                     }
                     .buttonStyle(.plain)
+                    .disabled(controller.manifestBlockedByCloudPlaceholder && !controller.isRecording)
                     .accessibilityLabel(controller.isRecording ? String(localized: "Stop Recording") : String(localized: "Start Recording"))
                     .accessibilityIdentifier("leafspan.handwritten.audio.record")
 
@@ -80,6 +81,7 @@ struct IPadAudioTimelineBar: View {
                                 .background(Capsule().fill(theme.selectionFill))
                         }
                         .buttonStyle(.plain)
+                        .disabled(controller.manifestBlockedByCloudPlaceholder)
                         .accessibilityIdentifier("leafspan.handwritten.audio.mark")
 
                         if !controller.isRecording {

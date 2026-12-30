@@ -231,18 +231,28 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             }
             didStartRecorder = true
 
-            recorder = newRecorder
-            activeRecordingEntry = entry
-            selectedRecordingID = entry.id
-            manifest.recordings.append(entry)
+            var updatedManifest = manifest
+            updatedManifest.recordings.append(entry)
             let startMarker = LeafspanAudioTimelineMarker(
                 recordingID: entry.id,
                 pageIndex: currentPageIndex,
                 timestampSeconds: 0,
                 label: String.localizedStringWithFormat(String(localized: "Page %d"), currentPageIndex + 1)
             )
-            manifest.markers.append(startMarker)
-            persistManifest(manifest, using: store)
+            updatedManifest.markers.append(startMarker)
+            guard persistManifest(updatedManifest, using: store) else {
+                newRecorder.delegate = nil
+                newRecorder.stop()
+                didStartRecorder = false
+                try? FileManager.default.removeItem(at: targetURL)
+                deactivateAudioSession()
+                return
+            }
+
+            recorder = newRecorder
+            activeRecordingEntry = entry
+            selectedRecordingID = entry.id
+            manifest = updatedManifest
 
             isRecording = true
             currentTimeSeconds = 0
@@ -278,7 +288,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             manifest.recordings[idx].durationSeconds = max(0, recordedDuration)
             durationSeconds = manifest.recordings[idx].durationSeconds
             if let store {
-                persistManifest(manifest, using: store)
+                _ = persistManifest(manifest, using: store)
             }
         }
         activeRecordingEntry = nil
@@ -405,6 +415,10 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
 
     func addMarker(pageIndex: Int) {
         guard let store, let entry = selectedRecording else { return }
+        if manifestBlockedByCloudPlaceholder {
+            errorMessage = String(localized: "Audio timeline index is still downloading from iCloud.")
+            return
+        }
         let stamp = isRecording ? (recorder?.currentTime ?? currentTimeSeconds) : currentTimeSeconds
         let marker = LeafspanAudioTimelineMarker(
             recordingID: entry.id,
@@ -412,8 +426,10 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             timestampSeconds: max(0, stamp),
             label: String.localizedStringWithFormat(String(localized: "Page %d"), pageIndex + 1)
         )
-        manifest.markers.append(marker)
-        persistManifest(manifest, using: store)
+        var updated = manifest
+        updated.markers.append(marker)
+        guard persistManifest(updated, using: store) else { return }
+        manifest = updated
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
@@ -453,6 +469,10 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
                 currentTimeSeconds = 0
             }
         } catch {
+            if let storeError = error as? LeafspanAudioTimelineStore.Failure,
+               storeError == .manifestInCloud || storeError == .manifestUnreadable {
+                manifestBlockedByCloudPlaceholder = true
+            }
             errorMessage = localizedErrorMessage(for: error)
         }
     }
@@ -472,27 +492,27 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     func adjustMarkersForDeletedPage(at deletedIndex: Int, remainingPageCount: Int) {
         guard let store, !manifestBlockedByCloudPlaceholder else { return }
         var updated = manifest
-        if updated.adjustingForDeletedPage(at: deletedIndex, remainingPageCount: remainingPageCount) {
+        if updated.adjustingForDeletedPage(at: deletedIndex, remainingPageCount: remainingPageCount),
+           persistManifest(updated, using: store) {
             manifest = updated
-            persistManifest(updated, using: store)
         }
     }
 
     func adjustMarkersForMovedPage(from sourceIndex: Int, to destinationIndex: Int) {
         guard let store, !manifestBlockedByCloudPlaceholder else { return }
         var updated = manifest
-        if updated.adjustingForMovedPage(from: sourceIndex, to: destinationIndex) {
+        if updated.adjustingForMovedPage(from: sourceIndex, to: destinationIndex),
+           persistManifest(updated, using: store) {
             manifest = updated
-            persistManifest(updated, using: store)
         }
     }
 
     func adjustMarkersForInsertedPage(at insertIndex: Int) {
         guard let store, !manifestBlockedByCloudPlaceholder else { return }
         var updated = manifest
-        if updated.adjustingForInsertedPage(at: insertIndex) {
+        if updated.adjustingForInsertedPage(at: insertIndex),
+           persistManifest(updated, using: store) {
             manifest = updated
-            persistManifest(updated, using: store)
         }
     }
 
@@ -536,11 +556,18 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         meterTimer = nil
     }
 
-    private func persistManifest(_ value: LeafspanAudioTimelineManifest, using store: LeafspanAudioTimelineStore) {
+    @discardableResult
+    private func persistManifest(_ value: LeafspanAudioTimelineManifest, using store: LeafspanAudioTimelineStore) -> Bool {
         do {
             try store.saveManifest(value)
+            return true
         } catch {
+            if let storeError = error as? LeafspanAudioTimelineStore.Failure,
+               storeError == .manifestInCloud || storeError == .manifestUnreadable {
+                manifestBlockedByCloudPlaceholder = true
+            }
             errorMessage = localizedErrorMessage(for: error)
+            return false
         }
     }
 

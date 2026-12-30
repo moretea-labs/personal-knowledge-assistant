@@ -415,4 +415,102 @@ final class LeafspanIPadAudioTimelineControllerTests: XCTestCase {
             String(localized: "Audio timeline metadata could not be read safely.")
         )
     }
+
+    func testStartRecordingRollsBackWhenManifestBecomesEvictedDuringStart() async throws {
+        let pkg = tempDirectory.appendingPathComponent("EvictedDuringStart.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+        let store = LeafspanAudioTimelineStore(packageRootURL: pkg)
+        let placeholder = store.audioDirectoryURL.appendingPathComponent(".timeline.json.icloud")
+
+        var createdURL: URL?
+        var createdRecorder: AVAudioRecorder?
+        let controller = IPadAudioTimelineController(
+            requestRecordPermission: { true },
+            startRecorderAtURL: { url, settings, delegate in
+                createdURL = url
+                let recorder = try AVAudioRecorder(url: url, settings: settings)
+                recorder.delegate = delegate
+                try Data("partial-audio".utf8).write(to: url)
+                try Data("icloud-stub".utf8).write(to: placeholder)
+                createdRecorder = recorder
+                return recorder
+            }
+        )
+        controller.configure(packageURL: pkg)
+        await controller.startRecording(currentPageIndex: 0)
+
+        let targetURL = try XCTUnwrap(createdURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: targetURL.path))
+        XCTAssertNil(createdRecorder?.delegate)
+        XCTAssertFalse(controller.isRecording)
+        XCTAssertTrue(controller.manifest.recordings.isEmpty)
+        XCTAssertTrue(controller.manifest.markers.isEmpty)
+        XCTAssertTrue(controller.manifestBlockedByCloudPlaceholder)
+        XCTAssertEqual(
+            controller.errorMessage,
+            IPadAudioTimelineController.localizedMessage(for: .manifestInCloud)
+        )
+    }
+
+    func testMarkerAndPageAdjustmentsDoNotMutateMemoryWhenManifestBecomesEvicted() throws {
+        let pkg = tempDirectory.appendingPathComponent("EvictedDuringMarker.leafnote", isDirectory: true)
+        let store = LeafspanAudioTimelineStore(packageRootURL: pkg)
+        let entry = store.makeNewRecordingEntry(title: "Lecture", id: "rec-1")
+        let initialMarker = LeafspanAudioTimelineMarker(
+            recordingID: entry.id,
+            pageIndex: 1,
+            timestampSeconds: 12.0,
+            label: "Page 2"
+        )
+        try store.saveManifest(LeafspanAudioTimelineManifest(recordings: [entry], markers: [initialMarker]))
+
+        let controller = IPadAudioTimelineController()
+        controller.configure(packageURL: pkg)
+        XCTAssertFalse(controller.manifestBlockedByCloudPlaceholder)
+        XCTAssertEqual(controller.manifest.markers.count, 1)
+        let loadedMarkers = controller.manifest.markers
+
+        // Evict timeline.json mid-session.
+        try FileManager.default.removeItem(at: store.manifestURL)
+        let placeholder = store.audioDirectoryURL.appendingPathComponent(".timeline.json.icloud")
+        try Data("icloud-stub".utf8).write(to: placeholder)
+
+        controller.addMarker(pageIndex: 2)
+        XCTAssertTrue(controller.manifestBlockedByCloudPlaceholder)
+        XCTAssertEqual(controller.manifest.markers, loadedMarkers)
+        XCTAssertEqual(
+            controller.errorMessage,
+            IPadAudioTimelineController.localizedMessage(for: .manifestInCloud)
+        )
+
+        // Subsequent page adjustments must remain blocked and leave memory intact.
+        controller.adjustMarkersForInsertedPage(at: 0)
+        controller.adjustMarkersForMovedPage(from: 1, to: 0)
+        controller.adjustMarkersForDeletedPage(at: 1, remainingPageCount: 2)
+        XCTAssertEqual(controller.manifest.markers, loadedMarkers)
+    }
+
+    func testDeleteRecordingFlagsCloudBlockedWhenManifestBecomesEvicted() throws {
+        let pkg = tempDirectory.appendingPathComponent("EvictedDuringDelete.leafnote", isDirectory: true)
+        let store = LeafspanAudioTimelineStore(packageRootURL: pkg)
+        let entry = store.makeNewRecordingEntry(title: "Lecture", id: "rec-1")
+        try store.saveManifest(LeafspanAudioTimelineManifest(recordings: [entry]))
+
+        let controller = IPadAudioTimelineController()
+        controller.configure(packageURL: pkg)
+        XCTAssertFalse(controller.manifestBlockedByCloudPlaceholder)
+        let loadedRecordings = controller.manifest.recordings
+
+        try FileManager.default.removeItem(at: store.manifestURL)
+        let placeholder = store.audioDirectoryURL.appendingPathComponent(".timeline.json.icloud")
+        try Data("icloud-stub".utf8).write(to: placeholder)
+
+        controller.deleteRecording(entry)
+        XCTAssertTrue(controller.manifestBlockedByCloudPlaceholder)
+        XCTAssertEqual(controller.manifest.recordings, loadedRecordings)
+        XCTAssertEqual(
+            controller.errorMessage,
+            IPadAudioTimelineController.localizedMessage(for: .manifestInCloud)
+        )
+    }
 }
