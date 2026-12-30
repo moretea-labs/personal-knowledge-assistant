@@ -2297,7 +2297,7 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: secretURL.path))
         XCTAssertEqual(selectedIDs, [secretDoc.id])
         XCTAssertFalse(exitedSelection)
-        XCTAssertEqual(moveToasts, ["Moved 1 items"])
+        XCTAssertEqual(moveToasts, ["Moved 1 item"])
 
         // 2. Mixed batch delete cancelled -> unlocked deletes & deselects, locked remains untouched.
         selectedIDs = [openDeleteDoc.id, secretDoc.id]
@@ -2320,7 +2320,7 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(selectedIDs, [secretDoc.id])
         XCTAssertFalse(exitedSelection)
         XCTAssertEqual(workspace.trashedItemCount, 1)
-        XCTAssertEqual(deleteToasts, ["Moved 1 items to Recently Deleted"])
+        XCTAssertEqual(deleteToasts, ["Moved 1 item to Recently Deleted"])
 
         // 3. Authorizing remaining locked note completes batch delete and keeps one-shot lock hygiene.
         let callsBeforeDelete2 = evaluator.evaluateCallCount

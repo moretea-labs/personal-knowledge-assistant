@@ -11,6 +11,7 @@ struct IPadLibraryBatchActionBar: View {
     let selectedDocuments: [LeafspanDocument]
     let selectedOpenableDocuments: [LeafspanDocument]
     let allSelectedAreFavorites: Bool
+    var currentFolder: LeafspanDocument? = nil
     let isCompact: Bool
     let onRequestBatchDelete: () -> Void
     let onExitSelectionMode: () -> Void
@@ -83,15 +84,20 @@ struct IPadLibraryBatchActionBar: View {
                 .accessibilityIdentifier("leafspan.library.batch.favorite")
 
                 if let rootURL = workspace.root {
+                    let includeRoot = !IPadLibraryBatchPolicy.allItemsReside(in: rootURL, items: movableDocs)
                     let destinationFolders = IPadLibraryBatchPolicy.destinationFolders(
                         from: workspace.allFolders,
-                        excludingSelected: selectedDocuments
+                        excludingSelected: selectedDocuments,
+                        currentFolder: currentFolder
                     )
+                    let hasValidDestination = !movableDocs.isEmpty && (includeRoot || !destinationFolders.isEmpty)
                     Menu {
-                        Button {
-                            moveItems(movableDocs, to: rootURL)
-                        } label: {
-                            Label(String(localized: "Workspace Root"), systemImage: "house")
+                        if includeRoot {
+                            Button {
+                                moveItems(movableDocs, to: rootURL)
+                            } label: {
+                                Label(String(localized: "Workspace Root"), systemImage: "house")
+                            }
                         }
                         ForEach(destinationFolders) { folder in
                             Button {
@@ -103,11 +109,11 @@ struct IPadLibraryBatchActionBar: View {
                     } label: {
                         Label(String(localized: "Move"), systemImage: "folder")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(movableDocs.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+                            .foregroundStyle(!hasValidDestination ? appearance.theme.mutedInk : appearance.theme.ink)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                     }
-                    .disabled(movableDocs.isEmpty)
+                    .disabled(!hasValidDestination)
                     .accessibilityIdentifier("leafspan.library.batch.move")
                 }
 

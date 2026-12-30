@@ -1116,3 +1116,18 @@
 "Version history could not be moved with this item." = "Version history could not be moved with this item.";
 "Unable to create note." = "Unable to create note.";
 "Promoted to Long Note, but the original short note could not be moved to Recently Deleted." = "Promoted to Long Note, but the original short note could not be moved to Recently Deleted.";
+
+/* Library Batch & Drop Feedback */
+"Moved 1 item" = "Moved 1 item";
+"Moved %d items; %d could not be moved" = "Moved %d items; %d could not be moved";
+"1 item could not be moved" = "1 item could not be moved";
+"%d items could not be moved" = "%d items could not be moved";
+"Moved 1 item to Recently Deleted" = "Moved 1 item to Recently Deleted";
+"Moved %d items to Recently Deleted; %d could not be deleted" = "Moved %d items to Recently Deleted; %d could not be deleted";
+"1 item could not be deleted" = "1 item could not be deleted";
+"%d items could not be deleted" = "%d items could not be deleted";
+"Move 1 selected item to Recently Deleted? You can restore it from Settings." = "Move 1 selected item to Recently Deleted? You can restore it from Settings.";
+"1 item could not be imported" = "1 item could not be imported";
+"%d items could not be imported" = "%d items could not be imported";
+"Item skipped (already here or unsupported)" = "Item skipped (already here or unsupported)";
+"%d items skipped (already here or unsupported)" = "%d items skipped (already here or unsupported)";

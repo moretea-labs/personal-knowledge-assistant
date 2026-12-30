@@ -143,19 +143,36 @@ enum IPadLibraryBatchPolicy {
         selectedDocuments.filter { $0.kind.opensInsideLeafspan || $0.kind == .folder }
     }
 
-    /// Returns candidate destination folders for a batch move, excluding any selected folder
-    /// and any folder nested inside a selected folder.
+    /// Returns true when every document in `items` already resides directly inside `folderURL`.
+    static func allItemsReside(in folderURL: URL, items: [LeafspanDocument]) -> Bool {
+        guard !items.isEmpty else { return false }
+        let targetStd = folderURL.standardizedFileURL.resolvingSymlinksInPath()
+        return items.allSatisfy { item in
+            item.url.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent() == targetStd
+        }
+    }
+
+    /// Returns candidate destination folders for a batch move, excluding any selected folder,
+    /// any folder nested inside a selected folder, and `currentFolder` when all selected
+    /// movable items already reside directly inside it.
     static func destinationFolders(
         from allFolders: [LeafspanDocument],
-        excludingSelected selectedDocuments: [LeafspanDocument]
+        excludingSelected selectedDocuments: [LeafspanDocument],
+        currentFolder: LeafspanDocument? = nil
     ) -> [LeafspanDocument] {
         let selectedFolders = selectedDocuments.filter { $0.kind == .folder }
-        guard !selectedFolders.isEmpty else { return allFolders }
-
         let selectedFolderIDs = Set(selectedFolders.map(\.id))
         let selectedFolderURLs = selectedFolders.map { $0.url.standardizedFileURL }
+        let movable = movableDocuments(from: selectedDocuments)
+        let currentFolderIDToExclude: String? = {
+            guard let currentFolder, allItemsReside(in: currentFolder.url, items: movable) else { return nil }
+            return currentFolder.id
+        }()
 
         return allFolders.filter { candidate in
+            if candidate.id == currentFolderIDToExclude {
+                return false
+            }
             if selectedFolderIDs.contains(candidate.id) {
                 return false
             }
@@ -164,6 +181,42 @@ enum IPadLibraryBatchPolicy {
                 LeafspanWorkspacePathUtilities.isDescendant(candidateURL, ofFolder: selectedURL)
             }
         }
+    }
+
+    /// Formats a plural-aware batch move toast, surfacing partial failures honestly.
+    static func moveToast(movedCount: Int, failedCount: Int = 0) -> String? {
+        if movedCount > 0 && failedCount == 0 {
+            return movedCount == 1
+                ? String(localized: "Moved 1 item")
+                : String(format: String(localized: "Moved %d items"), movedCount)
+        }
+        if movedCount > 0 && failedCount > 0 {
+            return String(format: String(localized: "Moved %d items; %d could not be moved"), movedCount, failedCount)
+        }
+        if failedCount > 0 {
+            return failedCount == 1
+                ? String(localized: "1 item could not be moved")
+                : String(format: String(localized: "%d items could not be moved"), failedCount)
+        }
+        return nil
+    }
+
+    /// Formats a plural-aware batch delete toast, surfacing partial failures honestly.
+    static func deleteToast(deletedCount: Int, failedCount: Int = 0) -> String? {
+        if deletedCount > 0 && failedCount == 0 {
+            return deletedCount == 1
+                ? String(localized: "Moved 1 item to Recently Deleted")
+                : String(format: String(localized: "Moved %d items to Recently Deleted"), deletedCount)
+        }
+        if deletedCount > 0 && failedCount > 0 {
+            return String(format: String(localized: "Moved %d items to Recently Deleted; %d could not be deleted"), deletedCount, failedCount)
+        }
+        if failedCount > 0 {
+            return failedCount == 1
+                ? String(localized: "1 item could not be deleted")
+                : String(format: String(localized: "%d items could not be deleted"), failedCount)
+        }
+        return nil
     }
 
     /// Executes drop moves so unlocked notes proceed even if biometric authorization
@@ -240,7 +293,7 @@ enum IPadLibraryBatchPolicy {
             workspace: workspace,
             appLock: appLock,
             perform: { workspace.moveDocument($0, toFolder: destinationURL) },
-            toastFormatter: { String(format: String(localized: "Moved %d items"), $0) },
+            toastFormatter: { moveToast(movedCount: $0, failedCount: $1) },
             onProcessedDocumentIDs: onProcessedDocumentIDs,
             onExitSelectionMode: onExitSelectionMode,
             onShowToast: onShowToast
@@ -261,7 +314,7 @@ enum IPadLibraryBatchPolicy {
             workspace: workspace,
             appLock: appLock,
             perform: { workspace.deleteDocument($0) },
-            toastFormatter: { String(format: String(localized: "Moved %d items to Recently Deleted"), $0) },
+            toastFormatter: { deleteToast(deletedCount: $0, failedCount: $1) },
             onProcessedDocumentIDs: onProcessedDocumentIDs,
             onExitSelectionMode: onExitSelectionMode,
             onShowToast: onShowToast
@@ -274,7 +327,7 @@ enum IPadLibraryBatchPolicy {
         workspace: IPadWorkspaceCoordinator,
         appLock: IPadAppLockController,
         perform: @escaping @MainActor (LeafspanDocument) -> Bool,
-        toastFormatter: @escaping @MainActor (Int) -> String,
+        toastFormatter: @escaping @MainActor (Int, Int) -> String?,
         onProcessedDocumentIDs: @escaping @MainActor (Set<String>) -> Void,
         onExitSelectionMode: @escaping @MainActor () -> Void,
         onShowToast: @escaping @MainActor (String) -> Void
@@ -285,20 +338,23 @@ enum IPadLibraryBatchPolicy {
         for item in partitioned.unlocked where perform(item) {
             unlockedProcessedIDs.insert(item.id)
         }
+        let unlockedFailedCount = partitioned.unlocked.count - unlockedProcessedIDs.count
         if !unlockedProcessedIDs.isEmpty {
             onProcessedDocumentIDs(unlockedProcessedIDs)
         }
 
         guard !partitioned.protected.isEmpty else {
-            onExitSelectionMode()
-            if !unlockedProcessedIDs.isEmpty {
-                onShowToast(toastFormatter(unlockedProcessedIDs.count))
+            if unlockedFailedCount == 0 {
+                onExitSelectionMode()
+            }
+            if let message = toastFormatter(unlockedProcessedIDs.count, unlockedFailedCount) {
+                onShowToast(message)
             }
             return
         }
 
-        if !unlockedProcessedIDs.isEmpty {
-            onShowToast(toastFormatter(unlockedProcessedIDs.count))
+        if let message = toastFormatter(unlockedProcessedIDs.count, unlockedFailedCount) {
+            onShowToast(message)
         }
         appLock.performAfterUnlock(
             forDocuments: partitioned.protected,
@@ -317,14 +373,12 @@ enum IPadLibraryBatchPolicy {
             if !protectedProcessedIDs.isEmpty {
                 onProcessedDocumentIDs(protectedProcessedIDs)
             }
-            let failedCount = partitioned.protected.count - protectedProcessedIDs.count
-            if failedCount == 0 {
+            let protectedFailedCount = partitioned.protected.count - protectedProcessedIDs.count
+            if protectedFailedCount == 0 {
                 onExitSelectionMode()
-                if !protectedProcessedIDs.isEmpty {
-                    onShowToast(toastFormatter(protectedProcessedIDs.count))
-                }
-            } else if !protectedProcessedIDs.isEmpty {
-                onShowToast(toastFormatter(protectedProcessedIDs.count))
+            }
+            if let message = toastFormatter(protectedProcessedIDs.count, protectedFailedCount) {
+                onShowToast(message)
             } else {
                 onShowToast(CocoaError(.fileWriteUnknown).localizedDescription)
             }

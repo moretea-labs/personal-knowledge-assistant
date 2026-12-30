@@ -1116,3 +1116,18 @@
 "Version history could not be moved with this item." = "この項目と一緒にバージョン履歴を移動できませんでした。";
 "Unable to create note." = "ノートを作成できませんでした。";
 "Promoted to Long Note, but the original short note could not be moved to Recently Deleted." = "ロングノートに昇格しましたが、元のショートノートを「最近削除した項目」に移動できませんでした。";
+
+/* Library Batch & Drop Feedback */
+"Moved 1 item" = "1 件を移動しました";
+"Moved %d items; %d could not be moved" = "%d 件を移動しました（%d 件は移動できませんでした）";
+"1 item could not be moved" = "1 件を移動できませんでした";
+"%d items could not be moved" = "%d 件を移動できませんでした";
+"Moved 1 item to Recently Deleted" = "1 件を「最近削除した項目」に移動しました";
+"Moved %d items to Recently Deleted; %d could not be deleted" = "%d 件を「最近削除した項目」に移動しました（%d 件は削除できませんでした）";
+"1 item could not be deleted" = "1 件を削除できませんでした";
+"%d items could not be deleted" = "%d 件を削除できませんでした";
+"Move 1 selected item to Recently Deleted? You can restore it from Settings." = "選択した 1 件を「最近削除した項目」に移動しますか？設定から復元できます。";
+"1 item could not be imported" = "1 件を読み込めませんでした";
+"%d items could not be imported" = "%d 件を読み込めませんでした";
+"Item skipped (already here or unsupported)" = "項目をスキップしました（すでに同じ場所にあるか非対応形式です）";
+"%d items skipped (already here or unsupported)" = "%d 件の項目をスキップしました（すでに同じ場所にあるか非対応形式です）";

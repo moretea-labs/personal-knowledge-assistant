@@ -80,4 +80,31 @@ enum IPadLibraryDropPolicy {
         }
         return nil
     }
+
+    static func droppedFeedbackToast(
+        movedCount: Int,
+        importedCount: Int,
+        failedImportCount: Int,
+        ignoredCount: Int,
+        destinationName: String
+    ) -> String? {
+        if let summary = summaryToast(
+            movedCount: movedCount,
+            importedCount: importedCount,
+            destinationName: destinationName
+        ) {
+            return summary
+        }
+        if failedImportCount > 0 {
+            return failedImportCount == 1
+                ? String(localized: "1 item could not be imported")
+                : String(format: String(localized: "%d items could not be imported"), failedImportCount)
+        }
+        if ignoredCount > 0 {
+            return ignoredCount == 1
+                ? String(localized: "Item skipped (already here or unsupported)")
+                : String(format: String(localized: "%d items skipped (already here or unsupported)"), ignoredCount)
+        }
+        return nil
+    }
 }

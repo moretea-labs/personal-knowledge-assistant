@@ -181,6 +181,61 @@ final class LeafspanIPadLibraryDropTests: XCTestCase {
         )
     }
 
+    func testBatchDestinationFoldersExcludesCurrentFolderWhenAllItemsResideInsideIt() {
+        let inbox = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Inbox"), kind: .folder)
+        let archive = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Archive"), kind: .folder)
+        let noteInInbox = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Inbox/A.md"), kind: .markdown)
+        let noteInArchive = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Archive/B.md"), kind: .markdown)
+
+        let sameFolderDestinations = IPadLibraryBatchPolicy.destinationFolders(
+            from: [inbox, archive],
+            excludingSelected: [noteInInbox],
+            currentFolder: inbox
+        )
+        XCTAssertEqual(sameFolderDestinations.map(\.id), [archive.id])
+
+        let mixedDestinations = IPadLibraryBatchPolicy.destinationFolders(
+            from: [inbox, archive],
+            excludingSelected: [noteInInbox, noteInArchive],
+            currentFolder: inbox
+        )
+        XCTAssertEqual(mixedDestinations.map(\.id), [inbox.id, archive.id])
+    }
+
+    func testBatchMoveAndDeleteToastsHandleSingularPluralAndPartialFailures() {
+        XCTAssertNil(IPadLibraryBatchPolicy.moveToast(movedCount: 0, failedCount: 0))
+        XCTAssertEqual(IPadLibraryBatchPolicy.moveToast(movedCount: 1, failedCount: 0), "Moved 1 item")
+        XCTAssertEqual(IPadLibraryBatchPolicy.moveToast(movedCount: 3, failedCount: 0), "Moved 3 items")
+        XCTAssertEqual(IPadLibraryBatchPolicy.moveToast(movedCount: 2, failedCount: 1), "Moved 2 items; 1 could not be moved")
+        XCTAssertEqual(IPadLibraryBatchPolicy.moveToast(movedCount: 0, failedCount: 1), "1 item could not be moved")
+
+        XCTAssertNil(IPadLibraryBatchPolicy.deleteToast(deletedCount: 0, failedCount: 0))
+        XCTAssertEqual(IPadLibraryBatchPolicy.deleteToast(deletedCount: 1, failedCount: 0), "Moved 1 item to Recently Deleted")
+        XCTAssertEqual(IPadLibraryBatchPolicy.deleteToast(deletedCount: 2, failedCount: 0), "Moved 2 items to Recently Deleted")
+        XCTAssertEqual(IPadLibraryBatchPolicy.deleteToast(deletedCount: 2, failedCount: 1), "Moved 2 items to Recently Deleted; 1 could not be deleted")
+        XCTAssertEqual(IPadLibraryBatchPolicy.deleteToast(deletedCount: 0, failedCount: 2), "2 items could not be deleted")
+    }
+
+    func testDroppedFeedbackToastSurfacesFailedImportsAndIgnoredDrops() {
+        XCTAssertNil(IPadLibraryDropPolicy.droppedFeedbackToast(movedCount: 0, importedCount: 0, failedImportCount: 0, ignoredCount: 0, destinationName: "Inbox"))
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.droppedFeedbackToast(movedCount: 0, importedCount: 0, failedImportCount: 1, ignoredCount: 0, destinationName: "Inbox"),
+            "1 item could not be imported"
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.droppedFeedbackToast(movedCount: 0, importedCount: 0, failedImportCount: 2, ignoredCount: 1, destinationName: "Inbox"),
+            "2 items could not be imported"
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.droppedFeedbackToast(movedCount: 0, importedCount: 0, failedImportCount: 0, ignoredCount: 1, destinationName: "Inbox"),
+            "Item skipped (already here or unsupported)"
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.droppedFeedbackToast(movedCount: 0, importedCount: 0, failedImportCount: 0, ignoredCount: 3, destinationName: "Inbox"),
+            "3 items skipped (already here or unsupported)"
+        )
+    }
+
     func testDisplayedShortNoteDocumentsStrictPathMatchingWhenRootKnown() {
         let root = URL(fileURLWithPath: "/tmp/ws")
         let now = Date()

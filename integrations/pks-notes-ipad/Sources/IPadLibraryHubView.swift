@@ -460,7 +460,11 @@ struct IPadLibraryHubView: View {
                 )
             }
         } message: {
-            Text(String(format: String(localized: "Move %d selected items to Recently Deleted? You can restore them from Settings."), selectedDocumentIDs.count))
+            Text(
+                selectedDocumentIDs.count == 1
+                    ? String(localized: "Move 1 selected item to Recently Deleted? You can restore it from Settings.")
+                    : String(format: String(localized: "Move %d selected items to Recently Deleted? You can restore them from Settings."), selectedDocumentIDs.count)
+            )
         }
     }
 
@@ -637,6 +641,8 @@ struct IPadLibraryHubView: View {
         let uniqueURLs = IPadLibraryDropPolicy.deduplicatedURLs(urls)
         var moveDocs: [LeafspanDocument] = []
         var importedCount = 0
+        var failedImportCount = 0
+        var ignoredCount = 0
 
         for url in uniqueURLs {
             switch IPadLibraryDropPolicy.classify(
@@ -651,13 +657,15 @@ struct IPadLibraryHubView: View {
             case .importExternal(let sourceURL):
                 if workspace.importDocument(from: sourceURL, inDirectory: destination, selectImmediately: false) != nil {
                     importedCount += 1
+                } else {
+                    failedImportCount += 1
                 }
             case .ignored:
-                continue
+                ignoredCount += 1
             }
         }
 
-        return IPadLibraryBatchPolicy.performPartitionedDropMoves(
+        let handled = IPadLibraryBatchPolicy.performPartitionedDropMoves(
             moveDocs: moveDocs,
             importedCount: importedCount,
             destination: destination,
@@ -667,6 +675,17 @@ struct IPadLibraryHubView: View {
             appLock: appLock,
             onShowToast: showShelfToast
         )
+        if !handled,
+           let feedback = IPadLibraryDropPolicy.droppedFeedbackToast(
+               movedCount: 0,
+               importedCount: importedCount,
+               failedImportCount: failedImportCount,
+               ignoredCount: ignoredCount,
+               destinationName: destinationName
+           ) {
+            showShelfToast(feedback)
+        }
+        return handled
     }
 
     private var compactSectionStrip: some View {
@@ -724,6 +743,7 @@ struct IPadLibraryHubView: View {
             selectedDocuments: selectedDocuments,
             selectedOpenableDocuments: selectedOpenableDocuments,
             allSelectedAreFavorites: allSelectedAreFavorites,
+            currentFolder: currentFolder,
             isCompact: isCompact,
             onRequestBatchDelete: { showsBatchDeleteAlert = true },
             onExitSelectionMode: exitSelectionMode,

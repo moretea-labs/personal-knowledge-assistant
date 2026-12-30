@@ -1116,3 +1116,18 @@
 "Version history could not be moved with this item." = "无法随此项一起移动版本历史。";
 "Unable to create note." = "无法创建笔记。";
 "Promoted to Long Note, but the original short note could not be moved to Recently Deleted." = "已升级为长笔记，但原短笔记无法移至“最近删除”。";
+
+/* Library Batch & Drop Feedback */
+"Moved 1 item" = "已移动 1 项";
+"Moved %d items; %d could not be moved" = "已移动 %d 项，另有 %d 项移动失败";
+"1 item could not be moved" = "1 项移动失败";
+"%d items could not be moved" = "%d 项移动失败";
+"Moved 1 item to Recently Deleted" = "已将 1 项移至“最近删除”";
+"Moved %d items to Recently Deleted; %d could not be deleted" = "已将 %d 项移至“最近删除”，另有 %d 项删除失败";
+"1 item could not be deleted" = "1 项删除失败";
+"%d items could not be deleted" = "%d 项删除失败";
+"Move 1 selected item to Recently Deleted? You can restore it from Settings." = "将所选的 1 项移至“最近删除”？你可以在“设置”中恢复。";
+"1 item could not be imported" = "1 项导入失败";
+"%d items could not be imported" = "%d 项导入失败";
+"Item skipped (already here or unsupported)" = "已跳过该项（已在当前位置或不支持的格式）";
+"%d items skipped (already here or unsupported)" = "已跳过 %d 项（已在当前位置或不支持的格式）";
