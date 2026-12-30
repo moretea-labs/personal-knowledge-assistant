@@ -1575,9 +1575,9 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-document-title-copy")
                 }
             }
-            // Keep a stable, generous title slot so normal long filenames remain
-            // fully readable without pushing the primary document actions around.
-            .frame(width: 360, alignment: .leading)
+            // Keep the title slot flexible up to 300pt so long filenames truncate
+            // cleanly inside .navigation without overflowing or pushing toolbar actions.
+            .frame(minWidth: 0, maxWidth: 300, alignment: .leading)
         }
         .accessibilityHidden(!hasActiveDocumentTitle)
     }

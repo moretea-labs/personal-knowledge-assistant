@@ -90,5 +90,23 @@ final class AccessibilityIdentifierTests: XCTestCase {
             snippet.contains(".layoutPriority(-1)"),
             "documentTitleToolbar must yield layout priority to history controls and .primaryAction toolbar items"
         )
+
+        let titleBodyStart = try XCTUnwrap(
+            lines.firstIndex(where: { $0.contains("private var documentTitleToolbar: some View") }),
+            "Missing documentTitleToolbar definition in PKSNotesApp.swift"
+        )
+        let titleBodyEnd = try XCTUnwrap(
+            lines[(titleBodyStart + 1)...].firstIndex(where: { $0.contains("private func copyCurrentFileName()") }),
+            "Missing end of documentTitleToolbar definition in PKSNotesApp.swift"
+        )
+        let titleBody = lines[titleBodyStart..<titleBodyEnd].joined(separator: "\n")
+        XCTAssertFalse(
+            titleBody.contains(".frame(width: 360"),
+            "documentTitleToolbar must not force a fixed width inside .navigation ToolbarItem"
+        )
+        XCTAssertTrue(
+            titleBody.contains(".frame(minWidth: 0, maxWidth: 300, alignment: .leading)"),
+            "documentTitleToolbar must keep its inner container flexible and capped at 300pt so copy buttons stay inside .navigation bounds"
+        )
     }
 }
