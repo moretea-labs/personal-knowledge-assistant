@@ -21,6 +21,28 @@ enum IPadPDFPageMutationPolicy {
         !isLocked && pageCount > 1
     }
 
+    static func canDeletePage(
+        isLocked: Bool,
+        pageCount: Int,
+        isContentProtected: Bool,
+        isExtracting: Bool
+    ) -> Bool {
+        !isLocked && pageCount > 1 && !isContentProtected && !isExtracting
+    }
+
+    static func canCompleteExtraction(
+        isCancelled: Bool,
+        isContentProtected: Bool,
+        expectedRoot: URL?,
+        currentRoot: URL?
+    ) -> Bool {
+        guard !isCancelled, !isContentProtected else { return false }
+        if let expectedRoot {
+            return currentRoot?.standardizedFileURL == expectedRoot.standardizedFileURL
+        }
+        return true
+    }
+
     @MainActor
     static func registerExtractedPDF(
         at extractedURL: URL,
@@ -67,12 +89,13 @@ struct IPadPDFPageManagerSheet: View {
     var isContentProtected: () -> Bool = { false }
 
     @State private var selectedTab: IPadPDFPageManagerTab = .pages
-    @State private var pageCount: Int = 1
+    @State private var pageCount: Int = 0
     @State private var thumbnailRevision: UInt64 = 0
     @State private var thumbnailCache: [String: UIImage] = [:]
     @State private var isSelectingPages = false
     @State private var selectedPages: Set<Int> = []
     @State private var isExtracting = false
+    @State private var extractionTask: Task<Void, Never>?
     @State private var statusBanner: String?
     @State private var statusTask: Task<Void, Never>?
     @State private var extractionErrorMessage: String?
@@ -81,7 +104,12 @@ struct IPadPDFPageManagerSheet: View {
     @State private var pendingDeletePage: Int?
 
     private var canMutatePages: Bool {
-        IPadPDFPageMutationPolicy.canMutatePages(isLocked: document.isLocked, pageCount: pageCount)
+        IPadPDFPageMutationPolicy.canMutatePages(
+            isLocked: document.isLocked,
+            pageCount: pageCount,
+            isContentProtected: isContentProtected(),
+            isExtracting: isExtracting
+        )
     }
 
     private let columns = [
@@ -149,7 +177,7 @@ struct IPadPDFPageManagerSheet: View {
                                 if !isSelectingPages { selectedPages.removeAll() }
                             }
                         }
-                        .disabled(!canMutatePages || isExtracting)
+                        .disabled(!canMutatePages)
                         .accessibilityIdentifier("leafspan.pdf.pageManager.selectToggle")
                     }
                 }
@@ -160,6 +188,7 @@ struct IPadPDFPageManagerSheet: View {
                         Image(systemName: isCurrentPageBookmarked ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(isCurrentPageBookmarked ? theme.accent : theme.ink)
                     }
+                    .disabled(isContentProtected())
                     .accessibilityLabel(
                         isCurrentPageBookmarked
                             ? String(localized: "Remove Bookmark")
@@ -215,7 +244,7 @@ struct IPadPDFPageManagerSheet: View {
                     editingBookmark = nil
                 }
                 Button(String(localized: "Save")) {
-                    if let target = editingBookmark {
+                    if !isContentProtected(), let target = editingBookmark {
                         bookmarks = LeafspanPDFPageOperations.updateBookmarkLabel(
                             bookmarks,
                             page: target.pageNumber,
@@ -278,11 +307,14 @@ struct IPadPDFPageManagerSheet: View {
                 }
             }
             .onAppear {
-                pageCount = max(1, document.pageCount)
+                pageCount = max(0, document.pageCount)
             }
             .onDisappear {
                 statusTask?.cancel()
                 statusTask = nil
+                extractionTask?.cancel()
+                extractionTask = nil
+                isExtracting = false
             }
         }
         .adaptivePopoverFrame(width: 480, height: 560)
@@ -291,12 +323,14 @@ struct IPadPDFPageManagerSheet: View {
 
     private var pagesGridContent: some View {
         ScrollView {
-            LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(1...max(1, pageCount), id: \.self) { pageNumber in
-                    pageThumbnailCell(pageNumber: pageNumber)
+            if pageCount > 0 {
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(1...pageCount, id: \.self) { pageNumber in
+                        pageThumbnailCell(pageNumber: pageNumber)
+                    }
                 }
+                .padding(16)
             }
-            .padding(16)
         }
     }
 
@@ -372,6 +406,7 @@ struct IPadPDFPageManagerSheet: View {
             let idx = pageNumber - 1
             guard let page = document.page(at: idx) else { return }
             let rendered = page.thumbnail(of: CGSize(width: 240, height: 320), for: .cropBox)
+            guard !Task.isCancelled else { return }
             thumbnailCache[cacheKey] = rendered
         }
         .contextMenu {
@@ -389,7 +424,8 @@ struct IPadPDFPageManagerSheet: View {
                 systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
             )
         }
-        if canMutatePages && !isExtracting {
+        .disabled(isContentProtected())
+        if canMutatePages {
             Divider()
             Button {
                 rotatePage(pageNumber, clockwise: true)
@@ -426,7 +462,12 @@ struct IPadPDFPageManagerSheet: View {
             } label: {
                 Label(String(localized: "Extract Page as PDF"), systemImage: "square.and.arrow.up")
             }
-            if IPadPDFPageMutationPolicy.canDeletePage(isLocked: document.isLocked, pageCount: pageCount) {
+            if IPadPDFPageMutationPolicy.canDeletePage(
+                isLocked: document.isLocked,
+                pageCount: pageCount,
+                isContentProtected: isContentProtected(),
+                isExtracting: isExtracting
+            ) {
                 Button(role: .destructive) {
                     pendingDeletePage = pageNumber
                 } label: {
@@ -457,6 +498,7 @@ struct IPadPDFPageManagerSheet: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(theme.accent)
+                .disabled(isContentProtected())
                 .accessibilityIdentifier("leafspan.pdf.pageManager.emptyBookmarkButton")
                 Spacer()
             }
@@ -626,7 +668,8 @@ struct IPadPDFPageManagerSheet: View {
         isExtracting = true
         let sourceURL = pdfURL
         let extractedCount = Set(pages.filter { $0 >= 1 && $0 <= document.pageCount }).count
-        Task {
+        extractionTask?.cancel()
+        extractionTask = Task {
             let targetURL = await Task.detached(priority: .userInitiated) {
                 LeafspanPDFPageOperations.extractPagesToUniqueSibling(
                     pdfData: pdfData,
@@ -635,11 +678,11 @@ struct IPadPDFPageManagerSheet: View {
                 )
             }.value
             guard !Task.isCancelled else { return }
+            extractionTask = nil
             isExtracting = false
+            guard !isContentProtected() else { return }
             guard let targetURL else {
-                if !isContentProtected() {
-                    extractionErrorMessage = String(localized: "Could not extract selected pages")
-                }
+                extractionErrorMessage = String(localized: "Could not extract selected pages")
                 return
             }
             onExtractedPDF(targetURL, extractedCount)

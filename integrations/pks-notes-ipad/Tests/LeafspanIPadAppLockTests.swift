@@ -1606,6 +1606,19 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 2, isContentProtected: false, isExtracting: false))
         XCTAssertFalse(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 2, isContentProtected: true, isExtracting: false))
         XCTAssertFalse(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 2, isContentProtected: false, isExtracting: true))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 0, isContentProtected: false, isExtracting: false))
+
+        XCTAssertTrue(IPadPDFPageMutationPolicy.canDeletePage(isLocked: false, pageCount: 2, isContentProtected: false, isExtracting: false))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canDeletePage(isLocked: false, pageCount: 1, isContentProtected: false, isExtracting: false))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canDeletePage(isLocked: false, pageCount: 2, isContentProtected: true, isExtracting: false))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canDeletePage(isLocked: false, pageCount: 2, isContentProtected: false, isExtracting: true))
+
+        let otherRoot = tempRoot.appendingPathComponent("OtherWorkspace", isDirectory: true)
+        XCTAssertTrue(IPadPDFPageMutationPolicy.canCompleteExtraction(isCancelled: false, isContentProtected: false, expectedRoot: tempRoot, currentRoot: tempRoot))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canCompleteExtraction(isCancelled: true, isContentProtected: false, expectedRoot: tempRoot, currentRoot: tempRoot))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canCompleteExtraction(isCancelled: false, isContentProtected: true, expectedRoot: tempRoot, currentRoot: tempRoot))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canCompleteExtraction(isCancelled: false, isContentProtected: false, expectedRoot: tempRoot, currentRoot: otherRoot))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canCompleteExtraction(isCancelled: false, isContentProtected: false, expectedRoot: tempRoot, currentRoot: nil))
 
         _ = await controller.setNoteLocked(true, for: lockedPDF, title: "Confidential")
         XCTAssertTrue(controller.isNoteLocked(lockedPDF))
@@ -1626,6 +1639,19 @@ final class LeafspanIPadAppLockTests: XCTestCase {
             workspace: workspace
         )
         XCTAssertFalse(controller.isNoteLocked(extractedFromOpen))
+
+        let staleWorkspaceRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-stale-workspace-\(UUID().uuidString)", isDirectory: true)
+        let staleExtractURL = tempRoot.appendingPathComponent("StaleWorkspace-p1.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: staleExtractURL)
+        IPadPDFPageMutationPolicy.registerExtractedPDF(
+            at: staleExtractURL,
+            sourceURL: openPDF,
+            appLock: controller,
+            workspace: workspace,
+            expectedRoot: staleWorkspaceRoot
+        )
+        XCTAssertNil(workspace.document(at: staleExtractURL))
     }
 
     func testExternalMindMapImportInheritsAppLockGuardsProtectionAndPurgesCaches() async throws {

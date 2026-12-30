@@ -92,6 +92,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
     @ViewBuilder let highlightsPopover: (PDFDocument) -> HighlightsPopover
 
     @State private var documentMutationRevision: UInt64 = 0
+    @State private var pageManagerOriginRoot: URL?
 
     var body: some View {
         if let document {
@@ -221,6 +222,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                             onShowPageManager: {
                                 NotificationCenter.default.post(name: .leafspanPDFInkFlushRequested, object: nil)
                                 onActivatePDFPane()
+                                pageManagerOriginRoot = (workspaceRoot ?? workspace.root)?.standardizedFileURL
                                 showsPageManager = true
                             },
                             onShowExport: { onActivatePDFPane(); showsExportSheet = true },
@@ -314,19 +316,17 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                 .padding(.horizontal, isCompact ? 12 : 0)
                 .padding(.bottom, 18)
             }
-            .onChange(of: appLock.unlockedNotePaths) { _, _ in
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
                 if appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
                     showsPageManager = false
                     showsExportSheet = false
                     showsHighlightReview = false
                 }
             }
-            .onChange(of: appLock.lockedNotePaths) { _, _ in
-                if appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
-                    showsPageManager = false
-                    showsExportSheet = false
-                    showsHighlightReview = false
-                }
+            .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+                showsPageManager = false
+                showsExportSheet = false
+                showsHighlightReview = false
             }
             .sheet(isPresented: $showsPageManager) {
                 if !appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
@@ -339,6 +339,10 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     onDocumentMutated: { newCurrentPage, status in
                         let targetURL = loadedDocumentURL ?? url
                         guard !appLock.isNoteContentProtected(targetURL) else { return }
+                        if let expectedRoot = pageManagerOriginRoot ?? workspaceRoot?.standardizedFileURL,
+                           workspace.root?.standardizedFileURL != expectedRoot {
+                            return
+                        }
                         NotificationCenter.default.post(name: .leafspanPDFInkFlushRequested, object: nil)
                         currentPage = min(max(1, newCurrentPage), max(1, document.pageCount))
                         annotations.invalidateForPageMutation()
@@ -355,7 +359,13 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     },
                     onExtractedPDF: { extractedURL, count in
                         let sourceURL = loadedDocumentURL ?? url
-                        let expectedRoot = workspace.root?.standardizedFileURL
+                        let expectedRoot = pageManagerOriginRoot ?? workspaceRoot?.standardizedFileURL
+                        guard IPadPDFPageMutationPolicy.canCompleteExtraction(
+                            isCancelled: false,
+                            isContentProtected: appLock.isNoteContentProtected(sourceURL),
+                            expectedRoot: expectedRoot,
+                            currentRoot: workspace.root?.standardizedFileURL
+                        ) else { return }
                         IPadPDFPageMutationPolicy.registerExtractedPDF(
                             at: extractedURL,
                             sourceURL: sourceURL,
@@ -363,7 +373,6 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                             workspace: workspace,
                             expectedRoot: expectedRoot
                         )
-                        guard !appLock.isNoteContentProtected(sourceURL) else { return }
                         annotations.showStatus(
                             String(
                                 format: String(localized: "Extracted %lld pages to %@"),
