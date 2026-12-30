@@ -414,6 +414,7 @@ struct InspectorPanelView: View {
             }
             .padding(.trailing, 10)
             .padding(.bottom, 16)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-relationships-scroll")
             }
         }

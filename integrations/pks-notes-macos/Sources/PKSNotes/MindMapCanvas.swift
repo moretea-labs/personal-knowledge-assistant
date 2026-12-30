@@ -733,6 +733,7 @@ struct MindMapCanvas: View {
                         handleWheelPan(delta)
                     }
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("pks-mind-map-canvas")
                 .simultaneousGesture(
                     MagnifyGesture()

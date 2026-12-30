@@ -30,4 +30,31 @@ final class AccessibilityIdentifierTests: XCTestCase {
             ]
         )
     }
+
+    func testContainerAccessibilityIdentifiersUseContainElement() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let contracts: [(file: String, identifier: String)] = [
+            ("Sources/PKSNotes/MindMapCanvas.swift", "pks-mind-map-canvas"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "pks-markdown-document-host"),
+            ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-relationships-scroll"),
+            ("Sources/PKSNotes/Inspector/InspectorPanelView.swift", "pks-auxiliary-list-panel"),
+        ]
+        for contract in contracts {
+            let source = try String(contentsOf: packageRoot.appendingPathComponent(contract.file), encoding: .utf8)
+            let target = ".accessibilityIdentifier(\"\(contract.identifier)\")"
+            let lines = source.components(separatedBy: .newlines)
+            let index = try XCTUnwrap(
+                lines.firstIndex(where: { $0.contains(target) }),
+                "Missing \(contract.identifier) in \(contract.file)"
+            )
+            let window = lines[max(0, index - 3)..<index].joined(separator: "\n")
+            XCTAssertTrue(
+                window.contains(".accessibilityElement(children: .contain)"),
+                "\(contract.identifier) in \(contract.file) must be preceded by .accessibilityElement(children: .contain) so child nodes do not inherit the container identifier"
+            )
+        }
+    }
 }

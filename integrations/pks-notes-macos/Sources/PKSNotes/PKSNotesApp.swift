@@ -7454,6 +7454,7 @@ struct NotesWindow: View {
             .coordinateSpace(name: "leafspan-md-split")
         }
         .background(theme.canvas)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-markdown-document-host")
         // In Live Preview mode, LiveMarkdownTextEditor + LiveMarkdownNSTextViewRepresentable
         // handle document identity switches in-place (clearing IME/Undo/selection and resetting
