@@ -41,6 +41,7 @@ struct IPadMarkdownCompactHeaderBar<OutlinePopover: View, LocalGraphPopover: Vie
             )
             IPadMarkdownCompactMoreMenu(
                 theme: theme,
+                loadFailed: loadFailed,
                 canShowOutline: canShowOutline,
                 isOutlinePresented: Binding(
                     get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
@@ -166,6 +167,7 @@ struct IPadMarkdownToolbarContent<OutlinePopover: View, LocalGraphPopover: View>
                 Button(action: onManageTags) {
                     Image(systemName: "tag")
                 }
+                .disabled(loadFailed)
                 .accessibilityLabel(String(localized: "Manage Tags"))
             }
 

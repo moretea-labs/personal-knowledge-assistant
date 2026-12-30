@@ -50,6 +50,7 @@ struct MarkdownFilePreview: View {
     @State private var showsLocalGraph = false
     @State private var modalCoordinator = IPadMarkdownCompactModalCoordinator()
     @State private var showsTagEditor = false
+    @State private var tagEditorExpectedRoot: URL?
     @State private var showsProPaywall = false
     @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
@@ -328,6 +329,7 @@ struct MarkdownFilePreview: View {
         .modifier(
             IPadMarkdownV14SheetsModifier(
                 fileURL: url,
+                expectedRoot: tagEditorExpectedRoot,
                 showsTagEditor: $showsTagEditor,
                 showsProPaywall: $showsProPaywall,
                 mermaidError: $mermaidConversionError,
@@ -784,10 +786,16 @@ struct MarkdownFilePreview: View {
     }
 
     private func openTagEditor() {
-        if document.isDirty && !loadFailed {
+        guard !loadFailed,
+              !appLock.isLocked,
+              !appLock.isNoteContentProtected(url) else {
+            return
+        }
+        if document.isDirty {
             autosaveTask?.cancel()
             save()
         }
+        tagEditorExpectedRoot = workspace.root?.standardizedFileURL
         showsTagEditor = true
     }
 

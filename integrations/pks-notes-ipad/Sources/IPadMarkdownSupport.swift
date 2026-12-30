@@ -464,6 +464,7 @@ struct IPadMarkdownLoadOverlay: View {
 
 struct IPadMarkdownV14SheetsModifier: ViewModifier {
     let fileURL: URL
+    let expectedRoot: URL?
     @Binding var showsTagEditor: Bool
     @Binding var showsProPaywall: Bool
     @Binding var mermaidError: String?
@@ -484,12 +485,28 @@ struct IPadMarkdownV14SheetsModifier: ViewModifier {
             .sheet(isPresented: $showsTagEditor) {
                 IPadFileTagEditorSheet(
                     fileURL: fileURL,
+                    expectedRoot: expectedRoot,
                     suggestedWorkspaceTags: workspace.tagIndex.tags.map(\.name),
-                    onSaved: { _ in onTagsSaved() }
+                    onSaved: { _ in
+                        guard workspace.root?.standardizedFileURL == expectedRoot?.standardizedFileURL else {
+                            return
+                        }
+                        onTagsSaved()
+                    }
                 )
                 .environmentObject(appearance)
+                .environmentObject(workspace)
                 .environmentObject(appLock)
                 .presentationDetents([.medium, .large])
+            }
+            .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+                if showsTagEditor,
+                   IPadFileTagEditorProtectionPolicy.hasSwitchedWorkspace(
+                       expectedRoot: expectedRoot,
+                       currentRoot: workspace.root
+                   ) {
+                    showsTagEditor = false
+                }
             }
             .alert(
                 String(localized: "Action Failed"),
@@ -658,6 +675,7 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
     let theme: IPadActiveTheme
+    var loadFailed: Bool = false
     let canShowOutline: Bool
     @Binding var isOutlinePresented: Bool
     @Binding var showsLocalGraph: Bool
@@ -702,6 +720,7 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
             Button(action: onManageTags) {
                 Label(String(localized: "Manage Tags"), systemImage: "tag")
             }
+            .disabled(loadFailed)
             Button {
                 isOutlinePresented = false
                 showsLocalGraph.toggle()

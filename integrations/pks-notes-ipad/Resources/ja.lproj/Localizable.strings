@@ -1113,3 +1113,4 @@
 "No new PDF highlights to sync." = "同期する新しい PDF ハイライトはありません。";
 "Version history could not be moved with this item." = "この項目と一緒にバージョン履歴を移動できませんでした。";
 "Unable to create note." = "ノートを作成できませんでした。";
+"Promoted to Long Note, but the original short note could not be moved to Recently Deleted." = "ロングノートに昇格しましたが、元のショートノートを「最近削除した項目」に移動できませんでした。";

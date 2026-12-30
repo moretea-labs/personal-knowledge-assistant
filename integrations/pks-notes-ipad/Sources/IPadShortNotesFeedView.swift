@@ -482,11 +482,15 @@ struct IPadShortNotesFeedView: View {
                 defer { mutationGate.endItemMutation(doc.url) }
                 do {
                     let pinned = try await IPadShortNoteService.togglePinSerialized(at: doc.url)
-                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+                    guard workspace.root?.standardizedFileURL == expectedRoot,
+                          !appLock.isNoteContentProtected(doc.url) else { return }
                     workspace.refreshShortNotes()
                     onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
+                } catch is CancellationError {
+                    return
                 } catch {
-                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+                    guard workspace.root?.standardizedFileURL == expectedRoot,
+                          !appLock.isNoteContentProtected(doc.url) else { return }
                     workspace.errorMessage = error.localizedDescription
                 }
             }
@@ -497,12 +501,17 @@ struct IPadShortNotesFeedView: View {
         performGuardedItemUnlock(for: doc) { expectedRoot in
             Task {
                 defer { mutationGate.endItemMutation(doc.url) }
+                let priorError = workspace.errorMessage
                 guard let promotedDoc = await workspace.promoteShortNote(
                     doc, selectImmediately: false, appLock: appLock
                 ), workspace.root?.standardizedFileURL == expectedRoot else { return }
                 mergeSelection.remove(doc.url.standardizedFileURL)
-                onShowToast(String(localized: "Promoted to Long Note"))
-                if !appLock.isNoteContentProtected(promotedDoc.url) { onOpenDocument(promotedDoc) }
+                guard !appLock.isNoteContentProtected(doc.url),
+                      !appLock.isNoteContentProtected(promotedDoc.url) else { return }
+                if workspace.errorMessage == priorError {
+                    onShowToast(String(localized: "Promoted to Long Note"))
+                }
+                onOpenDocument(promotedDoc)
             }
         }
     }

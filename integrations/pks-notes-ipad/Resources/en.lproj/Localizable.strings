@@ -1113,3 +1113,4 @@
 "No new PDF highlights to sync." = "No new PDF highlights to sync.";
 "Version history could not be moved with this item." = "Version history could not be moved with this item.";
 "Unable to create note." = "Unable to create note.";
+"Promoted to Long Note, but the original short note could not be moved to Recently Deleted." = "Promoted to Long Note, but the original short note could not be moved to Recently Deleted.";

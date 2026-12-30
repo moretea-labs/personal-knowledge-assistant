@@ -382,6 +382,7 @@ struct IPadLibraryHubView: View {
         .sheet(item: $tagEditorTarget) { target in
             IPadFileTagEditorSheet(
                 fileURL: target.document.url,
+                expectedRoot: target.expectedRoot,
                 suggestedWorkspaceTags: workspace.tagIndex.tags.map(\.name),
                 authorizedOneShotEpoch: target.oneShotAuthorizationEpoch,
                 onSaved: { _ in
@@ -392,6 +393,7 @@ struct IPadLibraryHubView: View {
                 }
             )
             .environmentObject(appearance)
+            .environmentObject(workspace)
             .environmentObject(appLock)
             .presentationDetents([.medium, .large])
         }

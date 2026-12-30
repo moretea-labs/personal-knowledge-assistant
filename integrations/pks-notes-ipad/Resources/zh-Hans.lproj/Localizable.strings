@@ -1113,3 +1113,4 @@
 "No new PDF highlights to sync." = "没有可同步的新 PDF 批注。";
 "Version history could not be moved with this item." = "无法随此项一起移动版本历史。";
 "Unable to create note." = "无法创建笔记。";
+"Promoted to Long Note, but the original short note could not be moved to Recently Deleted." = "已升级为长笔记，但原短笔记无法移至“最近删除”。";

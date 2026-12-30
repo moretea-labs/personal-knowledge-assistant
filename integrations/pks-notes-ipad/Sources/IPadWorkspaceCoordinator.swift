@@ -78,7 +78,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         contentProtectedNotePathsProvider?() ?? []
     }
 
-    private var lockedPathsForWidget: Set<String> {
+    var lockedPathsForWidget: Set<String> {
         lockedNotePathsProvider?() ?? contentProtectedNotePathsProvider?() ?? []
     }
 
@@ -911,7 +911,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    private func applyRelocationState(of document: LeafspanDocument, to destination: URL, selectImmediately: Bool = false) -> LeafspanDocument {
+    func applyRelocationState(of document: LeafspanDocument, to destination: URL, selectImmediately: Bool = false) -> LeafspanDocument {
         let sourceDoc = self.document(at: document.url) ?? document
         let wasSelected = selectedDocument?.id == sourceDoc.id
         let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: sourceDoc.url)
@@ -934,38 +934,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         selectImmediately: Bool = true,
         appLock: IPadAppLockController? = nil
     ) async -> LeafspanDocument? {
-        guard let currentRoot = root else { return nil }
-        let expectedRoot = currentRoot.standardizedFileURL
-        do {
-            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: document)
-            guard root?.standardizedFileURL == expectedRoot else { return nil }
-            let isSourceLocked = !IPadLockedNotePrivacyPolicy.trashedLockedRelativePaths(
-                for: document.url,
-                isFolder: false,
-                lockedPaths: lockedPathsForWidget
-            ).isEmpty
-            let newURL = try await IPadShortNoteService.promoteToLongNoteAsync(
-                at: document.url,
-                workspaceRoot: expectedRoot,
-                isSourceLocked: isSourceLocked
-            )
-            guard root?.standardizedFileURL == expectedRoot else {
-                IPadShortNoteService.reconcileStalePromoteLocation(
-                    from: document.url,
-                    to: newURL,
-                    appLock: appLock
-                )
-                return nil
-            }
-            let promoted = applyRelocationState(of: document, to: newURL, selectImmediately: selectImmediately)
-            appLock?.reconcileLocationChange(from: document.url, to: newURL)
-            refreshTrashedItemCount()
-            AppReviewPromptPolicy.shared.recordPositiveMilestone()
-            return promoted
-        } catch {
-            if root?.standardizedFileURL == expectedRoot { setErrorMessage(error) }
-            return nil
-        }
+        await IPadShortNotePromoteCoordinator.performPromoteToLongNote(
+            document,
+            selectImmediately: selectImmediately,
+            workspace: self,
+            appLock: appLock
+        )
     }
 
     @discardableResult
@@ -1434,7 +1408,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         refresh()
     }
 
-    private func setErrorMessage(_ error: Error) {
+    func setErrorMessage(_ error: Error) {
         if case LeafspanSafeCopyError.cloudPlaceholderNotDownloaded = error {
             errorMessage = String(localized: "This file is stored in iCloud and has not finished downloading.")
         } else {

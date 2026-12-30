@@ -1828,4 +1828,66 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             )
         )
     }
+
+    func testPromoteToLongNoteReportSurfacesTrashFailureWithoutRemovingOriginal() throws {
+        struct SimulatedTrashFailure: LocalizedError {
+            var errorDescription: String? { "simulated trash failure" }
+        }
+
+        let shortNotesDir = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+        let originalURL = shortNotesDir.appendingPathComponent("2026-12-30-idea.md")
+        try """
+        ---
+        type: short-note
+        created: 2026-12-30T10:00:00Z
+        ---
+
+        # Keep Original On Trash Failure
+
+        Body content survives.
+        """.write(to: originalURL, atomically: true, encoding: .utf8)
+
+        let report = try IPadShortNoteService.promoteToLongNoteReport(
+            at: originalURL,
+            workspaceRoot: tempWorkspace,
+            isSourceLocked: true,
+            trashOriginal: { _, _, _ in throw SimulatedTrashFailure() }
+        )
+
+        XCTAssertFalse(report.didTrashOriginal)
+        XCTAssertEqual(report.trashErrorMessage, "simulated trash failure")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: originalURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: report.url.path))
+        let promotedText = try String(contentsOf: report.url, encoding: .utf8)
+        XCTAssertTrue(promotedText.contains("Body content survives."))
+    }
+
+    func testPromoteToLongNoteAsyncHonorsCancellation() async throws {
+        let shortNotesDir = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+        let originalURL = shortNotesDir.appendingPathComponent("2026-12-30-cancel.md")
+        try """
+        ---
+        type: short-note
+        created: 2026-12-30T10:00:00Z
+        ---
+
+        # Cancelled Promote
+        """.write(to: originalURL, atomically: true, encoding: .utf8)
+
+        let task = Task {
+            try await IPadShortNoteService.promoteToLongNoteReportAsync(
+                at: originalURL,
+                workspaceRoot: tempWorkspace
+            )
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: originalURL.path))
+        }
+    }
 }

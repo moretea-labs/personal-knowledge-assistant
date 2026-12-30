@@ -495,6 +495,7 @@ final class IPadMarkdownSaveCoordinator {
     func performSerializedMutation<T: Sendable>(
         at url: URL,
         mutatesDocument: Bool = true,
+        shouldExecute: (@MainActor () -> Bool)? = nil,
         operation: @escaping @Sendable (URL) throws -> T
     ) async throws -> T {
         let targetURL = url.standardizedFileURL
@@ -503,6 +504,10 @@ final class IPadMarkdownSaveCoordinator {
         var outcome: Result<T, Error>!
         let barrier = enqueueSerialized(pathKey: pathKey, targetURL: targetURL) { [weak self] _ in
             guard let self, self.generationByPath[pathKey, default: 0] == enqueuedGeneration else {
+                outcome = .failure(CancellationError())
+                return
+            }
+            if let shouldExecute, !shouldExecute() {
                 outcome = .failure(CancellationError())
                 return
             }

@@ -185,6 +185,12 @@ enum IPadShortNoteService {
         return (destination, true)
     }
 
+    struct PromoteResult: Sendable {
+        let url: URL
+        let didTrashOriginal: Bool
+        let trashErrorMessage: String?
+    }
+
     static func createQuickCaptureDocumentAsync(
         body: String,
         title: String,
@@ -194,7 +200,8 @@ enum IPadShortNoteService {
         source: String?
     ) async throws -> (url: URL, isShortNote: Bool) {
         try await Task.detached(priority: .userInitiated) {
-            try createQuickCaptureDocument(
+            try Task.checkCancellation()
+            return try createQuickCaptureDocument(
                 body: body,
                 title: title,
                 tags: tags,
@@ -221,9 +228,11 @@ enum IPadShortNoteService {
     ) async throws -> URL {
         for url in urls {
             await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: url)
+            try Task.checkCancellation()
         }
         return try await Task.detached(priority: .userInitiated) {
-            try LeafspanShortNoteStore.mergeToLongNote(
+            try Task.checkCancellation()
+            return try LeafspanShortNoteStore.mergeToLongNote(
                 urls: urls,
                 title: title,
                 workspaceRoot: workspaceRoot,
@@ -250,6 +259,7 @@ enum IPadShortNoteService {
         IPadWorkspaceSaveLifecycle.clearDeletionFences(at: mergedURL)
         IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: mergedURL)
         appLock.inheritLockIfAnySourceLocked(sourceURLs: urls, destinationURL: mergedURL)
+        try Task.checkCancellation()
         guard workspace.root?.standardizedFileURL == rootStd else {
             throw CancellationError()
         }
@@ -279,32 +289,30 @@ enum IPadShortNoteService {
         return nextPinned
     }
 
-    @MainActor
-    static func reconcileStalePromoteLocation(
-        from oldURL: URL,
-        to newURL: URL,
-        appLock: IPadAppLockController?
-    ) {
-        let oldStd = oldURL.standardizedFileURL
-        let newStd = newURL.standardizedFileURL
-        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: oldStd)
-        IPadWorkspaceSaveLifecycle.clearDeletionFences(at: newStd)
-        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: newStd)
-        appLock?.reconcileLocationChange(from: oldStd, to: newStd)
-        NotificationCenter.default.post(
-            name: .leafspanDocumentLocationDidChange,
-            object: nil,
-            userInfo: ["oldURL": oldStd, "newURL": newStd]
-        )
-    }
-
     static func promoteToLongNoteAsync(
         at url: URL,
         workspaceRoot: URL,
         isSourceLocked: Bool = false
     ) async throws -> URL {
+        try await promoteToLongNoteReportAsync(
+            at: url,
+            workspaceRoot: workspaceRoot,
+            isSourceLocked: isSourceLocked
+        ).url
+    }
+
+    static func promoteToLongNoteReportAsync(
+        at url: URL,
+        workspaceRoot: URL,
+        isSourceLocked: Bool = false
+    ) async throws -> PromoteResult {
         try await Task.detached(priority: .userInitiated) {
-            try promoteToLongNote(at: url, workspaceRoot: workspaceRoot, isSourceLocked: isSourceLocked)
+            try Task.checkCancellation()
+            return try promoteToLongNoteReport(
+                at: url,
+                workspaceRoot: workspaceRoot,
+                isSourceLocked: isSourceLocked
+            )
         }.value
     }
 
@@ -313,6 +321,19 @@ enum IPadShortNoteService {
         workspaceRoot: URL,
         isSourceLocked: Bool = false
     ) throws -> URL {
+        try promoteToLongNoteReport(
+            at: url,
+            workspaceRoot: workspaceRoot,
+            isSourceLocked: isSourceLocked
+        ).url
+    }
+
+    static func promoteToLongNoteReport(
+        at url: URL,
+        workspaceRoot: URL,
+        isSourceLocked: Bool = false,
+        trashOriginal: ((URL, URL, [String]) throws -> Void)? = nil
+    ) throws -> PromoteResult {
         let validatedURL = try LeafspanPathSecurity.validateContainedURL(
             url,
             in: workspaceRoot,
@@ -342,16 +363,33 @@ enum IPadShortNoteService {
             preservingLineEnding: decoded.originalLineEnding,
             encoding: decoded.encoding
         )
+        try Task.checkCancellation()
         try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: destination)
+        var didTrashOriginal = true
+        var trashErrorMessage: String?
         if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
-            _ = try? LeafspanDocumentTrashManager.moveToTrash(
-                itemURL: validatedURL,
-                kind: .markdown,
-                workspaceRoot: workspaceRoot,
-                lockedRelativePaths: isSourceLocked ? [""] : []
-            )
+            let lockedPaths = isSourceLocked ? [""] : []
+            do {
+                if let trashOriginal {
+                    try trashOriginal(validatedURL, workspaceRoot, lockedPaths)
+                } else {
+                    _ = try LeafspanDocumentTrashManager.moveToTrash(
+                        itemURL: validatedURL,
+                        kind: .markdown,
+                        workspaceRoot: workspaceRoot,
+                        lockedRelativePaths: lockedPaths
+                    )
+                }
+            } catch {
+                didTrashOriginal = false
+                trashErrorMessage = error.localizedDescription
+            }
         }
-        return destination
+        return PromoteResult(
+            url: destination,
+            didTrashOriginal: didTrashOriginal,
+            trashErrorMessage: trashErrorMessage
+        )
     }
 
     static func hasLegacyQuickCapture(in workspaceRoot: URL?) -> Bool {
@@ -750,5 +788,104 @@ enum IPadShortNoteService {
             ?? (evenLength >= 4 ? String(data: slice.dropLast(2), encoding: encoding) : nil)
         guard let raw else { return nil }
         return raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+    }
+}
+
+enum IPadShortNotePromoteCoordinator {
+    @MainActor
+    static func reconcileStalePromoteLocation(
+        from oldURL: URL,
+        to newURL: URL,
+        didTrashOriginal: Bool = true,
+        appLock: IPadAppLockController?
+    ) {
+        let oldStd = oldURL.standardizedFileURL
+        let newStd = newURL.standardizedFileURL
+        IPadWorkspaceSaveLifecycle.clearDeletionFences(at: newStd)
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: newStd)
+        if didTrashOriginal {
+            IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: oldStd)
+            appLock?.reconcileLocationChange(from: oldStd, to: newStd)
+            NotificationCenter.default.post(
+                name: .leafspanDocumentLocationDidChange,
+                object: nil,
+                userInfo: ["oldURL": oldStd, "newURL": newStd]
+            )
+        } else {
+            appLock?.inheritLockIfSourceLocked(sourceURL: oldStd, destinationURL: newStd)
+        }
+    }
+
+    static func promoteTrashWarningMessage(detail: String?) -> String {
+        let base = String(localized: "Promoted to Long Note, but the original short note could not be moved to Recently Deleted.")
+        if let detail, !detail.isEmpty {
+            return "\(base) (\(detail))"
+        }
+        return base
+    }
+
+    @MainActor
+    @discardableResult
+    static func performPromoteToLongNote(
+        _ document: LeafspanDocument,
+        selectImmediately: Bool = true,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController? = nil
+    ) async -> LeafspanDocument? {
+        guard let currentRoot = workspace.root else { return nil }
+        let expectedRoot = currentRoot.standardizedFileURL
+        do {
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: document)
+            guard !Task.isCancelled,
+                  workspace.root?.standardizedFileURL == expectedRoot,
+                  !(appLock?.isNoteContentProtected(document.url) ?? false) else {
+                return nil
+            }
+            let isSourceLocked = !IPadLockedNotePrivacyPolicy.trashedLockedRelativePaths(
+                for: document.url,
+                isFolder: false,
+                lockedPaths: workspace.lockedPathsForWidget
+            ).isEmpty
+            let report = try await IPadShortNoteService.promoteToLongNoteReportAsync(
+                at: document.url,
+                workspaceRoot: expectedRoot,
+                isSourceLocked: isSourceLocked
+            )
+            let newURL = report.url
+            guard workspace.root?.standardizedFileURL == expectedRoot else {
+                reconcileStalePromoteLocation(
+                    from: document.url,
+                    to: newURL,
+                    didTrashOriginal: report.didTrashOriginal,
+                    appLock: appLock
+                )
+                return nil
+            }
+            let sourceNowProtected = appLock?.isNoteContentProtected(document.url) ?? false
+            let shouldSelect = selectImmediately && !sourceNowProtected
+            let promoted: LeafspanDocument
+            if report.didTrashOriginal {
+                promoted = workspace.applyRelocationState(of: document, to: newURL, selectImmediately: shouldSelect)
+                appLock?.reconcileLocationChange(from: document.url, to: newURL)
+                workspace.refreshTrashedItemCount()
+            } else {
+                workspace.registerCreatedDocument(at: newURL, kind: .markdown, selectImmediately: shouldSelect)
+                appLock?.inheritLockIfSourceLocked(sourceURL: document.url, destinationURL: newURL)
+                promoted = workspace.document(at: newURL) ?? LeafspanDocument(url: newURL, kind: .markdown, modifiedAt: Date())
+                if !sourceNowProtected {
+                    workspace.errorMessage = promoteTrashWarningMessage(detail: report.trashErrorMessage)
+                }
+            }
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
+            return promoted
+        } catch is CancellationError {
+            return nil
+        } catch {
+            if workspace.root?.standardizedFileURL == expectedRoot,
+               !(appLock?.isNoteContentProtected(document.url) ?? false) {
+                workspace.setErrorMessage(error)
+            }
+            return nil
+        }
     }
 }

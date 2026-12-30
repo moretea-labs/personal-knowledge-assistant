@@ -3395,4 +3395,112 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(sharedURLs.map(\.standardizedFileURL), [noteURL.standardizedFileURL])
         XCTAssertTrue(controller.isNoteContentProtected(noteURL))
     }
+
+    func testTagEditorSaveRunnerAndPoliciesGuardWorkspaceSwitchAppLockAndCancellation() async throws {
+        let fm = FileManager.default
+        let rootA = fm.temporaryDirectory.appendingPathComponent("leafspan-tagsave-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory.appendingPathComponent("leafspan-tagsave-b-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        // 1. Pure UI/mutation helper policies
+        XCTAssertFalse(IPadFileTagEditorProtectionPolicy.hasSwitchedWorkspace(expectedRoot: nil, currentRoot: rootB))
+        XCTAssertFalse(IPadFileTagEditorProtectionPolicy.hasSwitchedWorkspace(expectedRoot: rootA, currentRoot: rootA.standardizedFileURL))
+        XCTAssertTrue(IPadFileTagEditorProtectionPolicy.hasSwitchedWorkspace(expectedRoot: rootA, currentRoot: rootB))
+        XCTAssertTrue(IPadFileTagEditorProtectionPolicy.hasSwitchedWorkspace(expectedRoot: rootA, currentRoot: nil))
+
+        XCTAssertTrue(IPadFileTagEditorProtectionPolicy.shouldShowEmptyTagsPlaceholder(isLoadingTags: false, loadFailed: false, tags: []))
+        XCTAssertFalse(IPadFileTagEditorProtectionPolicy.shouldShowEmptyTagsPlaceholder(isLoadingTags: false, loadFailed: true, tags: []))
+        XCTAssertFalse(IPadFileTagEditorProtectionPolicy.shouldShowEmptyTagsPlaceholder(isLoadingTags: true, loadFailed: false, tags: []))
+        XCTAssertFalse(IPadFileTagEditorProtectionPolicy.shouldShowEmptyTagsPlaceholder(isLoadingTags: false, loadFailed: false, tags: ["alpha"]))
+
+        XCTAssertTrue(IPadFileTagEditorProtectionPolicy.isEditingDisabled(isLoadingTags: true, loadFailed: false, isSaving: false))
+        XCTAssertTrue(IPadFileTagEditorProtectionPolicy.isEditingDisabled(isLoadingTags: false, loadFailed: true, isSaving: false))
+        XCTAssertTrue(IPadFileTagEditorProtectionPolicy.isEditingDisabled(isLoadingTags: false, loadFailed: false, isSaving: true))
+        XCTAssertFalse(IPadFileTagEditorProtectionPolicy.isEditingDisabled(isLoadingTags: false, loadFailed: false, isSaving: false))
+
+        let noteURL = rootA.appendingPathComponent("TaggedNote.md").standardizedFileURL
+        try "---\ntags: [initial]\n---\n\n# Note\nBody\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        var activeRoot: URL? = rootA
+        var isProtected = false
+        var restoredURLs: [URL] = []
+
+        // 2. Happy path writes tags and posts restore notification.
+        let okOutcome = try await IPadFileTagEditorSaveRunner.save(
+            tags: ["alpha", "beta"],
+            targetURL: noteURL,
+            expectedRoot: rootA,
+            currentRoot: { activeRoot },
+            isContentProtected: { isProtected },
+            flushPendingEdits: { _ in },
+            postDidRestore: { restoredURLs.append($0) }
+        )
+        guard case .saved(let savedText) = okOutcome else {
+            return XCTFail("Expected tag save to succeed")
+        }
+        XCTAssertTrue(savedText.contains("alpha"))
+        XCTAssertTrue(savedText.contains("beta"))
+        XCTAssertEqual(restoredURLs, [noteURL])
+        XCTAssertEqual(try LeafspanFrontmatterTagEditor.loadTags(from: noteURL), ["alpha", "beta"])
+
+        // 3. Workspace switch during flush aborts before disk write or restore notification.
+        restoredURLs.removeAll()
+        let switchOutcome = try await IPadFileTagEditorSaveRunner.save(
+            tags: ["wrong-workspace"],
+            targetURL: noteURL,
+            expectedRoot: rootA,
+            currentRoot: { activeRoot },
+            isContentProtected: { isProtected },
+            flushPendingEdits: { _ in activeRoot = rootB },
+            postDidRestore: { restoredURLs.append($0) }
+        )
+        XCTAssertEqual(switchOutcome, .aborted)
+        XCTAssertTrue(restoredURLs.isEmpty)
+        XCTAssertEqual(try LeafspanFrontmatterTagEditor.loadTags(from: noteURL), ["alpha", "beta"])
+
+        // 4. AppLock protection engaging during flush aborts before disk write or restore notification.
+        activeRoot = rootA
+        isProtected = false
+        let lockOutcome = try await IPadFileTagEditorSaveRunner.save(
+            tags: ["locked-leak"],
+            targetURL: noteURL,
+            expectedRoot: rootA,
+            currentRoot: { activeRoot },
+            isContentProtected: { isProtected },
+            flushPendingEdits: { _ in isProtected = true },
+            postDidRestore: { restoredURLs.append($0) }
+        )
+        XCTAssertEqual(lockOutcome, .aborted)
+        XCTAssertTrue(restoredURLs.isEmpty)
+        XCTAssertEqual(try LeafspanFrontmatterTagEditor.loadTags(from: noteURL), ["alpha", "beta"])
+
+        // 5. Cancelling save task while queued behind an in-flight coordinator save prevents tag write.
+        isProtected = false
+        var loaded = try LeafspanMarkdownFileIO.load(from: noteURL)
+        loaded.updateDraft(loaded.draft + "\nQueued line\n")
+        _ = IPadMarkdownSaveCoordinator.shared.enqueueSave(loaded, for: noteURL)
+
+        let saveTask = Task { @MainActor in
+            try await IPadFileTagEditorSaveRunner.save(
+                tags: ["cancelled-tag"],
+                targetURL: noteURL,
+                expectedRoot: rootA,
+                currentRoot: { activeRoot },
+                isContentProtected: { isProtected },
+                flushPendingEdits: { _ in },
+                postDidRestore: { restoredURLs.append($0) }
+            )
+        }
+        saveTask.cancel()
+        let cancelOutcome = try await saveTask.value
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: noteURL)
+        XCTAssertEqual(cancelOutcome, .aborted)
+        XCTAssertTrue(restoredURLs.isEmpty)
+        XCTAssertEqual(try LeafspanFrontmatterTagEditor.loadTags(from: noteURL), ["alpha", "beta"])
+    }
 }
