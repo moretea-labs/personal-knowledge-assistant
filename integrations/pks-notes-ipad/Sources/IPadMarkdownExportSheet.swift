@@ -17,10 +17,18 @@ struct IPadMarkdownExportSheet: View {
         document.url.deletingPathExtension().lastPathComponent
     }
 
+    private var isProtectionActive: Bool {
+        IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+            document.url,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if appLock.isNoteContentProtected(document.url) {
+                if isProtectionActive {
                     IPadLockedNoteGateView(document: document)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -107,7 +115,13 @@ struct IPadMarkdownExportSheet: View {
                 IPadActivityView(items: request.items)
             }
             .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
-                if appLock.isNoteContentProtected(document.url) {
+                if isProtectionActive {
+                    controller.cancelActiveWork()
+                    dismiss()
+                }
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
                     controller.cancelActiveWork()
                     dismiss()
                 }
@@ -121,7 +135,7 @@ struct IPadMarkdownExportSheet: View {
     private func buildExportURL(for selectedFormat: IPadMarkdownExportFormat) async throws -> URL {
         let targetDocument = document
         let sourceURL = targetDocument.url
-        guard !appLock.isNoteContentProtected(sourceURL) else {
+        guard !isProtectionActive else {
             throw CancellationError()
         }
         let isDark = useDarkAppearance
@@ -129,7 +143,7 @@ struct IPadMarkdownExportSheet: View {
         let title = documentTitle
         let markdown = try await IPadMarkdownExportService.loadFreshMarkdownForExport(document: targetDocument)
         try Task.checkCancellation()
-        guard !appLock.isNoteContentProtected(sourceURL) else {
+        guard !isProtectionActive else {
             throw CancellationError()
         }
         switch selectedFormat {
@@ -163,21 +177,19 @@ struct IPadMarkdownExportSheet: View {
     }
 
     private func runExportAndShare() {
-        let sourceURL = document.url
         let selectedFormat = format
         controller.runShare(
-            isProtected: { appLock.isNoteContentProtected(sourceURL) },
+            isProtected: { isProtectionActive },
             onProtected: { dismiss() },
             export: { try await buildExportURL(for: selectedFormat) }
         )
     }
 
     private func runPrint() {
-        let sourceURL = document.url
         let title = documentTitle
         controller.runPrint(
             jobName: title,
-            isProtected: { appLock.isNoteContentProtected(sourceURL) },
+            isProtected: { isProtectionActive },
             onProtected: { dismiss() },
             export: { try await buildExportURL(for: .pdf) }
         )

@@ -44,6 +44,14 @@ enum IPadLockedNotePrivacyPolicy {
         matchingProtectedPath(for: url, protectedPaths: protectedPaths) != nil
     }
 
+    static func isDocumentAccessProtected(
+        _ url: URL,
+        isAppLocked: Bool,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        isAppLocked || isProtectedURL(url, protectedPaths: protectedPaths)
+    }
+
     static func conflictProtectedURL(
         _ item: LeafspanCloudConflictItem,
         protectedPaths: Set<String>

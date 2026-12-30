@@ -251,15 +251,20 @@ struct PDFFilePreview: View {
         .onChange(of: workspace.libraryRevision) { _, _ in
             syncStudyNoteWithFoundationAndDisk()
         }
-        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
-            if isStudyNoteProtected {
-                pendingPageReference = nil
-            }
-            if appLock.isNoteContentProtected(url) { isChoosingStudyNote = false }
-        }
-        .onChange(of: appLock.isLocked) { _, isLocked in
-            if isLocked { isChoosingStudyNote = false }
-        }
+        .modifier(
+            IPadPDFProtectionAndAppearanceSyncModifier(
+                appLock: appLock,
+                workspace: workspace,
+                isStudyNoteProtected: isStudyNoteProtected,
+                isPDFProtectionActive: isPDFProtectionActive,
+                colorScheme: colorScheme,
+                pdfDarkComfort: pdfDarkComfort,
+                pdfDarkFollowsAppearance: pdfDarkFollowsAppearance,
+                onClearPendingPageReference: { pendingPageReference = nil },
+                onDismissProtectedTransientState: dismissProtectedTransientState,
+                onResetDarkComfortOverride: { darkComfortSessionOverride = nil }
+            )
+        )
         .onChange(of: currentPage) { _, newPage in
             if horizontalSizeClass == .compact && isCompactHUDVisible {
                 withAnimation(.easeOut(duration: 0.16)) {
@@ -309,15 +314,6 @@ struct PDFFilePreview: View {
                 pdfReloadToken &+= 1
             }
         )
-        .onChange(of: colorScheme) { _, _ in
-            darkComfortSessionOverride = nil
-        }
-        .onChange(of: pdfDarkComfort) { _, _ in
-            darkComfortSessionOverride = nil
-        }
-        .onChange(of: pdfDarkFollowsAppearance) { _, _ in
-            darkComfortSessionOverride = nil
-        }
         .modifier(
             IPadPDFModalsModifier(
                 isChoosingStudyNote: $isChoosingStudyNote,
@@ -461,10 +457,10 @@ struct PDFFilePreview: View {
                 }
             },
             onToggleStudyNote: { withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(!showsStudyNote) } },
-            onChooseStudyNote: { guard !appLock.isLocked, !appLock.isNoteContentProtected(url) else { return }; isChoosingStudyNote = true },
+            onChooseStudyNote: { guard !isPDFProtectionActive else { return }; isChoosingStudyNote = true },
             onCreateStudyNote: createStudyNote,
             onCreateHandwrittenStudyNote: createHandwrittenStudyNote,
-            onCreateMindMapFromPDF: { showsMindMapProjectionSheet = true },
+            onCreateMindMapFromPDF: { guard !isPDFProtectionActive else { return }; showsMindMapProjectionSheet = true },
             onInsertPageReference: insertCurrentPageReference,
             onDictateSummary: { summary in
                 dictationFollowUp.request(
@@ -705,6 +701,20 @@ struct PDFFilePreview: View {
         }
     }
 
+    private var isPDFProtectionActive: Bool {
+        IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+            loadedDocumentURL ?? url,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
+    private func dismissProtectedTransientState() {
+        resetAllModals()
+        showsMindMapProjectionSheet = false
+        pendingDigestConflict = nil
+    }
+
     private func resetAllModals() {
         highlightsFollowUp.cancelPending()
         dictationFollowUp.cancelPending()
@@ -767,21 +777,14 @@ struct PDFFilePreview: View {
     }
 
     private func exportHighlightsDigestNote() {
-        let entries = highlightDigestEntries()
-        guard !entries.isEmpty else { return }
-        switch IPadPDFDocumentHelpers.prepareDigestExport(pdfURL: url, entries: entries) {
-        case .cloudUnavailable:
-            annotations.showStatus(String(localized: "PDF is in iCloud Drive and not downloaded yet."))
-        case .write(let digestURL, let markdown):
-            writeDigestMarkdown(to: digestURL, markdown: markdown)
-        case .needsResolution(let existingURL, let newCopyURL, let isCloudPlaceholder, let markdown):
-            pendingDigestConflict = IPadPendingDigestConflict(
-                existingURL: existingURL,
-                newCopyURL: newCopyURL,
-                isCloudPlaceholder: isCloudPlaceholder,
-                markdown: markdown
-            )
-        }
+        IPadPDFStudyNoteActionSupport.requestDigestExport(
+            pdfURL: url,
+            workspaceRoot: workspaceRoot,
+            annotations: annotations,
+            appLock: appLock,
+            workspace: workspace,
+            onConflict: { pendingDigestConflict = $0 }
+        )
     }
 
     private func writeDigestMarkdown(to digestURL: URL, markdown: String) {

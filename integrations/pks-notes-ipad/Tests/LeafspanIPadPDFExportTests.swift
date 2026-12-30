@@ -656,6 +656,50 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
     }
 
     @MainActor
+    func testExportSheetControllerAbortsWhenProtectionEngagesMidExport() async throws {
+        let controller = IPadPDFExportSheetController()
+        let fakeURL = URL(fileURLWithPath: "/tmp/midflight-locked-export.pdf")
+        var protectedNow = false
+        var protectedTriggered = false
+        var didPresentPrint = false
+
+        controller.runShare(
+            isProtected: { protectedNow },
+            onProtected: { protectedTriggered = true },
+            export: {
+                protectedNow = true
+                return fakeURL
+            }
+        )
+
+        await waitUntil { !controller.isWorking && protectedTriggered }
+        XCTAssertTrue(protectedTriggered)
+        XCTAssertNil(controller.shareRequest)
+        XCTAssertNil(controller.errorMessage)
+
+        protectedNow = false
+        protectedTriggered = false
+        controller.runPrint(
+            jobName: "LockedMidflight",
+            isProtected: { protectedNow },
+            onProtected: { protectedTriggered = true },
+            export: {
+                protectedNow = true
+                return fakeURL
+            },
+            presentPrint: { _, _, _ in
+                didPresentPrint = true
+                return true
+            }
+        )
+
+        await waitUntil { !controller.isWorking && protectedTriggered }
+        XCTAssertTrue(protectedTriggered)
+        XCTAssertFalse(didPresentPrint)
+        XCTAssertNil(controller.errorMessage)
+    }
+
+    @MainActor
     func testHandwrittenExportLoaderFlushesPendingCoordinatorWritesAndRendersInk() async throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

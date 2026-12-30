@@ -775,6 +775,50 @@ enum IPadPDFStudyNoteActionSupport {
     }
 
     @MainActor
+    static func requestDigestExport(
+        pdfURL: URL,
+        workspaceRoot: URL?,
+        annotations: IPadPDFAnnotationSession,
+        appLock: IPadAppLockController,
+        workspace: IPadWorkspaceCoordinator,
+        onConflict: (IPadPendingDigestConflict) -> Void
+    ) {
+        guard !IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+            pdfURL,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        ) else { return }
+        let entries = IPadPDFDocumentHelpers.highlightDigestEntries(
+            highlights: annotations.highlights,
+            url: pdfURL,
+            workspaceRoot: workspaceRoot
+        )
+        guard !entries.isEmpty else { return }
+        switch IPadPDFDocumentHelpers.prepareDigestExport(pdfURL: pdfURL, entries: entries) {
+        case .cloudUnavailable:
+            annotations.showStatus(String(localized: "PDF is in iCloud Drive and not downloaded yet."))
+        case .write(let digestURL, let markdown):
+            _ = exportDigestMarkdown(
+                markdown,
+                to: digestURL,
+                sourcePDFURL: pdfURL,
+                appLock: appLock,
+                workspace: workspace,
+                annotations: annotations
+            )
+        case .needsResolution(let existingURL, let newCopyURL, let isCloudPlaceholder, let markdown):
+            onConflict(
+                IPadPendingDigestConflict(
+                    existingURL: existingURL,
+                    newCopyURL: newCopyURL,
+                    isCloudPlaceholder: isCloudPlaceholder,
+                    markdown: markdown
+                )
+            )
+        }
+    }
+
+    @MainActor
     @discardableResult
     static func exportDigestMarkdown(
         _ markdown: String,
@@ -784,17 +828,24 @@ enum IPadPDFStudyNoteActionSupport {
         workspace: IPadWorkspaceCoordinator,
         annotations: IPadPDFAnnotationSession
     ) -> Task<Void, Never>? {
-        if let sourcePDFURL, appLock.isNoteContentProtected(sourcePDFURL) {
+        if let sourcePDFURL,
+           IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+               sourcePDFURL,
+               isAppLocked: appLock.isLocked,
+               protectedPaths: appLock.contentProtectedNotePaths
+           ) {
             return nil
         }
         let expectedRoot = workspace.root?.standardizedFileURL
         var spawnedTask: Task<Void, Never>?
         performWithUnlockedNote(at: digestURL, appLock: appLock) {
-            guard workspace.root?.standardizedFileURL == expectedRoot,
+            guard !appLock.isLocked,
+                  workspace.root?.standardizedFileURL == expectedRoot,
                   sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true else { return }
             spawnedTask = Task { @MainActor in
                 guard await writeDigestMarkdownSafely(markdown, to: digestURL) else {
                     if !Task.isCancelled,
+                       !appLock.isLocked,
                        workspace.root?.standardizedFileURL == expectedRoot,
                        sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true {
                         annotations.showStatus(String(localized: "Unable to export study digest."))
@@ -806,7 +857,8 @@ enum IPadPDFStudyNoteActionSupport {
                 }
                 guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
                 workspace.refresh()
-                guard sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true,
+                guard !appLock.isLocked,
+                      sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true,
                       !appLock.isNoteContentProtected(digestURL) else { return }
                 workspace.selectDocument(at: digestURL)
                 annotations.showStatus(
@@ -830,7 +882,7 @@ enum IPadPDFStudyNoteActionSupport {
         onError: (String) -> Void,
         create: () async throws -> URL
     ) async -> URL? {
-        guard !appLock.isNoteContentProtected(pdfURL) else { return nil }
+        guard !appLock.isLocked, !appLock.isNoteContentProtected(pdfURL) else { return nil }
         let expectedRoot = workspace.root?.standardizedFileURL
         let existedBefore = existingTargetURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         do {
@@ -842,7 +894,7 @@ enum IPadPDFStudyNoteActionSupport {
             if workspace.document(at: noteURL) == nil {
                 workspace.registerCreatedDocument(at: noteURL, kind: kind, selectImmediately: false)
             }
-            guard !appLock.isNoteContentProtected(pdfURL) else { return nil }
+            guard !appLock.isLocked, !appLock.isNoteContentProtected(pdfURL) else { return nil }
             if let initialMode, !appLock.isNoteContentProtected(noteURL) {
                 let targetDoc = workspace.document(at: noteURL) ?? LeafspanDocument(url: noteURL, kind: kind)
                 foundation.updateSession(document: targetDoc) { $0.presentationMode = initialMode }
@@ -852,6 +904,7 @@ enum IPadPDFStudyNoteActionSupport {
         } catch {
             if !Task.isCancelled,
                workspace.root?.standardizedFileURL == expectedRoot,
+               !appLock.isLocked,
                !appLock.isNoteContentProtected(pdfURL) {
                 onError(error.localizedDescription)
             }

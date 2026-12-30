@@ -227,10 +227,18 @@ struct IPadPDFExportSheet: View {
         pdfURL.deletingPathExtension().lastPathComponent
     }
 
+    private var isProtectionActive: Bool {
+        IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+            pdfURL,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if appLock.isNoteContentProtected(pdfURL) {
+                if isProtectionActive {
                     IPadLockedNoteGateView(document: LeafspanDocument(url: pdfURL, kind: .pdf))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -271,7 +279,7 @@ struct IPadPDFExportSheet: View {
                             accessibilityPrefix: "leafspan.pdf.export",
                             onShare: {
                                 controller.runShare(
-                                    isProtected: { appLock.isNoteContentProtected(pdfURL) },
+                                    isProtected: { isProtectionActive },
                                     onProtected: { dismiss() },
                                     export: { try await buildExportURL() }
                                 )
@@ -279,7 +287,7 @@ struct IPadPDFExportSheet: View {
                             onPrint: {
                                 controller.runPrint(
                                     jobName: baseName,
-                                    isProtected: { appLock.isNoteContentProtected(pdfURL) },
+                                    isProtected: { isProtectionActive },
                                     onProtected: { dismiss() },
                                     export: { try await buildExportURL() },
                                     onStatus: onStatus
@@ -309,7 +317,13 @@ struct IPadPDFExportSheet: View {
                 }
             }
             .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
-                if appLock.isNoteContentProtected(pdfURL) {
+                if isProtectionActive {
+                    controller.cancelActiveWork()
+                    dismiss()
+                }
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
                     controller.cancelActiveWork()
                     dismiss()
                 }
@@ -321,7 +335,7 @@ struct IPadPDFExportSheet: View {
     }
 
     private func buildExportURL() async throws -> URL {
-        guard !appLock.isNoteContentProtected(pdfURL) else {
+        guard !isProtectionActive else {
             throw CancellationError()
         }
         // Snapshot the document bytes on the main actor so the detached export worker
@@ -515,10 +529,18 @@ struct IPadHandwrittenPDFExportSheet: View {
         max(1, descriptor.pages.count)
     }
 
+    private var isProtectionActive: Bool {
+        IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+            noteURL,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if appLock.isNoteContentProtected(noteURL) {
+                if isProtectionActive {
                     IPadLockedNoteGateView(document: LeafspanDocument(url: noteURL, kind: .handwritten))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -548,7 +570,7 @@ struct IPadHandwrittenPDFExportSheet: View {
                             accessibilityPrefix: "leafspan.handwritten.export",
                             onShare: {
                                 controller.runShare(
-                                    isProtected: { appLock.isNoteContentProtected(noteURL) },
+                                    isProtected: { isProtectionActive },
                                     onProtected: { dismiss() },
                                     export: { try await buildExportURL() }
                                 )
@@ -556,7 +578,7 @@ struct IPadHandwrittenPDFExportSheet: View {
                             onPrint: {
                                 controller.runPrint(
                                     jobName: baseName,
-                                    isProtected: { appLock.isNoteContentProtected(noteURL) },
+                                    isProtected: { isProtectionActive },
                                     onProtected: { dismiss() },
                                     export: { try await buildExportURL() },
                                     onStatus: onStatus
@@ -586,7 +608,13 @@ struct IPadHandwrittenPDFExportSheet: View {
                 }
             }
             .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
-                if appLock.isNoteContentProtected(noteURL) {
+                if isProtectionActive {
+                    controller.cancelActiveWork()
+                    dismiss()
+                }
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
                     controller.cancelActiveWork()
                     dismiss()
                 }
@@ -598,6 +626,9 @@ struct IPadHandwrittenPDFExportSheet: View {
     }
 
     private func buildExportURL() async throws -> URL {
+        guard !isProtectionActive else {
+            throw CancellationError()
+        }
         let bgColor = IPadPDFExportService.HandwrittenPageColor(
             uiColor: UIColor(descriptor.paperColorStyle.canvasColor(for: theme))
         )
@@ -616,7 +647,7 @@ struct IPadHandwrittenPDFExportSheet: View {
             backgroundColor: bgColor,
             patternColor: patColor,
             store: store,
-            canExport: { !appLock.isNoteContentProtected(noteURL) }
+            canExport: { !isProtectionActive }
         )
     }
 }

@@ -703,3 +703,48 @@ struct IPadPDFModalCoordinationModifier: ViewModifier {
     }
 }
 
+struct IPadPDFProtectionAndAppearanceSyncModifier: ViewModifier {
+    @ObservedObject var appLock: IPadAppLockController
+    @ObservedObject var workspace: IPadWorkspaceCoordinator
+    let isStudyNoteProtected: Bool
+    let isPDFProtectionActive: Bool
+    let colorScheme: ColorScheme
+    let pdfDarkComfort: Bool
+    let pdfDarkFollowsAppearance: Bool
+    let onClearPendingPageReference: () -> Void
+    let onDismissProtectedTransientState: () -> Void
+    let onResetDarkComfortOverride: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if isStudyNoteProtected {
+                    onClearPendingPageReference()
+                }
+                if isPDFProtectionActive {
+                    onClearPendingPageReference()
+                    onDismissProtectedTransientState()
+                }
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
+                    onClearPendingPageReference()
+                    onDismissProtectedTransientState()
+                }
+            }
+            .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+                onClearPendingPageReference()
+                onDismissProtectedTransientState()
+            }
+            .onChange(of: colorScheme) { _, _ in
+                onResetDarkComfortOverride()
+            }
+            .onChange(of: pdfDarkComfort) { _, _ in
+                onResetDarkComfortOverride()
+            }
+            .onChange(of: pdfDarkFollowsAppearance) { _, _ in
+                onResetDarkComfortOverride()
+            }
+    }
+}
+

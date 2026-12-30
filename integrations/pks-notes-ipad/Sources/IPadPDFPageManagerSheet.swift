@@ -32,11 +32,12 @@ enum IPadPDFPageMutationPolicy {
 
     static func canCompleteExtraction(
         isCancelled: Bool,
+        isAppLocked: Bool = false,
         isContentProtected: Bool,
         expectedRoot: URL?,
         currentRoot: URL?
     ) -> Bool {
-        guard !isCancelled, !isContentProtected else { return false }
+        guard !isCancelled, !isAppLocked, !isContentProtected else { return false }
         if let expectedRoot {
             return currentRoot?.standardizedFileURL == expectedRoot.standardizedFileURL
         }
@@ -677,10 +678,20 @@ struct IPadPDFPageManagerSheet: View {
                     pages: pages
                 )
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else {
+                if let targetURL {
+                    try? LeafspanCoordinatedFileIO.coordinatedRemove(at: targetURL)
+                }
+                return
+            }
             extractionTask = nil
             isExtracting = false
-            guard !isContentProtected() else { return }
+            guard !isContentProtected() else {
+                if let targetURL {
+                    try? LeafspanCoordinatedFileIO.coordinatedRemove(at: targetURL)
+                }
+                return
+            }
             guard let targetURL else {
                 extractionErrorMessage = String(localized: "Could not extract selected pages")
                 return

@@ -94,6 +94,14 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
     @State private var documentMutationRevision: UInt64 = 0
     @State private var pageManagerOriginRoot: URL?
 
+    private var isPDFProtectionActive: Bool {
+        IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+            loadedDocumentURL ?? url,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
     var body: some View {
         if let document {
             ZStack(alignment: .bottom) {
@@ -220,12 +228,17 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                             highlightsCount: annotations.highlights.count,
                             citedRegionsCount: annotations.citedRegions.count,
                             onShowPageManager: {
+                                guard !isPDFProtectionActive else { return }
                                 NotificationCenter.default.post(name: .leafspanPDFInkFlushRequested, object: nil)
                                 onActivatePDFPane()
                                 pageManagerOriginRoot = (workspaceRoot ?? workspace.root)?.standardizedFileURL
                                 showsPageManager = true
                             },
-                            onShowExport: { onActivatePDFPane(); showsExportSheet = true },
+                            onShowExport: {
+                                guard !isPDFProtectionActive else { return }
+                                onActivatePDFPane()
+                                showsExportSheet = true
+                            },
                             isPDFInkMode: isPDFInkMode,
                             isRegionExcerptMode: isRegionExcerptMode,
                             pdfDarkComfort: effectivePDFDarkComfort,
@@ -317,7 +330,14 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                 .padding(.bottom, 18)
             }
             .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
-                if appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
+                if isPDFProtectionActive {
+                    showsPageManager = false
+                    showsExportSheet = false
+                    showsHighlightReview = false
+                }
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
                     showsPageManager = false
                     showsExportSheet = false
                     showsHighlightReview = false
@@ -329,7 +349,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                 showsHighlightReview = false
             }
             .sheet(isPresented: $showsPageManager) {
-                if !appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
+                if !isPDFProtectionActive {
                 IPadPDFPageManagerSheet(
                     document: document,
                     pdfURL: loadedDocumentURL ?? url,
@@ -338,7 +358,11 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     theme: theme,
                     onDocumentMutated: { newCurrentPage, status in
                         let targetURL = loadedDocumentURL ?? url
-                        guard !appLock.isNoteContentProtected(targetURL) else { return }
+                        guard !IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+                            targetURL,
+                            isAppLocked: appLock.isLocked,
+                            protectedPaths: appLock.contentProtectedNotePaths
+                        ) else { return }
                         if let expectedRoot = pageManagerOriginRoot ?? workspaceRoot?.standardizedFileURL,
                            workspace.root?.standardizedFileURL != expectedRoot {
                             return
@@ -362,6 +386,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                         let expectedRoot = pageManagerOriginRoot ?? workspaceRoot?.standardizedFileURL
                         guard IPadPDFPageMutationPolicy.canCompleteExtraction(
                             isCancelled: false,
+                            isAppLocked: appLock.isLocked,
                             isContentProtected: appLock.isNoteContentProtected(sourceURL),
                             expectedRoot: expectedRoot,
                             currentRoot: workspace.root?.standardizedFileURL
@@ -385,13 +410,13 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                         annotations.showStatus(message)
                     },
                     isContentProtected: {
-                        appLock.isNoteContentProtected(loadedDocumentURL ?? url)
+                        isPDFProtectionActive
                     }
                 )
                 }
             }
             .sheet(isPresented: $showsExportSheet) {
-                if !appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
+                if !isPDFProtectionActive {
                     IPadPDFExportSheet(
                         document: document,
                         pdfURL: loadedDocumentURL ?? url,
@@ -405,7 +430,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                 }
             }
             .sheet(isPresented: $showsHighlightReview) {
-                if !appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
+                if !isPDFProtectionActive {
                 let entries = highlightDigestEntries()
                 IPadPDFHighlightReviewSheet(
                     title: url.deletingPathExtension().lastPathComponent,

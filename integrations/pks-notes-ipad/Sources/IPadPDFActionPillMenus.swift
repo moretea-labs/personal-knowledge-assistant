@@ -564,75 +564,107 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
     let onSynced: (URL) -> Void
     let onShowStatus: (String) -> Void
 
+    private var isPDFProtectionActive: Bool {
+        IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+            pdfURL,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
     func body(content: Content) -> some View {
-        content.sheet(isPresented: $isPresented) {
-            let markdownNote = IPadPDFMindMapSyncCoordinator.eligibleMarkdownStudyNoteURL(from: studyNoteURL)
-            IPadPDFMindMapProjectionSheet(
-                pdfTitle: pdfURL.deletingPathExtension().lastPathComponent,
-                activeStudyNoteTitle: markdownNote?.lastPathComponent,
-                onCreate: { options in
+        content
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
                     isPresented = false
-                    onOpenCreated(options)
-                },
-                onSyncExisting: markdownNote.map { noteURL in
-                    { options in
+                }
+            }
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if isPDFProtectionActive {
+                    isPresented = false
+                }
+            }
+            .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+                isPresented = false
+            }
+            .sheet(isPresented: $isPresented) {
+                let markdownNote = IPadPDFMindMapSyncCoordinator.eligibleMarkdownStudyNoteURL(from: studyNoteURL)
+                IPadPDFMindMapProjectionSheet(
+                    pdfTitle: pdfURL.deletingPathExtension().lastPathComponent,
+                    activeStudyNoteTitle: markdownNote?.lastPathComponent,
+                    onCreate: { options in
                         isPresented = false
-                        let doc = document, targetPDF = pdfURL, root = workspaceRoot
-                        let expectedRoot = workspace.root?.standardizedFileURL
-                        let lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
-                        IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
-                            guard workspace.root?.standardizedFileURL == expectedRoot,
-                                  !appLock.isNoteContentProtected(noteURL) else { return }
-                            Task { @MainActor in
-                                do {
-                                    let result = try await IPadPDFMindMapSyncCoordinator.syncMindMapAnnotationsSafely(
-                                        mindMapURL: noteURL,
-                                        pdfURL: targetPDF,
-                                        workspaceRoot: root,
-                                        document: doc,
-                                        options: options,
-                                        language: lang,
-                                        canMutate: {
-                                            !Task.isCancelled
-                                                && workspace.root?.standardizedFileURL == expectedRoot
-                                                && !appLock.isNoteContentProtected(noteURL)
-                                        }
-                                    )
-                                    guard !Task.isCancelled,
-                                          workspace.root?.standardizedFileURL == expectedRoot,
-                                          !appLock.isNoteContentProtected(noteURL) else { return }
-                                    studyNoteError = nil
-                                    if result.addedCount > 0 {
-                                        NotificationCenter.default.post(
-                                            name: .leafspanDocumentDidRestore,
-                                            object: noteURL.standardizedFileURL
+                        guard !isPDFProtectionActive else { return }
+                        onOpenCreated(options)
+                    },
+                    onSyncExisting: markdownNote.map { noteURL in
+                        { options in
+                            isPresented = false
+                            let doc = document, targetPDF = pdfURL, root = workspaceRoot
+                            let expectedRoot = workspace.root?.standardizedFileURL
+                            let lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
+                            guard !isPDFProtectionActive else { return }
+                            IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
+                                guard workspace.root?.standardizedFileURL == expectedRoot,
+                                      !appLock.isLocked,
+                                      !appLock.isNoteContentProtected(targetPDF),
+                                      !appLock.isNoteContentProtected(noteURL) else { return }
+                                Task { @MainActor in
+                                    do {
+                                        let result = try await IPadPDFMindMapSyncCoordinator.syncMindMapAnnotationsSafely(
+                                            mindMapURL: noteURL,
+                                            pdfURL: targetPDF,
+                                            workspaceRoot: root,
+                                            document: doc,
+                                            options: options,
+                                            language: lang,
+                                            canMutate: {
+                                                !Task.isCancelled
+                                                    && workspace.root?.standardizedFileURL == expectedRoot
+                                                    && !appLock.isLocked
+                                                    && !appLock.isNoteContentProtected(targetPDF)
+                                                    && !appLock.isNoteContentProtected(noteURL)
+                                            }
                                         )
-                                        onSynced(noteURL)
-                                        onShowStatus(
-                                            String.localizedStringWithFormat(
-                                                String(localized: "Synced %lld new highlights to Mind Map"),
-                                                Int64(result.addedCount)
+                                        guard !Task.isCancelled,
+                                              workspace.root?.standardizedFileURL == expectedRoot,
+                                              !appLock.isLocked,
+                                              !appLock.isNoteContentProtected(targetPDF),
+                                              !appLock.isNoteContentProtected(noteURL) else { return }
+                                        studyNoteError = nil
+                                        if result.addedCount > 0 {
+                                            NotificationCenter.default.post(
+                                                name: .leafspanDocumentDidRestore,
+                                                object: noteURL.standardizedFileURL
                                             )
-                                        )
-                                    } else {
-                                        onShowStatus(String(localized: "No new PDF highlights to sync."))
-                                    }
-                                } catch is CancellationError {
-                                    return
-                                } catch {
-                                    if !Task.isCancelled,
-                                       workspace.root?.standardizedFileURL == expectedRoot,
-                                       !appLock.isNoteContentProtected(noteURL) {
-                                        studyNoteError = error.localizedDescription
+                                            onSynced(noteURL)
+                                            onShowStatus(
+                                                String.localizedStringWithFormat(
+                                                    String(localized: "Synced %lld new highlights to Mind Map"),
+                                                    Int64(result.addedCount)
+                                                )
+                                            )
+                                        } else {
+                                            onShowStatus(String(localized: "No new PDF highlights to sync."))
+                                        }
+                                    } catch is CancellationError {
+                                        return
+                                    } catch {
+                                        if !Task.isCancelled,
+                                           workspace.root?.standardizedFileURL == expectedRoot,
+                                           !appLock.isLocked,
+                                           !appLock.isNoteContentProtected(targetPDF),
+                                           !appLock.isNoteContentProtected(noteURL) {
+                                            studyNoteError = error.localizedDescription
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                },
-                onCancel: { isPresented = false }
-            )
-        }
+                    },
+                    onCancel: { isPresented = false }
+                )
+            }
     }
 }
 

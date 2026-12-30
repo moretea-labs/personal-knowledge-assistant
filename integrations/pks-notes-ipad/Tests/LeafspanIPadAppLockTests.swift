@@ -3503,4 +3503,113 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(restoredURLs.isEmpty)
         XCTAssertEqual(try LeafspanFrontmatterTagEditor.loadTags(from: noteURL), ["alpha", "beta"])
     }
+
+    func testDocumentAccessProtectionCoversGlobalAppLockAndPDFStudyAndExtractionActions() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-applock-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let openPDF = tempRoot.appendingPathComponent("Open.pdf")
+        let lockedPDF = tempRoot.appendingPathComponent("Locked.pdf")
+        let digestURL = tempRoot.appendingPathComponent("Open - Digest.md")
+        let studyNoteURL = tempRoot.appendingPathComponent("Open - Notes.md")
+        try Data("%PDF-1.4\n".utf8).write(to: openPDF)
+        try Data("%PDF-1.4\n".utf8).write(to: lockedPDF)
+
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+                openPDF,
+                isAppLocked: false,
+                protectedPaths: []
+            )
+        )
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+                openPDF,
+                isAppLocked: true,
+                protectedPaths: []
+            )
+        )
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.isDocumentAccessProtected(
+                lockedPDF,
+                isAppLocked: false,
+                protectedPaths: [lockedPDF.standardizedFileURL.path]
+            )
+        )
+
+        XCTAssertFalse(
+            IPadPDFPageMutationPolicy.canCompleteExtraction(
+                isCancelled: false,
+                isAppLocked: true,
+                isContentProtected: false,
+                expectedRoot: tempRoot,
+                currentRoot: tempRoot
+            )
+        )
+
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        let annotations = IPadPDFAnnotationSession()
+        workspace.openWorkspaceForUITest(tempRoot)
+
+        _ = await controller.setAppLockEnabled(true)
+        controller.lockNow()
+        XCTAssertTrue(controller.isLocked)
+
+        var choseStudyNote = false
+        var reportedError: String?
+        let blockedStudy = await IPadPDFStudyNoteActionSupport.performCreateOrOpenStudyNote(
+            pdfURL: openPDF,
+            kind: .markdown,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller,
+            onChooseStudyNote: { _ in choseStudyNote = true },
+            onError: { reportedError = $0 },
+            create: {
+                try Data("# Should Not Create\n".utf8).write(to: studyNoteURL)
+                return studyNoteURL
+            }
+        )
+        XCTAssertNil(blockedStudy)
+        XCTAssertFalse(choseStudyNote)
+        XCTAssertNil(reportedError)
+        XCTAssertFalse(fm.fileExists(atPath: studyNoteURL.path))
+
+        let blockedDigestTask = IPadPDFStudyNoteActionSupport.exportDigestMarkdown(
+            "# Digest",
+            to: digestURL,
+            sourcePDFURL: openPDF,
+            appLock: controller,
+            workspace: workspace,
+            annotations: annotations
+        )
+        XCTAssertNil(blockedDigestTask)
+        XCTAssertFalse(fm.fileExists(atPath: digestURL.path))
+
+        _ = await controller.unlock()
+        XCTAssertFalse(controller.isLocked)
+
+        let midflightLockedStudy = await IPadPDFStudyNoteActionSupport.performCreateOrOpenStudyNote(
+            pdfURL: openPDF,
+            kind: .markdown,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller,
+            onChooseStudyNote: { _ in choseStudyNote = true },
+            onError: { reportedError = $0 },
+            create: {
+                try Data("# Created Before Lock\n".utf8).write(to: studyNoteURL)
+                controller.lockNow()
+                return studyNoteURL
+            }
+        )
+        XCTAssertNil(midflightLockedStudy)
+        XCTAssertFalse(choseStudyNote)
+        XCTAssertNil(reportedError)
+    }
 }
