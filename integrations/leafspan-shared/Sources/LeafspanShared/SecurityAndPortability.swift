@@ -76,17 +76,41 @@ public enum LeafspanPathSecurityError: Error, Equatable, LocalizedError, Sendabl
     case escapesWorkspaceRoot(candidate: String, root: String)
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .emptyPath:
-            return "Path must not be empty."
+            return language.localized(
+                en: "Path must not be empty.",
+                zh: "路径不能为空。",
+                ja: "パスは空にできません。"
+            )
         case .nullByteDetected:
-            return "Path contains an invalid null byte."
+            return language.localized(
+                en: "Path contains an invalid null byte.",
+                zh: "路径包含无效的空字节。",
+                ja: "パスに無効なヌル文字が含まれています。"
+            )
         case .absolutePathNotAllowed(let path):
-            return "Absolute path is not allowed: \(path)"
+            return language.localized(
+                en: "Absolute path is not allowed: \(path)",
+                zh: "不允许使用绝对路径：\(path)",
+                ja: "絶対パスは使用できません：\(path)"
+            )
         case .symlinkDetected(let path):
-            return "Symbolic link is not allowed inside workspace boundary: \(path)"
+            return language.localized(
+                en: "Symbolic link is not allowed inside workspace boundary: \(path)",
+                zh: "工作区边界内不允许符号链接：\(path)",
+                ja: "ワークスペース境界内ではシンボリックリンクを使用できません：\(path)"
+            )
         case .escapesWorkspaceRoot(let candidate, let root):
-            return "Path '\(candidate)' escapes workspace root '\(root)'."
+            return language.localized(
+                en: "Path '\(candidate)' escapes workspace root '\(root)'.",
+                zh: "路径“\(candidate)”超出工作区根目录“\(root)”。",
+                ja: "パス「\(candidate)」がワークスペースのルート「\(root)」を超えています。"
+            )
         }
     }
 }
@@ -487,17 +511,41 @@ public enum LeafspanBackupError: Error, Equatable, LocalizedError, Sendable {
     case unsafePath(String)
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .invalidManifest:
-            return "Backup manifest is missing or unreadable."
+            return language.localized(
+                en: "Backup manifest is missing or unreadable.",
+                zh: "备份清单缺失或无法读取。",
+                ja: "バックアップのマニフェストが見つからないか、読み取れません。"
+            )
         case .incompatibleVersion(let found, let maxSupported):
-            return "Backup format version \(found) is not supported by this app version (max \(maxSupported))."
+            return language.localized(
+                en: "Backup format version \(found) is not supported by this app version (max \(maxSupported)).",
+                zh: "当前应用版本不支持备份格式版本 \(found)（最高支持版本 \(maxSupported)）。",
+                ja: "バックアップ形式バージョン \(found) はこのアプリバージョンでは非対応です（最大 \(maxSupported)）。"
+            )
         case .checksumMismatch(let path):
-            return "Backup integrity check failed (SHA-256 mismatch) for \(path)."
+            return language.localized(
+                en: "Backup integrity check failed (SHA-256 mismatch) for \(path).",
+                zh: "备份完整性校验失败（SHA-256 不匹配）：\(path)。",
+                ja: "バックアップの整合性検証に失敗しました（SHA-256 不一致）：\(path)。"
+            )
         case .missingPayloadFile(let path):
-            return "Backup payload file is missing: \(path)."
+            return language.localized(
+                en: "Backup payload file is missing: \(path).",
+                zh: "缺少备份数据文件：\(path)。",
+                ja: "バックアップのデータファイルが見つかりません：\(path)。"
+            )
         case .unsafePath(let path):
-            return "Unsafe path rejected during backup/restore: \(path)."
+            return language.localized(
+                en: "Unsafe path rejected during backup/restore: \(path).",
+                zh: "备份/恢复过程中拒绝了不安全路径：\(path)。",
+                ja: "バックアップ/復元中に安全でないパスが拒否されました：\(path)。"
+            )
         }
     }
 }

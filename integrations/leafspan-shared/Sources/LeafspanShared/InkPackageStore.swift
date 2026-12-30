@@ -46,19 +46,47 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         case templateTooLarge
 
         public var errorDescription: String? {
+            localizedDescription(for: .resolve())
+        }
+
+        public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
             switch self {
             case .invalidPackage:
-                "The Ink package is invalid."
+                language.localized(
+                    en: "The Ink package is invalid.",
+                    zh: "手写笔迹文档包无效。",
+                    ja: "インクパッケージが無効です。"
+                )
             case .unsupportedSchema:
-                "The Ink package uses an unsupported schema version."
+                language.localized(
+                    en: "The Ink package uses an unsupported schema version.",
+                    zh: "手写笔迹文档包使用了不受支持的结构版本。",
+                    ja: "インクパッケージは非対応のスキーマバージョンを使用しています。"
+                )
             case .invalidIdentifier:
-                "The Ink package contains an invalid page or layer identifier."
+                language.localized(
+                    en: "The Ink package contains an invalid page or layer identifier.",
+                    zh: "手写笔迹文档包包含无效的页面或图层标识符。",
+                    ja: "インクパッケージに無効なページまたはレイヤー識別子が含まれています。"
+                )
             case .cloudPlaceholderEvicted:
-                "The Ink package is stored in the cloud and has not finished downloading yet."
+                language.localized(
+                    en: "The Ink package is stored in the cloud and has not finished downloading yet.",
+                    zh: "手写笔迹文档包存储在云端，尚未下载完成。",
+                    ja: "インクパッケージはクラウドに保存されており、まだダウンロードが完了していません。"
+                )
             case .invalidTemplatePDF:
-                "The selected file is not a valid PDF template."
+                language.localized(
+                    en: "The selected file is not a valid PDF template.",
+                    zh: "所选文件不是有效的 PDF 模板。",
+                    ja: "選択されたファイルは有効な PDF テンプレートではありません。"
+                )
             case .templateTooLarge:
-                "PDF template exceeds the 25 MB limit."
+                language.localized(
+                    en: "PDF template exceeds the 25 MB limit.",
+                    zh: "PDF 模板超出 25 MB 上限。",
+                    ja: "PDF テンプレートが 25 MB の上限を超えています。"
+                )
             }
         }
     }

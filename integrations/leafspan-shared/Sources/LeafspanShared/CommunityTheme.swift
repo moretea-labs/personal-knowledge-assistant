@@ -304,15 +304,35 @@ public enum LeafspanCommunityThemeError: LocalizedError, Equatable, Sendable {
     case validationFailed(String)
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .invalidFile:
-            return "Choose a regular .leafspan-theme or .json file smaller than 64 KB."
+            return language.localized(
+                en: "Choose a regular .leafspan-theme or .json file smaller than 64 KB.",
+                zh: "请选择小于 64 KB 的常规 .leafspan-theme 或 .json 文件。",
+                ja: "64 KB 未満の通常の .leafspan-theme または .json ファイルを選択してください。"
+            )
         case .invalidIdentifier:
-            return "Invalid theme identifier."
+            return language.localized(
+                en: "Invalid theme identifier.",
+                zh: "主题标识符无效。",
+                ja: "テーマ識別子が無効です。"
+            )
         case .fileTooLarge:
-            return "Theme file exceeds the 64 KB limit."
+            return language.localized(
+                en: "Theme file exceeds the 64 KB limit.",
+                zh: "主题文件超出 64 KB 上限。",
+                ja: "テーマファイルが 64 KB の上限を超えています。"
+            )
         case .invalidJSON:
-            return "Could not decode .leafspan-theme JSON."
+            return language.localized(
+                en: "Could not decode .leafspan-theme JSON.",
+                zh: "无法解析 .leafspan-theme JSON 文件。",
+                ja: ".leafspan-theme の JSON をデコードできませんでした。"
+            )
         case .validationFailed(let reason):
             return reason
         }

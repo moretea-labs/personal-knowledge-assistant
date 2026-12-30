@@ -187,15 +187,35 @@ public struct LeafspanAudioTimelineStore: Sendable {
         case manifestUnreadable
 
         public var errorDescription: String? {
+            localizedDescription(for: .resolve())
+        }
+
+        public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
             switch self {
             case .invalidFileName:
-                return "Invalid audio recording filename."
+                return language.localized(
+                    en: "Invalid audio recording filename.",
+                    zh: "无效的录音文件名。",
+                    ja: "録音ファイル名が無効です。"
+                )
             case .pathEscapesPackage:
-                return "Audio path escapes the note package folder."
+                return language.localized(
+                    en: "Audio path escapes the note package folder.",
+                    zh: "音频路径超出了笔记包文件夹范围。",
+                    ja: "音声のパスがノートパッケージフォルダの範囲外です。"
+                )
             case .manifestInCloud:
-                return "Audio timeline metadata is still in iCloud and must finish downloading before saving."
+                return language.localized(
+                    en: "Audio timeline metadata is still in iCloud and must finish downloading before saving.",
+                    zh: "音频时间轴元数据仍在 iCloud 中，需下载完成后才能保存。",
+                    ja: "音声タイムラインのメタデータが iCloud 上にあるため、保存前にダウンロードを完了する必要があります。"
+                )
             case .manifestUnreadable:
-                return "Audio timeline metadata could not be read safely."
+                return language.localized(
+                    en: "Audio timeline metadata could not be read safely.",
+                    zh: "无法安全读取音频时间轴元数据。",
+                    ja: "音声タイムラインのメタデータを安全に読み込めませんでした。"
+                )
             }
         }
     }

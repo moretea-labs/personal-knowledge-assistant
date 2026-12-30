@@ -9,11 +9,23 @@ public enum LeafspanWorkspaceIsolationError: LocalizedError, Equatable, Sendable
     case missingSourceFile(path: String)
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .outsideWorkspace(let path, let workspaceRoot):
-            return "Path \(path) is outside workspace \(workspaceRoot)."
+            return language.localized(
+                en: "Path \(path) is outside workspace \(workspaceRoot).",
+                zh: "路径 \(path) 位于工作区 \(workspaceRoot) 之外。",
+                ja: "パス \(path) はワークスペース \(workspaceRoot) の外にあります。"
+            )
         case .missingSourceFile(let path):
-            return "Source file does not exist at \(path)."
+            return language.localized(
+                en: "Source file does not exist at \(path).",
+                zh: "源文件不存在：\(path)。",
+                ja: "ソースファイルが存在しません：\(path)。"
+            )
         }
     }
 }

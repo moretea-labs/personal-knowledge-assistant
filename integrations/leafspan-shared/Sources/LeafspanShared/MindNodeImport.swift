@@ -12,15 +12,35 @@ public enum LeafspanMindNodeImport {
         case tooDeep
 
         public var errorDescription: String? {
+            localizedDescription(for: .resolve())
+        }
+
+        public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
             switch self {
             case .unsupported:
-                "Only verified MindNode Classic versions 7/9 and Next file format 1 are supported."
+                language.localized(
+                    en: "Only verified MindNode Classic versions 7/9 and Next file format 1 are supported.",
+                    zh: "仅支持已验证的 MindNode Classic 版本 7/9 与 Next 文件格式 1。",
+                    ja: "検証済みの MindNode Classic バージョン 7/9 および Next ファイル形式 1 のみ対応しています。"
+                )
             case .malformed:
-                "This is not a valid MindNode package with a readable node tree."
+                language.localized(
+                    en: "This is not a valid MindNode package with a readable node tree.",
+                    zh: "这不是包含可读节点树的有效 MindNode 文档包。",
+                    ja: "読み取り可能なノードツリーを持つ有効な MindNode パッケージではありません。"
+                )
             case .tooLarge:
-                "The MindNode node data exceeds the safe import limit."
+                language.localized(
+                    en: "The MindNode node data exceeds the safe import limit.",
+                    zh: "MindNode 节点数据超出安全导入上限。",
+                    ja: "MindNode のノードデータが安全な読み込み上限を超えています。"
+                )
             case .tooDeep:
-                "This MindNode outline is nested too deeply (maximum 64 levels)."
+                language.localized(
+                    en: "This MindNode outline is nested too deeply (maximum 64 levels).",
+                    zh: "此 MindNode 大纲层级过深（最多 64 层）。",
+                    ja: "この MindNode アウトラインは階層が深すぎます（最大 64 階層）。"
+                )
             }
         }
     }

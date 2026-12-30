@@ -29,9 +29,17 @@ public enum LeafspanXMindAttachmentFailure: LocalizedError, Equatable, Sendable 
     case unsupportedAttachment
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .unsupportedAttachment:
-            "An embedded XMind image is missing, unsafe, or not a supported PNG, JPEG, or TIFF. The import was not written."
+            language.localized(
+                en: "An embedded XMind image is missing, unsafe, or not a supported PNG, JPEG, or TIFF. The import was not written.",
+                zh: "XMind 嵌入图片缺失、不安全，或不是受支持的 PNG、JPEG、TIFF 格式，导入未写入。",
+                ja: "XMind の埋め込み画像が見つからないか安全ではないか、対応する PNG・JPEG・TIFF 形式ではありません。読み込みは書き込まれませんでした。"
+            )
         }
     }
 }

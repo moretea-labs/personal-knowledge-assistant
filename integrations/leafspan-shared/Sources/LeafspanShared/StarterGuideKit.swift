@@ -50,9 +50,17 @@ public enum LeafspanStarterGuideKit {
         case pdfGenerationFailed
 
         public var errorDescription: String? {
+            localizedDescription(for: .resolve())
+        }
+
+        public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
             switch self {
             case .pdfGenerationFailed:
-                return "Failed to generate the sample starter PDF."
+                return language.localized(
+                    en: "Failed to generate the sample starter PDF.",
+                    zh: "生成示例入门 PDF 失败。",
+                    ja: "サンプルのスタートガイド PDF の生成に失敗しました。"
+                )
             }
         }
     }

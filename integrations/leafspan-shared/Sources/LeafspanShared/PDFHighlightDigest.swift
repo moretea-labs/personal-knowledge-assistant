@@ -21,6 +21,14 @@ public enum LeafspanStudyLanguage: String, Codable, Equatable, Sendable, CaseIte
         }
         return resolve(preferredLanguages: [locale.identifier])
     }
+
+    public func localized(en: String, zh: String, ja: String) -> String {
+        switch self {
+        case .english: return en
+        case .simplifiedChinese: return zh
+        case .japanese: return ja
+        }
+    }
 }
 
 public enum LeafspanPDFHighlightKind: String, Codable, Equatable, Sendable {

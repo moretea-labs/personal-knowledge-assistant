@@ -10,11 +10,23 @@ public enum LeafspanOPMLMindMapExport {
         case tooDeep
 
         public var errorDescription: String? {
+            localizedDescription(for: .resolve())
+        }
+
+        public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
             switch self {
             case .empty:
-                "No headings or list nodes were found."
+                language.localized(
+                    en: "No headings or list nodes were found.",
+                    zh: "未找到标题或列表节点。",
+                    ja: "見出しまたはリストノードが見つかりません。"
+                )
             case .tooDeep:
-                "This mind map is nested too deeply (maximum 64 levels)."
+                language.localized(
+                    en: "This mind map is nested too deeply (maximum 64 levels).",
+                    zh: "此思维导图层级过深（最多 64 层）。",
+                    ja: "このマインドマップは階層が深すぎます（最大 64 階層）。"
+                )
             }
         }
     }

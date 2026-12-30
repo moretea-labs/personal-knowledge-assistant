@@ -65,13 +65,47 @@ public enum LeafspanAttachmentTrashError: Error, Equatable, LocalizedError {
     case cloudPlaceholderNotDownloaded
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
-        case .outsideWorkspace: return "Attachment path is outside the workspace root."
-        case .symbolicLinkNotAllowed: return "Symbolic links cannot be moved into the attachment recycle bin."
-        case .missingSourceFile: return "The original attachment file no longer exists."
-        case .invalidTrashRecord: return "The attachment recycle bin record is invalid."
-        case .missingTrashedFile: return "The trashed attachment payload is missing."
-        case .cloudPlaceholderNotDownloaded: return "The attachment is stored in the cloud and has not finished downloading yet."
+        case .outsideWorkspace:
+            return language.localized(
+                en: "Attachment path is outside the workspace root.",
+                zh: "附件路径位于工作区根目录之外。",
+                ja: "添付ファイルのパスがワークスペースのルート外にあります。"
+            )
+        case .symbolicLinkNotAllowed:
+            return language.localized(
+                en: "Symbolic links cannot be moved into the attachment recycle bin.",
+                zh: "符号链接无法移入附件回收站。",
+                ja: "シンボリックリンクは添付ファイルのごみ箱へ移動できません。"
+            )
+        case .missingSourceFile:
+            return language.localized(
+                en: "The original attachment file no longer exists.",
+                zh: "原始附件文件已不存在。",
+                ja: "元の添付ファイルが存在しません。"
+            )
+        case .invalidTrashRecord:
+            return language.localized(
+                en: "The attachment recycle bin record is invalid.",
+                zh: "附件回收站记录无效。",
+                ja: "添付ファイルのごみ箱レコードが無効です。"
+            )
+        case .missingTrashedFile:
+            return language.localized(
+                en: "The trashed attachment payload is missing.",
+                zh: "回收站中的附件文件已缺失。",
+                ja: "ごみ箱内の添付ファイル本体が見つかりません。"
+            )
+        case .cloudPlaceholderNotDownloaded:
+            return language.localized(
+                en: "The attachment is stored in the cloud and has not finished downloading yet.",
+                zh: "该附件存储在云端，尚未下载完成。",
+                ja: "この添付ファイルはクラウドに保存されており、まだダウンロードが完了していません。"
+            )
         }
     }
 }

@@ -210,13 +210,29 @@ public enum LeafspanSafeCopyError: Error, Equatable, LocalizedError, Sendable {
     case destinationAlreadyExists(String)
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .symlinkNotAllowed(let name):
-            return "Symbolic links cannot be copied into the workspace: \(name)"
+            return language.localized(
+                en: "Symbolic links cannot be copied into the workspace: \(name)",
+                zh: "无法将符号链接复制到工作区：\(name)",
+                ja: "シンボリックリンクをワークスペースにコピーできません：\(name)"
+            )
         case .cloudPlaceholderNotDownloaded:
-            return "This file is stored in iCloud and has not finished downloading."
+            return language.localized(
+                en: "This file is stored in iCloud and has not finished downloading.",
+                zh: "此文件存储在 iCloud 中，尚未下载完成。",
+                ja: "このファイルは iCloud に保存されており、まだダウンロードが完了していません。"
+            )
         case .destinationAlreadyExists(let name):
-            return "A file named '\(name)' already exists at the destination."
+            return language.localized(
+                en: "A file named '\(name)' already exists at the destination.",
+                zh: "目标位置已存在名为“\(name)”的文件。",
+                ja: "保存先に「\(name)」というファイルがすでに存在します。"
+            )
         }
     }
 }

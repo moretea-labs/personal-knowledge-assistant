@@ -12,15 +12,35 @@ public enum LeafspanOPMLMindMapImport {
         case tooDeep
 
         public var errorDescription: String? {
+            localizedDescription(for: .resolve())
+        }
+
+        public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
             switch self {
             case .empty:
-                "No outline nodes were found."
+                language.localized(
+                    en: "No outline nodes were found.",
+                    zh: "未找到大纲节点。",
+                    ja: "アウトラインノードが見つかりません。"
+                )
             case .invalid:
-                "This is not a valid OPML mind map."
+                language.localized(
+                    en: "This is not a valid OPML mind map.",
+                    zh: "这不是有效的 OPML 思维导图。",
+                    ja: "有効な OPML マインドマップではありません。"
+                )
             case .tooLarge:
-                "This OPML file is too large (maximum 5 MB)."
+                language.localized(
+                    en: "This OPML file is too large (maximum 5 MB).",
+                    zh: "此 OPML 文件过大（最大 5 MB）。",
+                    ja: "この OPML ファイルは大きすぎます（最大 5 MB）。"
+                )
             case .tooDeep:
-                "This mind map is nested too deeply (maximum 64 levels)."
+                language.localized(
+                    en: "This mind map is nested too deeply (maximum 64 levels).",
+                    zh: "此思维导图层级过深（最多 64 层）。",
+                    ja: "このマインドマップは階層が深すぎます（最大 64 階層）。"
+                )
             }
         }
     }

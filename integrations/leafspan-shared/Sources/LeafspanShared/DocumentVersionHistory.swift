@@ -102,21 +102,53 @@ public enum LeafspanDocumentVersionHistoryError: LocalizedError, Equatable, Send
     case unreadableVersion
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .outsideWorkspace:
-            return "Document path is outside the workspace folder."
+            return language.localized(
+                en: "Document path is outside the workspace folder.",
+                zh: "文档路径超出了当前工作区文件夹。",
+                ja: "ドキュメントのパスがワークスペースフォルダ外にあります。"
+            )
         case .symbolicLinkNotAllowed:
-            return "Symbolic links are not supported for version history."
+            return language.localized(
+                en: "Symbolic links are not supported for version history.",
+                zh: "版本历史不支持符号链接。",
+                ja: "バージョン履歴ではシンボリックリンクに対応していません。"
+            )
         case .missingSourceFile:
-            return "The document no longer exists on disk."
+            return language.localized(
+                en: "The document no longer exists on disk.",
+                zh: "该文档已不存在于磁盘上。",
+                ja: "このドキュメントはディスク上に見つかりません。"
+            )
         case .cloudPlaceholderNotDownloaded:
-            return "This file is stored in the cloud and has not been downloaded yet."
+            return language.localized(
+                en: "This file is stored in the cloud and has not been downloaded yet.",
+                zh: "此文件存储在云端，尚未下载到本地。",
+                ja: "このファイルはクラウドに保存されており、まだダウンロードされていません。"
+            )
         case .snapshotNotFound:
-            return "The selected version snapshot could not be found."
+            return language.localized(
+                en: "The selected version snapshot could not be found.",
+                zh: "未找到所选的版本快照。",
+                ja: "選択したバージョンのスナップショットが見つかりません。"
+            )
         case .deleteNotAllowedForSource:
-            return "Only local snapshots can be deleted from Version History."
+            return language.localized(
+                en: "Only local snapshots can be deleted from Version History.",
+                zh: "版本历史中仅支持删除本地快照。",
+                ja: "バージョン履歴から削除できるのはローカルのスナップショットのみです。"
+            )
         case .unreadableVersion:
-            return "The selected version could not be read."
+            return language.localized(
+                en: "The selected version could not be read.",
+                zh: "无法读取所选版本的内容。",
+                ja: "選択したバージョンを読み込めませんでした。"
+            )
         }
     }
 }

@@ -5,11 +5,23 @@ public enum LeafspanFrontmatterTagError: Error, Equatable, LocalizedError, Senda
     case symbolicLinkNotAllowed
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .evictedPlaceholder:
-            return "File is an evicted iCloud placeholder and cannot be modified until downloaded."
+            return language.localized(
+                en: "File is an evicted iCloud placeholder and cannot be modified until downloaded.",
+                zh: "该文件尚未从 iCloud 下载到本地，下载完成后才可修改。",
+                ja: "このファイルは iCloud からダウンロードされていないため、ダウンロード完了まで編集できません。"
+            )
         case .symbolicLinkNotAllowed:
-            return "Symbolic link targets cannot be modified."
+            return language.localized(
+                en: "Symbolic link targets cannot be modified.",
+                zh: "不支持修改符号链接目标文件。",
+                ja: "シンボリックリンク先は変更できません。"
+            )
         }
     }
 }

@@ -441,9 +441,17 @@ public enum LeafspanShortNoteStoreError: Error, Equatable, LocalizedError, Senda
     case noReadableNotes
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .noReadableNotes:
-            return "None of the selected short notes could be read."
+            return language.localized(
+                en: "None of the selected short notes could be read.",
+                zh: "所选短笔记均无法读取。",
+                ja: "選択したショートノートを読み込めませんでした。"
+            )
         }
     }
 }

@@ -63,11 +63,23 @@ public enum LeafspanTextEncodingError: Error, Equatable, LocalizedError, Sendabl
     case unsupportedEncoding
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .binaryDataDetected:
-            return "Binary data detected; cannot decode as text."
+            return language.localized(
+                en: "Binary data detected; cannot decode as text.",
+                zh: "检测到二进制数据，无法按文本解码。",
+                ja: "バイナリデータが検出されたため、テキストとしてデコードできません。"
+            )
         case .unsupportedEncoding:
-            return "Text encoding is not valid UTF-8 or UTF-16."
+            return language.localized(
+                en: "Text encoding is not valid UTF-8 or UTF-16.",
+                zh: "文本编码不是有效的 UTF-8 或 UTF-16。",
+                ja: "テキストのエンコーディングが有効な UTF-8 または UTF-16 ではありません。"
+            )
         }
     }
 }

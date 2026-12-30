@@ -15,19 +15,47 @@ public enum LeafspanXMindImport {
         case failedToRead
 
         public var errorDescription: String? {
+            localizedDescription(for: .resolve())
+        }
+
+        public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
             switch self {
             case .unsupported:
-                "This is not an XMind archive with a supported content.json or content.xml."
+                language.localized(
+                    en: "This is not an XMind archive with a supported content.json or content.xml.",
+                    zh: "这不是包含受支持 content.json 或 content.xml 的 XMind 压缩包。",
+                    ja: "対応する content.json または content.xml を含む XMind アーカイブではありません。"
+                )
             case .malformed:
-                "This XMind document has no readable topic hierarchy."
+                language.localized(
+                    en: "This XMind document has no readable topic hierarchy.",
+                    zh: "此 XMind 文档没有可读的主题层级。",
+                    ja: "この XMind ドキュメントには読み取り可能なトピック階層がありません。"
+                )
             case .missingEntry:
-                "The requested entry is missing from this XMind archive."
+                language.localized(
+                    en: "The requested entry is missing from this XMind archive.",
+                    zh: "此 XMind 压缩包缺少所需条目。",
+                    ja: "この XMind アーカイブに必要なエントリがありません。"
+                )
             case .tooLarge:
-                "The XMind archive or its topic data exceeds the safe import limit."
+                language.localized(
+                    en: "The XMind archive or its topic data exceeds the safe import limit.",
+                    zh: "此 XMind 压缩包或其主题数据超出安全导入上限。",
+                    ja: "この XMind アーカイブまたはトピックデータが安全な読み込み上限を超えています。"
+                )
             case .tooDeep:
-                "This XMind map is nested too deeply (maximum 64 levels)."
+                language.localized(
+                    en: "This XMind map is nested too deeply (maximum 64 levels).",
+                    zh: "此 XMind 导图层级过深（最多 64 层）。",
+                    ja: "この XMind マップは階層が深すぎます（最大 64 階層）。"
+                )
             case .failedToRead:
-                "The XMind archive could not be read. Try exporting it as OPML from XMind."
+                language.localized(
+                    en: "The XMind archive could not be read. Try exporting it as OPML from XMind.",
+                    zh: "无法读取此 XMind 压缩包。请尝试从 XMind 导出为 OPML 后再导入。",
+                    ja: "この XMind アーカイブを読み込めませんでした。XMind から OPML 形式で書き出して再度お試しください。"
+                )
             }
         }
     }

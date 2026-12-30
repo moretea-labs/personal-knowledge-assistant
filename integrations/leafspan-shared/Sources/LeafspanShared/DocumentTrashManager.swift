@@ -120,21 +120,53 @@ public enum LeafspanDocumentTrashError: Error, Equatable, LocalizedError {
     case cloudPlaceholderNotDownloaded
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .outsideWorkspace:
-            return "Item path is outside the workspace root."
+            return language.localized(
+                en: "Item path is outside the workspace root.",
+                zh: "项目路径超出了当前工作区根目录。",
+                ja: "アイテムのパスがワークスペースのルート外にあります。"
+            )
         case .symbolicLinkNotAllowed:
-            return "Symbolic links cannot be moved into Recently Deleted."
+            return language.localized(
+                en: "Symbolic links cannot be moved into Recently Deleted.",
+                zh: "不支持将符号链接移至“最近删除”。",
+                ja: "シンボリックリンクは「最近削除した項目」へ移動できません。"
+            )
         case .missingSourceItem:
-            return "The original item no longer exists."
+            return language.localized(
+                en: "The original item no longer exists.",
+                zh: "原项目已不存在。",
+                ja: "元のアイテムが見つかりません。"
+            )
         case .protectedPath:
-            return "This system path cannot be moved into Recently Deleted."
+            return language.localized(
+                en: "This system path cannot be moved into Recently Deleted.",
+                zh: "此系统路径不能移至“最近删除”。",
+                ja: "このシステムパスは「最近削除した項目」へ移動できません。"
+            )
         case .invalidTrashRecord:
-            return "The Recently Deleted record is invalid."
+            return language.localized(
+                en: "The Recently Deleted record is invalid.",
+                zh: "“最近删除”记录无效。",
+                ja: "「最近削除した項目」の記録が無効です。"
+            )
         case .missingTrashedItem:
-            return "The deleted item payload is missing."
+            return language.localized(
+                en: "The deleted item payload is missing.",
+                zh: "已删除项目的原始数据缺失。",
+                ja: "削除されたアイテムのデータが見つかりません。"
+            )
         case .cloudPlaceholderNotDownloaded:
-            return "This item is stored in the cloud and has not finished downloading yet."
+            return language.localized(
+                en: "This item is stored in the cloud and has not finished downloading yet.",
+                zh: "此项目存储在云端且尚未下载完成。",
+                ja: "このアイテムはクラウドに保存されており、ダウンロードがまだ完了していません。"
+            )
         }
     }
 }

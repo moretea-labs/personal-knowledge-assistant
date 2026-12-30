@@ -395,11 +395,23 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
         case outsideWorkspace(String)
 
         public var errorDescription: String? {
+            localizedDescription(for: .resolve())
+        }
+
+        public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
             switch self {
             case .invalidTarget(let target):
-                return "Cannot create a Markdown note from link target \"\(target)\"."
+                return language.localized(
+                    en: "Cannot create a Markdown note from link target \"\(target)\".",
+                    zh: "无法根据链接目标“\(target)”创建 Markdown 笔记。",
+                    ja: "リンク先「\(target)」から Markdown ノートを作成できません。"
+                )
             case .outsideWorkspace(let target):
-                return "Link target \"\(target)\" resolves outside the active workspace."
+                return language.localized(
+                    en: "Link target \"\(target)\" resolves outside the active workspace.",
+                    zh: "链接目标“\(target)”超出了当前工作区范围。",
+                    ja: "リンク先「\(target)」は現在のワークスペース外を指しています。"
+                )
             }
         }
     }

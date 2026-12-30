@@ -45,13 +45,29 @@ public enum LeafspanTemplateError: Error, LocalizedError, Equatable, Sendable {
     case invalidDestination
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .outsideWorkspace:
-            return "Template or target directory is outside the active workspace."
+            return language.localized(
+                en: "Template or target directory is outside the active workspace.",
+                zh: "模板或目标目录位于当前工作区之外。",
+                ja: "テンプレートまたは保存先フォルダが現在のワークスペース外にあります。"
+            )
         case .unreadableTemplate:
-            return "Could not read template file."
+            return language.localized(
+                en: "Could not read template file.",
+                zh: "无法读取模板文件。",
+                ja: "テンプレートファイルを読み取れませんでした。"
+            )
         case .invalidDestination:
-            return "Could not create note from template at the destination."
+            return language.localized(
+                en: "Could not create note from template at the destination.",
+                zh: "无法在目标位置从模板创建笔记。",
+                ja: "指定された場所にテンプレートからノートを作成できませんでした。"
+            )
         }
     }
 }
