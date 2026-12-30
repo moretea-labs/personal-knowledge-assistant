@@ -420,14 +420,67 @@ enum IPadPDFDocumentHelpers {
     }
 }
 
-extension IPadPDFDocumentHelpers {
+enum IPadPDFLoadFailureState: Equatable {
+    case generic
+    case cloudEvicted
+}
+
+enum IPadPDFLoadHelper {
     struct LoadedDocumentResult {
         let document: PDFDocument?
         let studyNoteURL: URL?
         let outlines: [IPadPDFOutlineItem]
         let highlights: [IPadPDFHighlightItem]
+        let failureState: IPadPDFLoadFailureState?
     }
 
+    static func loadDocumentAndMetadata(
+        url targetURL: URL,
+        workspaceRoot: URL?,
+        storedStudyNotePath: String?
+    ) -> LoadedDocumentResult {
+        let resolvedNote = IPadPDFDocumentHelpers.resolveStudyNoteURL(
+            for: targetURL,
+            storedStudyNotePath: storedStudyNotePath
+        )
+        let pdf = IPadPDFDocumentMemoryCache.shared.load(url: targetURL)
+        guard let pdf, pdf.pageCount > 0 else {
+            let isCloudEvicted = IPadCoordinatedFileReader.isEvictedPlaceholder(at: targetURL)
+            return LoadedDocumentResult(
+                document: nil,
+                studyNoteURL: resolvedNote,
+                outlines: [],
+                highlights: [],
+                failureState: isCloudEvicted ? .cloudEvicted : .generic
+            )
+        }
+        guard !pdf.isLocked else {
+            return LoadedDocumentResult(
+                document: pdf,
+                studyNoteURL: resolvedNote,
+                outlines: [],
+                highlights: [],
+                failureState: nil
+            )
+        }
+        let sidecarRecords = LeafspanPDFAnnotationInterop.loadSidecarRecords(
+            for: targetURL,
+            in: workspaceRoot
+        )
+        LeafspanPDFAnnotationInterop.applySidecarRecords(sidecarRecords, to: pdf)
+        let outlines = IPadPDFOutlineItem.extract(from: pdf)
+        let highlights = IPadPDFHighlightItem.extract(from: pdf)
+        return LoadedDocumentResult(
+            document: pdf,
+            studyNoteURL: resolvedNote,
+            outlines: outlines,
+            highlights: highlights,
+            failureState: nil
+        )
+    }
+}
+
+extension IPadPDFDocumentHelpers {
     struct StudyNoteSyncResult: Equatable {
         let studyNoteURL: URL?
         let shouldShowStudyNote: Bool
@@ -518,27 +571,6 @@ extension IPadPDFDocumentHelpers {
             return StudyNoteSyncResult(studyNoteURL: resolvedStudyNote, shouldShowStudyNote: false)
         }
         return StudyNoteSyncResult(studyNoteURL: resolvedStudyNote, shouldShowStudyNote: true)
-    }
-
-    static func loadDocumentAndMetadata(
-        url targetURL: URL,
-        workspaceRoot: URL?,
-        storedStudyNotePath: String?
-    ) -> LoadedDocumentResult {
-        let resolvedNote = resolveStudyNoteURL(for: targetURL, storedStudyNotePath: storedStudyNotePath)
-        let pdf = IPadPDFDocumentMemoryCache.shared.load(url: targetURL)
-        guard let pdf, pdf.pageCount > 0 else {
-            return LoadedDocumentResult(document: nil, studyNoteURL: resolvedNote, outlines: [], highlights: [])
-        }
-        guard !pdf.isLocked else { return LoadedDocumentResult(document: pdf, studyNoteURL: resolvedNote, outlines: [], highlights: []) }
-        let sidecarRecords = LeafspanPDFAnnotationInterop.loadSidecarRecords(
-            for: targetURL,
-            in: workspaceRoot
-        )
-        LeafspanPDFAnnotationInterop.applySidecarRecords(sidecarRecords, to: pdf)
-        let outlines = IPadPDFOutlineItem.extract(from: pdf)
-        let highlights = IPadPDFHighlightItem.extract(from: pdf)
-        return LoadedDocumentResult(document: pdf, studyNoteURL: resolvedNote, outlines: outlines, highlights: highlights)
     }
 
     static func search(in doc: PDFDocument, query trimmed: String) -> [IPadPDFSearchHit] {

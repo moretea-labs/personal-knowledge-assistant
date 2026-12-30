@@ -4107,7 +4107,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
         XCTAssertTrue(wrote)
 
-        let loadedResult = IPadPDFDocumentHelpers.loadDocumentAndMetadata(
+        let loadedResult = IPadPDFLoadHelper.loadDocumentAndMetadata(
             url: lockedURL,
             workspaceRoot: tempWorkspace,
             storedStudyNotePath: nil

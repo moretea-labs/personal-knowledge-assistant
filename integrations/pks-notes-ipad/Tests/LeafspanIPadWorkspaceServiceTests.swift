@@ -723,4 +723,62 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertFalse(IPadCloudConflictActionPolicy.canStartAction(isContentProtected: false, isResolving: true, isDownloading: false))
         XCTAssertFalse(IPadCloudConflictActionPolicy.canStartAction(isContentProtected: false, isResolving: false, isDownloading: true))
     }
+
+    func testCloudBadgeInteractionPolicyRespectsSelectionAndRetryability() {
+        XCTAssertTrue(IPadCloudBadgeInteractionPolicy.shouldAllowRetryTap(canRetry: true, allowsRetryTap: true))
+        XCTAssertFalse(IPadCloudBadgeInteractionPolicy.shouldAllowRetryTap(canRetry: true, allowsRetryTap: false))
+        XCTAssertFalse(IPadCloudBadgeInteractionPolicy.shouldAllowRetryTap(canRetry: false, allowsRetryTap: true))
+        XCTAssertFalse(IPadCloudBadgeInteractionPolicy.shouldAllowRetryTap(canRetry: false, allowsRetryTap: false))
+    }
+
+    func testPDFLoadFailurePolicyAndEvictedPlaceholderDetection() throws {
+        let generic = IPadPDFLoadFailurePolicy.resolve(isCloudEvicted: false, trackerState: nil)
+        XCTAssertEqual(generic.title, String(localized: "Unable to Open Document"))
+        XCTAssertEqual(generic.symbolName, "exclamationmark.triangle")
+        XCTAssertNil(generic.description)
+        XCTAssertFalse(generic.isDownloading)
+        XCTAssertFalse(generic.showsDownloadButton)
+        XCTAssertEqual(generic.refreshButtonTitle, String(localized: "Refresh"))
+
+        let evicted = IPadPDFLoadFailurePolicy.resolve(isCloudEvicted: true, trackerState: nil)
+        XCTAssertEqual(evicted.title, String(localized: "File Not Downloaded"))
+        XCTAssertEqual(evicted.symbolName, "icloud.and.arrow.down")
+        XCTAssertEqual(evicted.description, String(localized: "This file is stored in iCloud and has not finished downloading."))
+        XCTAssertFalse(evicted.isDownloading)
+        XCTAssertTrue(evicted.showsDownloadButton)
+        XCTAssertEqual(evicted.refreshButtonTitle, String(localized: "Retry"))
+
+        let downloading = IPadPDFLoadFailurePolicy.resolve(isCloudEvicted: true, trackerState: .downloading)
+        XCTAssertTrue(downloading.isDownloading)
+        XCTAssertFalse(downloading.showsDownloadButton)
+        XCTAssertEqual(downloading.description, String(localized: "Downloading from iCloud…"))
+
+        let failed = IPadPDFLoadFailurePolicy.resolve(isCloudEvicted: false, trackerState: .failed(message: "Network offline"))
+        XCTAssertEqual(failed.title, String(localized: "File Not Downloaded"))
+        XCTAssertEqual(failed.description, "Network offline")
+        XCTAssertFalse(failed.isDownloading)
+        XCTAssertTrue(failed.showsDownloadButton)
+
+        let root = try makeTempWorkspace()
+        let logicalPDF = root.appendingPathComponent("Paper.pdf")
+        let evictedPlaceholder = root.appendingPathComponent(".Paper.pdf.icloud")
+        try Data("bplist00".utf8).write(to: evictedPlaceholder)
+        let evictedResult = IPadPDFLoadHelper.loadDocumentAndMetadata(
+            url: logicalPDF,
+            workspaceRoot: root,
+            storedStudyNotePath: nil
+        )
+        XCTAssertNil(evictedResult.document)
+        XCTAssertEqual(evictedResult.failureState, .cloudEvicted)
+
+        let corruptPDF = root.appendingPathComponent("Corrupt.pdf")
+        try Data("not-a-pdf".utf8).write(to: corruptPDF)
+        let corruptResult = IPadPDFLoadHelper.loadDocumentAndMetadata(
+            url: corruptPDF,
+            workspaceRoot: root,
+            storedStudyNotePath: nil
+        )
+        XCTAssertNil(corruptResult.document)
+        XCTAssertEqual(corruptResult.failureState, .generic)
+    }
 }

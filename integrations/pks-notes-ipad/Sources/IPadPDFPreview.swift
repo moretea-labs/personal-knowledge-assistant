@@ -33,7 +33,7 @@ struct PDFFilePreview: View {
     @State private var currentPage = 1
     @State private var isCompactHUDVisible = false
     @State private var pagePersistTask: Task<Void, Never>?
-    @State private var loadFailed = false
+    @State private var loadFailureState: IPadPDFLoadFailureState? = nil
     @State private var suppressDisappearSave = false
     @State private var pdfReloadToken = 0
     @State private var copiedReference = false
@@ -199,7 +199,7 @@ struct PDFFilePreview: View {
                 jumpNavigationToken = 0
                 appliedNavigationToken = 0
             }
-            loadFailed = false
+            loadFailureState = nil
             showsStudyNote = false
             studyPane = .primary
             pendingPageReference = nil
@@ -208,7 +208,7 @@ struct PDFFilePreview: View {
             await IPadPDFPendingFlushCoordinator.shared.waitForPendingFlushes(at: targetURL)
             guard !Task.isCancelled else { return }
             let loadedResult = await Task.detached(priority: .userInitiated) {
-                IPadPDFDocumentHelpers.loadDocumentAndMetadata(
+                IPadPDFLoadHelper.loadDocumentAndMetadata(
                     url: targetURL,
                     workspaceRoot: workspaceRoot,
                     storedStudyNotePath: storedPath
@@ -235,7 +235,7 @@ struct PDFFilePreview: View {
                 pdfOutlineItems = []
                 pdfBookmarks = []
                 annotations.reset(highlights: [])
-                loadFailed = true
+                loadFailureState = loadedResult.failureState ?? .generic
             }
         }
         .onChange(of: initialPage) { _, newPage in
@@ -379,7 +379,8 @@ struct PDFFilePreview: View {
             workspaceRoot: workspaceRoot,
             document: document,
             loadedDocumentURL: loadedDocumentURL,
-            loadFailed: loadFailed,
+            loadFailed: loadFailureState != nil,
+            loadFailedIsCloudEvicted: loadFailureState == .cloudEvicted,
             pendingNavigation: pendingNavigation,
             onConsumeNavigation: onConsumeNavigation,
             pdfReloadToken: pdfReloadToken,
@@ -824,11 +825,7 @@ struct PDFFilePreview: View {
         let index = min(max(0, currentPage - 1), max(0, doc.pageCount - 1))
         guard let page = doc.page(at: index) else { return }
         editingPDFNoteText = ""
-        editingPDFNoteTarget = IPadPDFNoteDraft(
-            page: page,
-            existingAnnotation: nil,
-            excerpt: nil
-        )
+        editingPDFNoteTarget = IPadPDFNoteDraft(page: page, existingAnnotation: nil, excerpt: nil)
     }
 
     private func schedulePagePersistence(for newPage: Int) {

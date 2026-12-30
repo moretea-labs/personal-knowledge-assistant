@@ -8,6 +8,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
     let document: PDFDocument?
     let loadedDocumentURL: URL?
     let loadFailed: Bool
+    let loadFailedIsCloudEvicted: Bool
     let pendingNavigation: IPadPendingPDFNavigation?
     let onConsumeNavigation: ((UInt64) -> Void)?
     let pdfReloadToken: Int
@@ -430,7 +431,11 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                 )
             )
         } else if loadFailed {
-            IPadPDFLoadFailureView(onRefresh: onRetryLoad)
+            IPadPDFLoadFailureView(
+                url: url,
+                isCloudEvicted: loadFailedIsCloudEvicted,
+                onRefresh: onRetryLoad
+            )
         } else {
             ProgressView().controlSize(.large)
         }

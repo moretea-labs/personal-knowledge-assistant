@@ -603,21 +603,95 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
     }
 }
 
+enum IPadPDFLoadFailurePolicy {
+    struct Presentation: Equatable {
+        let title: String
+        let symbolName: String
+        let description: String?
+        let isDownloading: Bool
+        let showsDownloadButton: Bool
+        let refreshButtonTitle: String
+    }
+
+    static func resolve(
+        isCloudEvicted: Bool,
+        trackerState: IPadCloudDownloadTracker.ItemState?
+    ) -> Presentation {
+        let isDownloading = trackerState == .downloading
+        let isCloudUnavailable = isCloudEvicted || trackerState != nil
+        let description: String?
+        if isDownloading {
+            description = String(localized: "Downloading from iCloud…")
+        } else if case .failed(let message) = trackerState, !message.isEmpty {
+            description = message
+        } else if isCloudEvicted {
+            description = String(localized: "This file is stored in iCloud and has not finished downloading.")
+        } else {
+            description = nil
+        }
+        return Presentation(
+            title: isCloudUnavailable
+                ? String(localized: "File Not Downloaded")
+                : String(localized: "Unable to Open Document"),
+            symbolName: isCloudUnavailable ? "icloud.and.arrow.down" : "exclamationmark.triangle",
+            description: description,
+            isDownloading: isDownloading,
+            showsDownloadButton: isCloudUnavailable && !isDownloading,
+            refreshButtonTitle: isCloudUnavailable
+                ? String(localized: "Retry")
+                : String(localized: "Refresh")
+        )
+    }
+}
+
 struct IPadPDFLoadFailureView: View {
+    let url: URL
+    var isCloudEvicted: Bool = false
     let onRefresh: () -> Void
 
+    @ObservedObject private var downloadTracker = IPadCloudDownloadTracker.shared
+
     var body: some View {
+        let presentation = IPadPDFLoadFailurePolicy.resolve(
+            isCloudEvicted: isCloudEvicted,
+            trackerState: downloadTracker.state(for: url)
+        )
         ContentUnavailableView {
-            Label(
-                String(localized: "Unable to Open Document"),
-                systemImage: "exclamationmark.triangle"
-            )
+            Label(presentation.title, systemImage: presentation.symbolName)
         } description: {
-            EmptyView()
+            if let description = presentation.description {
+                Text(description)
+            }
         } actions: {
-            Button(String(localized: "Refresh"), action: onRefresh)
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("leafspan.pdf.error.refresh")
+            if presentation.isDownloading {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Button(presentation.refreshButtonTitle, action: onRefresh)
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("leafspan.pdf.error.refresh")
+                }
+            } else if presentation.showsDownloadButton {
+                HStack(spacing: 10) {
+                    Button(String(localized: "Download")) {
+                        IPadCloudDownloadActions.triggerDownload(for: url) { result in
+                            if result.firstErrorMessage == nil {
+                                onRefresh()
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("leafspan.pdf.error.download")
+
+                    Button(presentation.refreshButtonTitle, action: onRefresh)
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("leafspan.pdf.error.refresh")
+                }
+            } else {
+                Button(presentation.refreshButtonTitle, action: onRefresh)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("leafspan.pdf.error.refresh")
+            }
         }
     }
 }

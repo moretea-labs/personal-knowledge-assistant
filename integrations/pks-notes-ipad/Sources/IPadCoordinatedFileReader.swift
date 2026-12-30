@@ -372,9 +372,16 @@ enum IPadCloudDownloadActions {
     }
 }
 
+enum IPadCloudBadgeInteractionPolicy {
+    static func shouldAllowRetryTap(canRetry: Bool, allowsRetryTap: Bool) -> Bool {
+        canRetry && allowsRetryTap
+    }
+}
+
 struct IPadCloudStatusBadge: View {
     let url: URL
     var showsPillBackground: Bool = false
+    var allowsRetryTap: Bool = true
     @ObservedObject private var downloadTracker = IPadCloudDownloadTracker.shared
     @State private var status: LeafspanCloudFileStatus = .local
     @State private var presenter: LeafspanDocumentFilePresenter?
@@ -402,6 +409,7 @@ struct IPadCloudStatusBadge: View {
                     spinner
                         .padding(5)
                         .background(.ultraThinMaterial, in: Circle())
+                        .padding(8)
                 } else {
                     spinner
                 }
@@ -410,26 +418,37 @@ struct IPadCloudStatusBadge: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(badge.color)
                     .accessibilityLabel(badge.label)
-                let content = Group {
+                let visualBadge = Group {
                     if showsPillBackground {
                         icon
                             .padding(5)
                             .background(.ultraThinMaterial, in: Circle())
+                            .padding(8)
                     } else {
                         icon
                     }
                 }
-                if badge.canRetry {
+                if IPadCloudBadgeInteractionPolicy.shouldAllowRetryTap(
+                    canRetry: badge.canRetry,
+                    allowsRetryTap: allowsRetryTap
+                ) {
                     Button {
                         downloadTracker.triggerDownload(for: url)
                     } label: {
-                        content
+                        visualBadge
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                alignment: showsPillBackground ? .topLeading : .center
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint(String(localized: "Tap to download or retry"))
                     .accessibilityIdentifier("leafspan.cloud.badge.retry")
                 } else {
-                    content
+                    visualBadge
+                        .allowsHitTesting(false)
                 }
             }
         }

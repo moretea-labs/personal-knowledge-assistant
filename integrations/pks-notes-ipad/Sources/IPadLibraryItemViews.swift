@@ -235,10 +235,6 @@ struct IPadLibraryShelfCard<MenuContent: View>: View {
                     isLocked: item.kind.opensInsideLeafspan && appLock.isNoteLocked(item.url),
                     badgeLabel: IPadLibraryFormatters.kindBadgeLabel(for: item.kind)
                 )
-                .overlay(alignment: .topLeading) {
-                    IPadCloudStatusBadge(url: item.url, showsPillBackground: true)
-                        .padding(8)
-                }
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -269,6 +265,13 @@ struct IPadLibraryShelfCard<MenuContent: View>: View {
         }
         .buttonStyle(IPadShelfCardButtonStyle())
         .hoverEffect(.lift)
+        .overlay(alignment: .topLeading) {
+            IPadCloudStatusBadge(
+                url: item.url,
+                showsPillBackground: true,
+                allowsRetryTap: !isSelecting
+            )
+        }
         .accessibilityIdentifier("leafspan.library.card.\(item.url.lastPathComponent)")
         .draggable(item.url)
         .contextMenu { contextMenuContent() }
