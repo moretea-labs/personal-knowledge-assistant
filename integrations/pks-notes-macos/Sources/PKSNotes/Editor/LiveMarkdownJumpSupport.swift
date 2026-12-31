@@ -191,14 +191,11 @@ enum LiveMarkdownCoordinatorSupport {
         )
     }
 
-    static func applyTypingAttributes(
-        to textView: LiveMarkdownNSTextView,
-        storage: NSTextStorage,
-        savedSelection: NSRange,
+    static func baseTypingAttributes(
         theme: NotesTheme,
         fontSize: CGFloat,
         lineSpacing: CGFloat
-    ) {
+    ) -> [NSAttributedString.Key: Any] {
         let fallbackFont = LiveMarkdownFontCache.font(
             size: fontSize,
             design: nsDesign(theme.typography.design),
@@ -209,19 +206,45 @@ enum LiveMarkdownCoordinatorSupport {
         let baseParagraph = NSMutableParagraphStyle()
         baseParagraph.lineSpacing = lineSpacing
         baseParagraph.paragraphSpacing = max(4, max(lineSpacing * 0.65, (fontSize * CGFloat(theme.typography.paragraphSpacing) * 0.35).rounded()))
-        var resolvedTyping: [NSAttributedString.Key: Any] = [
+        var attributes: [NSAttributedString.Key: Any] = [
             .font: fallbackFont,
             .foregroundColor: NSColor(theme.ink),
-            .paragraphStyle: baseParagraph
+            .paragraphStyle: baseParagraph,
+            .strikethroughStyle: 0,
+            .underlineStyle: 0
         ]
+        if theme.bodyLetterSpacing != 0 {
+            attributes[.kern] = CGFloat(theme.bodyLetterSpacing) * fontSize
+        }
+        return attributes
+    }
+
+    static func applyTypingAttributes(
+        to textView: LiveMarkdownNSTextView,
+        storage: NSTextStorage,
+        savedSelection: NSRange,
+        theme: NotesTheme,
+        fontSize: CGFloat,
+        lineSpacing: CGFloat
+    ) {
+        var resolvedTyping = baseTypingAttributes(theme: theme, fontSize: fontSize, lineSpacing: lineSpacing)
         if storage.length > 0 {
-            let sampleIndex = savedSelection.location > 0 ? min(savedSelection.location - 1, storage.length - 1) : 0
-            let attrs = storage.attributes(at: sampleIndex, effectiveRange: nil)
-            if let sampledFont = attrs[.font] as? NSFont, sampledFont.pointSize >= 1.0 { resolvedTyping[.font] = sampledFont }
-            if let sampledColor = attrs[.foregroundColor] as? NSColor, sampledColor != .clear { resolvedTyping[.foregroundColor] = sampledColor }
-            if let sampledParagraph = attrs[.paragraphStyle] as? NSParagraphStyle,
-               sampledParagraph.maximumLineHeight == 0 || sampledParagraph.maximumLineHeight >= 1.0 {
-                resolvedTyping[.paragraphStyle] = sampledParagraph
+            let ns = storage.string as NSString
+            let clampedLoc = min(max(0, savedSelection.location), ns.length)
+            let prevChar = clampedLoc > 0 ? ns.character(at: clampedLoc - 1) : 0
+            let isAtLineStart = clampedLoc == 0 || prevChar == 10 || prevChar == 13
+            if !isAtLineStart {
+                let sampleIndex = clampedLoc - 1
+                let attrs = storage.attributes(at: sampleIndex, effectiveRange: nil)
+                if let sampledFont = attrs[.font] as? NSFont, sampledFont.pointSize >= 1.0 { resolvedTyping[.font] = sampledFont }
+                if let sampledColor = attrs[.foregroundColor] as? NSColor, sampledColor != .clear { resolvedTyping[.foregroundColor] = sampledColor }
+                if let sampledParagraph = attrs[.paragraphStyle] as? NSParagraphStyle,
+                   sampledParagraph.maximumLineHeight == 0 || sampledParagraph.maximumLineHeight >= 1.0 {
+                    resolvedTyping[.paragraphStyle] = sampledParagraph
+                }
+                if let sampledKern = attrs[.kern] {
+                    resolvedTyping[.kern] = sampledKern
+                }
             }
         }
         textView.typingAttributes = resolvedTyping
