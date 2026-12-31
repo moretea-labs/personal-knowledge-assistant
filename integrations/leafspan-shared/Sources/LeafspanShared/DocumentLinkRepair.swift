@@ -364,17 +364,17 @@ public enum LeafspanDocumentLinkRepair: Sendable {
             throw Failure.unreadableDocument(validatedURL.lastPathComponent)
         }
 
-        let decodedText: String
+        let decoded: LeafspanDecodedText
         switch LeafspanTextEncodingPolicy.decode(data) {
-        case .success(let decoded):
-            decodedText = decoded.textNormalizedLF
+        case .success(let value):
+            decoded = value
         case .failure:
             throw Failure.unreadableDocument(validatedURL.lastPathComponent)
         }
 
         let sourceRel = LeafspanDocumentLinkGraphLayout.relativePath(of: validatedURL, in: canonicalRoot)
         guard let result = retargetLink(
-            in: decodedText,
+            in: decoded.textNormalizedLF,
             matchingRawTarget: rawTarget,
             toRelativePath: targetRelativePath,
             sourceRelativePath: sourceRel,
@@ -384,8 +384,13 @@ public enum LeafspanDocumentLinkRepair: Sendable {
             return nil
         }
 
+        let outputData = LeafspanTextEncodingPolicy.encode(
+            result.markdown,
+            preservingLineEnding: decoded.originalLineEnding,
+            encoding: decoded.encoding
+        )
         try LeafspanCoordinatedFileIO.coordinatedWrite(
-            Data(result.markdown.utf8),
+            outputData,
             to: validatedURL,
             fileManager: fileManager
         )

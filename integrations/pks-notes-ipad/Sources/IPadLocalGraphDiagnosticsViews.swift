@@ -277,8 +277,15 @@ struct IPadLocalGraphRelinkPicker: View {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .frame(
+                            minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Cancel"))
+                .accessibilityIdentifier("leafspan.localGraph.relinkCancel")
             }
             ForEach(candidateDocuments, id: \.relativePath) { doc in
                 Button {

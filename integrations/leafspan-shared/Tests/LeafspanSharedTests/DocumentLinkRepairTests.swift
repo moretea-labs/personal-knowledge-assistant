@@ -177,4 +177,67 @@ final class DocumentLinkRepairTests: XCTestCase {
             )
         )
     }
+
+    func testRewriteLinkInFilePreservesUTF8BOMCRLFAndUTF16Encoding() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        _ = try write("# Target\n", to: "Folder/Target.md", in: root)
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+
+        let bomCRLFURL = root.appendingPathComponent("BOM_CRLF.md")
+        let bomCRLFData = LeafspanTextEncodingPolicy.encode(
+            "# Header\n\nSee [[Missing]].\n",
+            preservingLineEnding: .crlf,
+            encoding: .utf8BOM
+        )
+        try bomCRLFData.write(to: bomCRLFURL)
+
+        let bomRewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+            at: bomCRLFURL,
+            workspaceRoot: root,
+            matchingRawTarget: "Missing",
+            toRelativePath: "Folder/Target.md",
+            index: index
+        )
+        XCTAssertEqual(bomRewritten?.replacementCount, 1)
+        let updatedBOMData = try Data(contentsOf: bomCRLFURL)
+        XCTAssertTrue(updatedBOMData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let decodedBOM = try LeafspanTextEncodingPolicy.decode(updatedBOMData).get()
+        XCTAssertEqual(decodedBOM.encoding, .utf8BOM)
+        XCTAssertEqual(decodedBOM.originalLineEnding, .crlf)
+        XCTAssertTrue(decodedBOM.textNormalizedLF.contains("See [[Target]]."))
+
+        let utf16URL = root.appendingPathComponent("UTF16.md")
+        let utf16Data = LeafspanTextEncodingPolicy.encode(
+            "# UTF16\n\nSee [[Missing]].\n",
+            preservingLineEnding: .lf,
+            encoding: .utf16LittleEndian
+        )
+        try utf16Data.write(to: utf16URL)
+
+        let utf16Rewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+            at: utf16URL,
+            workspaceRoot: root,
+            matchingRawTarget: "Missing",
+            toRelativePath: "Folder/Target.md",
+            index: index
+        )
+        XCTAssertEqual(utf16Rewritten?.replacementCount, 1)
+        let updatedUTF16Data = try Data(contentsOf: utf16URL)
+        XCTAssertTrue(updatedUTF16Data.starts(with: [0xFF, 0xFE]))
+        let decodedUTF16 = try LeafspanTextEncodingPolicy.decode(updatedUTF16Data).get()
+        XCTAssertEqual(decodedUTF16.encoding, .utf16LittleEndian)
+        XCTAssertTrue(decodedUTF16.textNormalizedLF.contains("See [[Target]]."))
+
+        let noOpResult = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+            at: bomCRLFURL,
+            workspaceRoot: root,
+            matchingRawTarget: "DoesNotExist",
+            toRelativePath: "Folder/Target.md",
+            index: index
+        )
+        XCTAssertNil(noOpResult)
+        XCTAssertEqual(try Data(contentsOf: bomCRLFURL), updatedBOMData)
+    }
 }

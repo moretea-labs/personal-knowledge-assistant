@@ -85,6 +85,9 @@ struct IPadVaultLinkHealthView: View {
                 selectedTab = .orphans
             }
         }
+        .onChange(of: selectedTab) { _, _ in
+            relinkTarget = nil
+        }
         .alert(
             String(localized: "Action Failed"),
             isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
@@ -106,8 +109,15 @@ struct IPadVaultLinkHealthView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .frame(
+                            minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Cancel"))
+                .accessibilityIdentifier("leafspan.linkHealth.relinkCancel")
             }
             TextField(String(localized: "Search existing notes…"), text: $relinkQuery)
                 .textFieldStyle(.roundedBorder)
@@ -147,26 +157,46 @@ struct IPadVaultLinkHealthView: View {
     }
 
     @ViewBuilder
+    private func sourceInfoHeader(for item: LeafspanResolvedLink) -> some View {
+        let content = VStack(alignment: .leading, spacing: 2) {
+            Text(item.link.rawTarget)
+                .font(.caption.monospaced().weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text(item.sourceRelativePath)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        if let srcURL = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: item.sourceRelativePath, in: workspaceRoot) {
+            Button {
+                onSelectPath(srcURL.path)
+            } label: {
+                content
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                        alignment: .leading
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(String(localized: "Open")): \(item.sourceRelativePath)")
+        } else {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
     private var brokenTabContent: some View {
         if report.brokenLinks.isEmpty {
             emptyPlaceholder(String(localized: "No broken links"))
         } else {
             ForEach(report.brokenLinks) { item in
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.link.rawTarget)
-                            .font(.caption.monospaced().weight(.medium))
-                            .lineLimit(1)
-                        if let srcURL = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: item.sourceRelativePath, in: workspaceRoot) {
-                            Button(item.sourceRelativePath) {
-                                onSelectPath(srcURL.path)
-                            }
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .buttonStyle(.plain)
-                            .lineLimit(1)
-                        }
-                    }
+                    sourceInfoHeader(for: item)
                     Spacer(minLength: 4)
                     Button {
                         relinkTarget = item
@@ -210,21 +240,44 @@ struct IPadVaultLinkHealthView: View {
         } else {
             ForEach(report.ambiguousLinks) { item in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.link.rawTarget)
-                        .font(.caption.monospaced().weight(.medium))
-                        .lineLimit(1)
-                    Text(item.sourceRelativePath)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    sourceInfoHeader(for: item)
                     ForEach(item.ambiguousCandidates, id: \.self) { candidate in
                         HStack(spacing: 8) {
-                            Text(candidate)
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer()
+                            if let candidateURL = IPadLocalGraphIndexBuilder.containedDocumentURL(
+                                forRelativePath: candidate,
+                                in: workspaceRoot
+                            ) {
+                                Button {
+                                    onSelectPath(candidateURL.path)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "doc.text")
+                                            .font(.caption2)
+                                            .foregroundStyle(accentColor)
+                                        Text(candidate)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+                                    .frame(
+                                        maxWidth: .infinity,
+                                        minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                        alignment: .leading
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(String(localized: "Open")): \(candidate)")
+                                .accessibilityIdentifier("leafspan.linkHealth.ambiguous.\(item.link.rawTarget).\(candidate)")
+                            } else {
+                                Text(candidate)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                            }
                             Button {
                                 if let err = onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
                                     errorMessage = err
@@ -241,6 +294,7 @@ struct IPadVaultLinkHealthView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("leafspan.linkHealth.disambiguate.\(candidate)")
                         }
                     }
                 }
@@ -278,7 +332,9 @@ struct IPadVaultLinkHealthView: View {
                             Spacer()
                         }
                         .padding(10)
+                        .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
                         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
