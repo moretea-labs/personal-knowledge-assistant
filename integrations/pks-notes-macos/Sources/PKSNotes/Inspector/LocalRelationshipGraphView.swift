@@ -20,6 +20,7 @@ struct LocalRelationshipGraphView: View {
     let theme: NotesTheme
     let onOpenPath: (String) -> Void
     let onOpenLinkTarget: (String) -> Void
+    var protectedFilePaths: Set<String> = []
     var centerMarkdown: String? = nil
     var onBeginLinkRepair: ((String) -> Void)? = nil
     var onApplyActiveDraftEdit: ((String) -> Void)? = nil
@@ -68,6 +69,29 @@ struct LocalRelationshipGraphView: View {
         return "\(candidateRelativePath)#\(anchor)"
     }
 
+    nonisolated static func protectedRelativePaths(
+        for protectedFilePaths: Set<String>,
+        workspaceRoot: URL?
+    ) -> Set<String> {
+        guard let workspaceRoot, !protectedFilePaths.isEmpty else { return [] }
+        var result: Set<String> = []
+        for path in protectedFilePaths where !path.isEmpty {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            if let rel = LeafspanDocumentLinkGraphLayout.relativePath(of: url, in: workspaceRoot) {
+                result.insert(LeafspanWorkspaceIndex.normalizeRelativePath(rel))
+            }
+        }
+        return result
+    }
+
+    private var protectedRelativePaths: Set<String> {
+        Self.protectedRelativePaths(for: protectedFilePaths, workspaceRoot: root)
+    }
+
+    private var protectedSignature: String {
+        protectedFilePaths.sorted().joined(separator: "\n")
+    }
+
     private var activeCenterRelativePath: String? {
         if let focusedRelativePath { return focusedRelativePath }
         guard let root, let centerURL else { return nil }
@@ -85,7 +109,8 @@ struct LocalRelationshipGraphView: View {
             from: workspaceIndex,
             centeredAt: centerPath,
             expandedPaths: expandedPaths,
-            maxNodes: 28
+            maxNodes: 28,
+            protectedRelativePaths: protectedRelativePaths
         )
     }
 
@@ -93,21 +118,46 @@ struct LocalRelationshipGraphView: View {
         guard showLocateSearch, let workspaceIndex else { return [] }
         let trimmed = locateQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        return LeafspanDocumentLinkGraphBuilder.locateNodes(in: workspaceIndex, query: trimmed, limit: 6)
+        return LeafspanDocumentLinkGraphBuilder.locateNodes(
+            in: workspaceIndex,
+            query: trimmed,
+            limit: 6,
+            excludingRelativePaths: protectedRelativePaths
+        )
     }
 
     private var vaultHealthReport: LeafspanVaultLinkHealthReport? {
         guard let workspaceIndex else { return nil }
-        return LeafspanDocumentLinkGraphBuilder.vaultLinkHealth(from: workspaceIndex)
+        return LeafspanDocumentLinkGraphBuilder.vaultLinkHealth(
+            from: workspaceIndex,
+            protectedRelativePaths: protectedRelativePaths
+        )
     }
 
     private func applyCenterDraftOverlay(to index: LeafspanWorkspaceIndex) -> LeafspanWorkspaceIndex {
         guard let root, let centerURL, let centerMarkdown else { return index }
+        if let rel = LeafspanDocumentLinkGraphLayout.relativePath(of: centerURL, in: root),
+           protectedRelativePaths.contains(LeafspanWorkspaceIndex.normalizeRelativePath(rel)) {
+            return index
+        }
         return LeafspanDocumentLinkGraphBuilder.overlayingMarkdownDraft(
             into: index,
             workspaceRoot: root,
             fileURL: centerURL,
             markdown: centerMarkdown
+        )
+    }
+
+    private func protectedLinkRepairError(sourceRelativePath: String, targetRelativePath: String) -> String? {
+        let blocked = protectedRelativePaths
+        guard blocked.contains(sourceRelativePath)
+            || blocked.contains(LeafspanWorkspaceIndex.normalizeRelativePath(targetRelativePath)) else {
+            return nil
+        }
+        return language.localized(
+            en: "Unlock protected notes to repair links.",
+            zh: "请先解锁受保护笔记后再修复链接。",
+            ja: "リンクを修復するには保護されたノートのロックを解除してください。"
         )
     }
 
@@ -120,6 +170,9 @@ struct LocalRelationshipGraphView: View {
         guard let root else { return nil }
         let capturedRoot = root.standardizedFileURL
         let normalizedSource = LeafspanWorkspaceIndex.normalizeRelativePath(sourceRelativePath)
+        if let blockedError = protectedLinkRepairError(sourceRelativePath: normalizedSource, targetRelativePath: targetRelativePath) {
+            return blockedError
+        }
         let centerRel = centerURL.flatMap { LeafspanDocumentLinkGraphLayout.relativePath(of: $0, in: capturedRoot) }
         if let centerRel,
            centerRel == normalizedSource,
@@ -292,7 +345,7 @@ struct LocalRelationshipGraphView: View {
     private var refreshTaskID: String {
         let rootKey = root?.standardizedFileURL.path ?? ""
         let centerKey = centerURL?.standardizedFileURL.path ?? ""
-        return "\(rootKey)|\(centerKey)|\(outgoingLinks.count)|\(backlinks.count)"
+        return "\(rootKey)|\(centerKey)|\(outgoingLinks.count)|\(backlinks.count)|\(protectedSignature)"
     }
 
     var body: some View {
@@ -339,6 +392,7 @@ struct LocalRelationshipGraphView: View {
                         workspaceIndex: workspaceIndex,
                         root: root,
                         centerURL: centerURL,
+                        protectedRelativePaths: protectedRelativePaths,
                         theme: theme,
                         onOpenPath: onOpenPath,
                         onOpenLinkTarget: onOpenLinkTarget,
@@ -387,14 +441,28 @@ struct LocalRelationshipGraphView: View {
                 workspaceIndex = applyCenterDraftOverlay(to: existing)
             }
         }
+        .onChange(of: protectedFilePaths) { _, _ in
+            let blocked = protectedRelativePaths
+            if let focused = focusedRelativePath,
+               blocked.contains(LeafspanWorkspaceIndex.normalizeRelativePath(focused)) {
+                focusedRelativePath = nil
+            }
+            expandedPaths = expandedPaths.filter {
+                !blocked.contains(LeafspanWorkspaceIndex.normalizeRelativePath($0))
+            }
+        }
         .task(id: refreshTaskID) {
             guard let root else {
                 workspaceIndex = nil
                 return
             }
             let targetRoot = root.standardizedFileURL
+            let currentProtected = protectedFilePaths
             let rebuilt = await Task.detached(priority: .utility) {
-                LeafspanWorkspaceIndex.rebuild(workspaceRoot: targetRoot)
+                LeafspanWorkspaceIndex.rebuild(
+                    workspaceRoot: targetRoot,
+                    protectedFilePaths: currentProtected
+                )
             }.value
             guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, targetRoot) else { return }
             workspaceIndex = applyCenterDraftOverlay(to: rebuilt)
@@ -405,6 +473,7 @@ struct LocalRelationshipGraphView: View {
                     report: report,
                     workspaceIndex: workspaceIndex,
                     root: root,
+                    protectedRelativePaths: protectedRelativePaths,
                     theme: theme,
                     onOpenPath: onOpenPath,
                     onOpenLinkTarget: onOpenLinkTarget,

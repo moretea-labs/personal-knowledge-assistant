@@ -10,6 +10,7 @@ struct SidebarTagsBrowserView: View {
     let root: URL?
     let selectedURL: URL?
     var workspaceRevision: UInt64 = 0
+    var protectedFilePaths: Set<String> = []
     let theme: NotesTheme
     let onOpenFile: (URL) -> Void
     var currentWorkspaceRoot: (() -> URL?)? = nil
@@ -32,6 +33,21 @@ struct SidebarTagsBrowserView: View {
     @State private var pendingMergeNode: LeafspanTagTreeNode?
     @State private var mergeTargetText = ""
     @State private var pendingDeleteNode: LeafspanTagTreeNode?
+
+    nonisolated static func shouldIncludeFile(_ url: URL, protectedFilePaths: Set<String>) -> Bool {
+        guard !protectedFilePaths.isEmpty else { return true }
+        let normalizedProtected = Set(protectedFilePaths.flatMap { path -> [String] in
+            let std = URL(fileURLWithPath: path).standardizedFileURL
+            return [std.path, std.resolvingSymlinksInPath().standardizedFileURL.path]
+        })
+        let std = url.standardizedFileURL
+        if normalizedProtected.contains(std.path) { return false }
+        return !normalizedProtected.contains(std.resolvingSymlinksInPath().standardizedFileURL.path)
+    }
+
+    private var protectedSignature: String {
+        protectedFilePaths.sorted().joined(separator: "\n")
+    }
 
     static func scanningLabel(for language: AppLanguage) -> String {
         language.localized(
@@ -207,7 +223,7 @@ struct SidebarTagsBrowserView: View {
             }
         }
         .padding(.top, 2)
-        .task(id: TaskKey(rootPath: root?.standardizedFileURL.path, workspaceRevision: workspaceRevision, nonce: reloadNonce)) {
+        .task(id: TaskKey(rootPath: root?.standardizedFileURL.path, workspaceRevision: workspaceRevision, nonce: reloadNonce, protectedSignature: protectedSignature)) {
             await rebuildIndex()
         }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanMacMarkdownDidSave)) { notification in
@@ -322,6 +338,7 @@ struct SidebarTagsBrowserView: View {
         let rootPath: String?
         let workspaceRevision: UInt64
         let nonce: Int
+        let protectedSignature: String
     }
 
     private func rebuildIndex() async {
@@ -332,8 +349,11 @@ struct SidebarTagsBrowserView: View {
             return
         }
         isLoading = true
+        let currentProtected = protectedFilePaths
         let built = await Task.detached(priority: .userInitiated) {
-            LeafspanTagIndex.build(root: root)
+            LeafspanTagIndex.build(root: root) { url in
+                Self.shouldIncludeFile(url, protectedFilePaths: currentProtected)
+            }
         }.value
         let liveRoot = currentWorkspaceRoot?() ?? root
         guard !Task.isCancelled,
@@ -356,7 +376,10 @@ struct SidebarTagsBrowserView: View {
         isMutatingTag = true
         mutationFeedback = nil
         mutationFeedbackIsError = false
-        let candidatePaths = index.paths(matchingTag: sourceTag, includeChildren: true).sorted()
+        let currentProtected = protectedFilePaths
+        let candidatePaths = index.paths(matchingTag: sourceTag, includeChildren: true)
+            .filter { Self.shouldIncludeFile(URL(fileURLWithPath: $0), protectedFilePaths: currentProtected) }
+            .sorted()
         let candidateURLs = candidatePaths.map { URL(fileURLWithPath: $0).standardizedFileURL }
         let studyLanguage = language.studyLanguage
 
@@ -376,7 +399,9 @@ struct SidebarTagsBrowserView: View {
             }
 
             let report = await Task.detached(priority: .userInitiated) {
-                LeafspanVaultTagMutator.apply(operation, in: capturedRoot, candidatePaths: candidatePaths)
+                LeafspanVaultTagMutator.apply(operation, in: capturedRoot, candidatePaths: candidatePaths) { url in
+                    Self.shouldIncludeFile(url, protectedFilePaths: currentProtected)
+                }
             }.value
 
             let liveRoot = currentWorkspaceRoot?() ?? root

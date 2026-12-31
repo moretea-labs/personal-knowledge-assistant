@@ -668,4 +668,60 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
             )
         )
     }
+
+    func testLocalRelationshipGraphProtectedPathRedactionParity() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanMacGraphPrivacyTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let centerURL = root.appendingPathComponent("Index.md")
+        let publicURL = root.appendingPathComponent("Public.md")
+        let secretURL = root.appendingPathComponent("Private/Secret.md")
+        try FileManager.default.createDirectory(at: secretURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "See [[Public]] and [[Secret]] and [[Missing]].".write(to: centerURL, atomically: true, encoding: .utf8)
+        try "# Public\nBack to [[Index]].".write(to: publicURL, atomically: true, encoding: .utf8)
+        try "# Secret\nConfidential [[Index]] and [[SecretBroken]].".write(to: secretURL, atomically: true, encoding: .utf8)
+
+        let protectedFilePaths: Set<String> = [secretURL.standardizedFileURL.path]
+        let protectedRel = LocalRelationshipGraphView.protectedRelativePaths(
+            for: protectedFilePaths,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(protectedRel, ["Private/Secret.md"])
+
+        let index = LeafspanWorkspaceIndex.rebuild(
+            workspaceRoot: root,
+            protectedFilePaths: protectedFilePaths
+        )
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "Index.md",
+            protectedRelativePaths: protectedRel
+        )
+        XCTAssertFalse(graph.nodes.contains(where: { $0.relativePath == "Private/Secret.md" }))
+        XCTAssertTrue(graph.nodes.contains(where: { $0.relativePath == "Public.md" }))
+
+        let located = LeafspanDocumentLinkGraphBuilder.locateNodes(
+            in: index,
+            query: "Secret",
+            limit: 6,
+            excludingRelativePaths: protectedRel
+        )
+        XCTAssertTrue(located.isEmpty)
+
+        let relink = LeafspanDocumentLinkRepair.relinkCandidates(
+            in: index,
+            query: "Secret",
+            limit: 6,
+            excludingRelativePaths: protectedRel
+        )
+        XCTAssertTrue(relink.isEmpty)
+
+        let health = LeafspanDocumentLinkGraphBuilder.vaultLinkHealth(
+            from: index,
+            protectedRelativePaths: protectedRel
+        )
+        XCTAssertFalse(health.brokenLinks.contains(where: { $0.sourceRelativePath == "Private/Secret.md" }))
+    }
 }

@@ -91,6 +91,7 @@ struct MacLocalGraphLinkIssuesSection: View {
     let workspaceIndex: LeafspanWorkspaceIndex?
     let root: URL?
     let centerURL: URL?
+    var protectedRelativePaths: Set<String> = []
     let theme: NotesTheme
     let onOpenPath: (String) -> Void
     let onOpenLinkTarget: (String) -> Void
@@ -236,7 +237,8 @@ struct MacLocalGraphLinkIssuesSection: View {
         let docs = LeafspanDocumentLinkRepair.relinkCandidates(
             in: index,
             query: relinkQuery,
-            limit: 6
+            limit: 6,
+            excludingRelativePaths: protectedRelativePaths
         )
 
         return VStack(alignment: .leading, spacing: 4) {

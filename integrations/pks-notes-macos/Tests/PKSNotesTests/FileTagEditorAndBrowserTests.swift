@@ -187,4 +187,37 @@ final class FileTagEditorAndBrowserTests: XCTestCase {
         XCTAssertNotEqual(SidebarTagsBrowserView.emptyStateTitle(for: .japanese), SidebarTagsBrowserView.emptyStateTitle(for: .english))
         XCTAssertNotEqual(SidebarTagsBrowserView.emptyStateHint(for: .japanese), SidebarTagsBrowserView.emptyStateHint(for: .english))
     }
+
+    func testSidebarTagsBrowserProtectedPathFilteringAndMutationParity() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanMacTagsPrivacyTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let publicURL = root.appendingPathComponent("Public.md")
+        let secretURL = root.appendingPathComponent("Secret.md")
+        try "Body #shared #publicOnly".write(to: publicURL, atomically: true, encoding: .utf8)
+        try "Body #shared #secretOnly".write(to: secretURL, atomically: true, encoding: .utf8)
+
+        let protectedPaths: Set<String> = [secretURL.standardizedFileURL.path]
+        XCTAssertTrue(SidebarTagsBrowserView.shouldIncludeFile(publicURL, protectedFilePaths: protectedPaths))
+        XCTAssertFalse(SidebarTagsBrowserView.shouldIncludeFile(secretURL, protectedFilePaths: protectedPaths))
+
+        let index = LeafspanTagIndex.build(root: root) { url in
+            SidebarTagsBrowserView.shouldIncludeFile(url, protectedFilePaths: protectedPaths)
+        }
+        XCTAssertEqual(index.paths(matchingTag: "secretOnly"), [])
+        XCTAssertEqual(index.paths(matchingTag: "shared").count, 1)
+
+        let report = LeafspanVaultTagMutator.apply(
+            .rename(from: "shared", to: "renamed", includeChildren: false),
+            in: root,
+            candidatePaths: [publicURL.path, secretURL.path]
+        ) { url in
+            SidebarTagsBrowserView.shouldIncludeFile(url, protectedFilePaths: protectedPaths)
+        }
+        XCTAssertEqual(report.updatedPaths.count, 1)
+        XCTAssertTrue(try String(contentsOf: publicURL, encoding: .utf8).contains("#renamed"))
+        XCTAssertTrue(try String(contentsOf: secretURL, encoding: .utf8).contains("#shared"))
+    }
 }

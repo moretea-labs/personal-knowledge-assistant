@@ -604,7 +604,7 @@ struct MarkdownFilePreview: View {
         IPadLocalGraphPopover(
             centerURL: url, centerTitle: url.deletingPathExtension().lastPathComponent,
             markdown: document.draft, workspaceRoot: workspace.root,
-            markdownDocuments: workspace.markdownDocuments, tagIndex: workspace.tagIndex,
+            markdownDocuments: workspace.markdownDocuments,
             accentColor: appearance.theme.accent,
             onSelectPath: { requestLocalGraphFollowUp(.selectGraphDocument(path: $0)) },
             onOpenSideBySide: { requestLocalGraphFollowUp(.openGraphSideBySide(path: $0)) },

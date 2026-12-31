@@ -143,7 +143,6 @@ struct IPadLocalGraphPopover: View {
     let markdown: String
     let workspaceRoot: URL?
     let markdownDocuments: [LeafspanDocument]
-    let tagIndex: LeafspanTagIndex
     let accentColor: Color
     let onSelectPath: (String) -> Void
     var onOpenSideBySide: ((String) -> Void)? = nil
