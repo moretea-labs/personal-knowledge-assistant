@@ -1,6 +1,63 @@
 import AppKit
+import Combine
 import LeafspanShared
 import SwiftUI
+
+enum WikiLinkCandidateCollector {
+    static func isSupportedLinkTarget(_ item: NoteItem) -> Bool {
+        guard !item.isFolder,
+              !LeafspanCloudConflictDetector.isConflictCopyFilename(item.url.lastPathComponent) else {
+            return false
+        }
+        return item.isMarkdown
+            || item.isPDF
+            || item.isLeafnote
+            || item.isMindMapPackage
+            || item.isImage
+    }
+
+    /// Collects deduplicated WikiLink candidates across both the complete-vault
+    /// flat index (for unexpanded subfolders) and the live sidebar tree (for
+    /// freshly created notes not yet reflected in the background index).
+    static func collect(
+        treeItems: [NoteItem],
+        globalItems: [NoteItem],
+        root: URL?
+    ) -> [LeafspanWikiLinkCandidate] {
+        var seenPaths = Set<String>()
+        var candidates: [LeafspanWikiLinkCandidate] = []
+
+        func appendIfSupported(_ item: NoteItem) {
+            guard isSupportedLinkTarget(item) else { return }
+            let pathKey = item.url.standardizedFileURL.path
+            guard seenPaths.insert(pathKey).inserted else { return }
+            let rel = LeafspanWikiLinkCandidate.relativePath(for: item.url, root: root)
+            let target = item.isMarkdown ? (rel as NSString).deletingPathExtension : rel
+            candidates.append(LeafspanWikiLinkCandidate(
+                title: item.name,
+                relativePath: rel,
+                linkTarget: target.isEmpty ? item.name : target,
+                symbolName: item.iconName
+            ))
+        }
+
+        func walk(_ items: [NoteItem]) {
+            for item in items {
+                if let children = item.children {
+                    walk(children)
+                } else {
+                    appendIfSupported(item)
+                }
+            }
+        }
+
+        for item in globalItems {
+            appendIfSupported(item)
+        }
+        walk(treeItems)
+        return candidates
+    }
+}
 
 @MainActor
 final class WikiLinkPopoverModel: ObservableObject {
@@ -24,43 +81,53 @@ private struct WikiLinkPopoverView: View {
     @ObservedObject var state: WikiLinkPopoverModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(state.candidates.enumerated()), id: \.element.id) { index, candidate in
-                let isSelected = index == state.selectedIndex
-                Button {
-                    state.onSelect?(candidate)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: candidate.symbolName)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(isSelected ? Color.white : Color.accentColor)
-                            .frame(width: 18)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(candidate.title)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(isSelected ? Color.white : Color.primary)
-                                .lineLimit(1)
-                            if candidate.relativePath != candidate.title {
-                                Text(candidate.relativePath)
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
-                                    .lineLimit(1)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: state.candidates.count > 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(state.candidates.enumerated()), id: \.element.id) { index, candidate in
+                        let isSelected = index == state.selectedIndex
+                        Button {
+                            state.onSelect?(candidate)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: candidate.symbolName)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+                                    .frame(width: 18)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(candidate.title)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                                        .lineLimit(1)
+                                    if candidate.relativePath != candidate.title {
+                                        Text(candidate.relativePath)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(isSelected ? Color.white.opacity(0.8) : Color.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 8)
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSelected ? Color.accentColor : Color.clear)
+                            )
+                            .contentShape(Rectangle())
                         }
-                        Spacer(minLength: 8)
+                        .buttonStyle(.plain)
+                        .id(candidate.id)
+                        .accessibilityIdentifier("pks-wikilink-candidate.\(candidate.id)")
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isSelected ? Color.accentColor : Color.clear)
-                    )
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .padding(6)
+            }
+            .onChange(of: state.selectedIndex) { _, newIndex in
+                guard state.candidates.indices.contains(newIndex) else { return }
+                proxy.scrollTo(state.candidates[newIndex].id, anchor: .center)
             }
         }
-        .padding(6)
         .frame(width: 310)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
@@ -68,6 +135,7 @@ private struct WikiLinkPopoverView: View {
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
         )
         .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
+        .accessibilityIdentifier("pks-wikilink-popover")
     }
 }
 
@@ -81,12 +149,14 @@ final class WikiLinkPopoverController {
     private weak var activeModel: NotesModel?
     private var activeRange = NSRange(location: 0, length: 0)
     private var refreshTask: Task<Void, Never>?
+    private var indexObserver: AnyCancellable?
 
     var isVisible: Bool {
         panel?.isVisible == true && !state.candidates.isEmpty
     }
 
     func scheduleRefresh(for model: NotesModel?) {
+        activeModel = model
         refreshTask?.cancel()
         refreshTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -109,6 +179,13 @@ final class WikiLinkPopoverController {
             return
         }
 
+        if !model.globalFileIndexReady {
+            model.prepareGlobalFileIndex()
+            observeGlobalIndexRefresh(for: model)
+        } else {
+            indexObserver = nil
+        }
+
         let candidates = Self.collectCandidates(from: model)
         let currentRel = model.selected.map { LeafspanWikiLinkCandidate.relativePath(for: $0, root: model.root) }
         let ranked = LeafspanWikiLinkMatcher.rank(
@@ -118,7 +195,14 @@ final class WikiLinkPopoverController {
             limit: 8
         )
         guard !ranked.isEmpty else {
-            dismiss()
+            if model.globalFileIndexReady {
+                dismiss()
+            } else {
+                // Keep indexObserver alive so notes in unexpanded subfolders
+                // appear automatically once the background vault scan finishes.
+                state.candidates = []
+                panel?.orderOut(nil)
+            }
             return
         }
 
@@ -176,8 +260,23 @@ final class WikiLinkPopoverController {
 
     func dismiss() {
         refreshTask?.cancel()
+        indexObserver = nil
         state.candidates = []
         panel?.orderOut(nil)
+    }
+
+    private func observeGlobalIndexRefresh(for model: NotesModel) {
+        guard indexObserver == nil else { return }
+        indexObserver = model.$globalFileIndexRevision
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak model] _ in
+                guard let self, let model, self.activeModel === model else { return }
+                if model.globalFileIndexReady {
+                    self.indexObserver = nil
+                }
+                self.refreshNow(model: model)
+            }
     }
 
     private func commit(_ candidate: LeafspanWikiLinkCandidate) {
@@ -201,12 +300,11 @@ final class WikiLinkPopoverController {
 
     private func showPanel(anchoredTo textView: NSTextView, tokenRange: NSRange) {
         let panel = ensurePanel()
-        if let hosting = panel.contentView as? NSHostingView<WikiLinkPopoverView> {
-            hosting.rootView = WikiLinkPopoverView(state: state)
-        }
-        let fit = panel.contentView?.fittingSize ?? NSSize(width: 310, height: 220)
         let width: CGFloat = 310
-        let height = max(44, min(300, fit.height))
+        let rowsHeight = state.candidates.reduce(CGFloat(0)) { total, candidate in
+            total + (candidate.relativePath != candidate.title ? 42 : 30)
+        }
+        let height = min(300, max(44, rowsHeight + 14))
 
         var actual = NSRange(location: 0, length: 0)
         let caretRect = textView.firstRect(
@@ -246,25 +344,11 @@ final class WikiLinkPopoverController {
         return panel
     }
 
-    private static func collectCandidates(from model: NotesModel) -> [LeafspanWikiLinkCandidate] {
-        var result: [LeafspanWikiLinkCandidate] = []
-        func walk(_ items: [NoteItem]) {
-            for item in items {
-                if let children = item.children {
-                    walk(children)
-                } else if item.isMarkdown || item.isPDF || item.isLeafnote {
-                    let rel = LeafspanWikiLinkCandidate.relativePath(for: item.url, root: model.root)
-                    let target = item.isMarkdown ? (rel as NSString).deletingPathExtension : rel
-                    result.append(LeafspanWikiLinkCandidate(
-                        title: item.name,
-                        relativePath: rel,
-                        linkTarget: target.isEmpty ? item.name : target,
-                        symbolName: item.iconName
-                    ))
-                }
-            }
-        }
-        walk(model.files)
-        return result
+    static func collectCandidates(from model: NotesModel) -> [LeafspanWikiLinkCandidate] {
+        WikiLinkCandidateCollector.collect(
+            treeItems: model.files,
+            globalItems: model.globalFiles,
+            root: model.root
+        )
     }
 }
