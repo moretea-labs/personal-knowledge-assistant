@@ -33,7 +33,7 @@ struct NotesAppearanceSettings: View {
                 .font(.headline)
 
             settingsGroup(title: language.text("Appearance")) {
-                preferenceChoices(AppAppearance.allCases, selected: appearance) { option in
+                preferenceChoices(AppAppearance.allCases, selected: appearance, idPrefix: "pks-appearance-choice-") { option in
                     appearanceID = option.rawValue
                 } label: { option in
                     language.text(option.rawValue.capitalized)
@@ -43,7 +43,7 @@ struct NotesAppearanceSettings: View {
             }
 
             settingsGroup(title: language.text("Language")) {
-                preferenceChoices(AppLanguage.allCases, selected: language) { option in
+                preferenceChoices(AppLanguage.allCases, selected: language, idPrefix: "pks-language-choice-") { option in
                     languageID = option.rawValue
                 } label: { option in
                     switch option {
@@ -137,6 +137,7 @@ struct NotesAppearanceSettings: View {
                             .accessibilityIdentifier("pks-community-theme-preview-" + package.id)
                         Button(language.text("Apply")) { themeID = candidate.rawValue }
                             .disabled(themeID == candidate.rawValue)
+                            .accessibilityIdentifier("pks-community-theme-apply-" + package.id)
                         Menu {
                             Button(language.text("Export Theme…")) { exportCommunityTheme(package) }
                             Button(language.text("Remove Theme"), role: .destructive) {
@@ -151,6 +152,7 @@ struct NotesAppearanceSettings: View {
                         .menuStyle(.borderlessButton)
                         .frame(width: 24)
                         .accessibilityLabel(language.text("Theme Actions"))
+                        .accessibilityIdentifier("pks-community-theme-actions-" + package.id)
                     }
                     .padding(.vertical, 4)
                 }
@@ -325,6 +327,7 @@ struct NotesAppearanceSettings: View {
                     previewTheme = nil
                 }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("pks-community-theme-preview-close")
             }
             ScrollView {
                 Markdown(language.localized(en: """
@@ -425,10 +428,12 @@ struct NotesAppearanceSettings: View {
                     previewTheme = nil
                 }
                 .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("pks-community-theme-preview-apply")
             }
         }
         .padding(24)
         .frame(width: 590)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-community-theme-preview")
     }
 
@@ -442,15 +447,17 @@ struct NotesAppearanceSettings: View {
     }
 
     @ViewBuilder
-    private func preferenceChoices<Option: Identifiable & Equatable>(
+    private func preferenceChoices<Option: Identifiable & Equatable & RawRepresentable>(
         _ options: [Option],
         selected: Option,
+        idPrefix: String,
         action: @escaping (Option) -> Void,
         label: @escaping (Option) -> String,
         symbol: @escaping (Option) -> String
-    ) -> some View {
+    ) -> some View where Option.RawValue == String {
         HStack(spacing: 6) {
             ForEach(options) { option in
+                let isSelected = selected == option
                 Button {
                     action(option)
                 } label: {
@@ -467,6 +474,10 @@ struct NotesAppearanceSettings: View {
                     .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(label(option))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+                .accessibilityIdentifier(idPrefix + option.rawValue)
             }
         }
     }
@@ -604,5 +615,9 @@ private struct ThemeSwatchCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityRemoveTraits(selected ? [] : .isSelected)
+        .accessibilityIdentifier("pks-theme-card-\(option.rawValue)")
     }
 }

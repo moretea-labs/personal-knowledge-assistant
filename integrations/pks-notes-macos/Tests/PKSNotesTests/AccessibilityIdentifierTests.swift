@@ -56,6 +56,7 @@ final class AccessibilityIdentifierTests: XCTestCase {
             ("Sources/PKSNotes/Session/SecondaryNotePaneView.swift", "pks-secondary-note-pane"),
             ("Sources/PKSNotes/Session/SecondaryWorkspacePaneView.swift", "pks-secondary-workspace-pane"),
             ("Sources/PKSNotes/PKSNotesApp.swift", "pks-compact-document-header"),
+            ("Sources/PKSNotes/NotesAppearanceSettings.swift", "pks-community-theme-preview"),
         ]
         for contract in contracts {
             let source = try String(contentsOf: packageRoot.appendingPathComponent(contract.file), encoding: .utf8)
@@ -257,6 +258,49 @@ final class AccessibilityIdentifierTests: XCTestCase {
             XCTAssertTrue(
                 window.contains(".contentShape(Rectangle())"),
                 "\(contract.file) around \(contract.marker) must declare .contentShape(Rectangle()) so icon-only buttons keep full hit-target and AX frames"
+            )
+        }
+    }
+
+    func testAppearanceSettingsControlsExposeIdentifiersLabelsAndSelectedTraits() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let macSource = try String(
+            contentsOf: packageRoot.appendingPathComponent("Sources/PKSNotes/NotesAppearanceSettings.swift"),
+            encoding: .utf8
+        )
+        for required in [
+            "idPrefix: \"pks-appearance-choice-\"",
+            "idPrefix: \"pks-language-choice-\"",
+            ".accessibilityIdentifier(\"pks-theme-card-\\(option.rawValue)\")",
+            ".accessibilityIdentifier(\"pks-community-theme-apply-\" + package.id)",
+            ".accessibilityIdentifier(\"pks-community-theme-actions-\" + package.id)",
+            ".accessibilityIdentifier(\"pks-community-theme-preview-close\")",
+            ".accessibilityIdentifier(\"pks-community-theme-preview-apply\")",
+            ".accessibilityAddTraits(selected ? .isSelected : [])",
+            ".accessibilityAddTraits(isSelected ? .isSelected : [])",
+        ] {
+            XCTAssertTrue(
+                macSource.contains(required),
+                "NotesAppearanceSettings.swift missing AX contract: \(required)"
+            )
+        }
+
+        let ipadPopoverURL = packageRoot
+            .deletingLastPathComponent()
+            .appendingPathComponent("pks-notes-ipad/Sources/IPadAppearancePopover.swift")
+        let ipadSource = try String(contentsOf: ipadPopoverURL, encoding: .utf8)
+        for required in [
+            ".accessibilityLabel(preset.displayName)",
+            ".accessibilityLabel(community.name)",
+            ".accessibilityAddTraits(selected ? .isSelected : [])",
+            ".accessibilityRemoveTraits(selected ? [] : .isSelected)",
+        ] {
+            XCTAssertTrue(
+                ipadSource.contains(required),
+                "IPadAppearancePopover.swift missing AX contract: \(required)"
             )
         }
     }
