@@ -556,25 +556,84 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
         XCTAssertNil(triage.actionFeedback)
         XCTAssertFalse(triage.actionIsError)
 
-        // Clicking Relink on the active row toggles it closed.
+        // Clicking Relink on the active row toggles it closed and clears search query.
+        triage.relinkSearchQuery = "CustomFilter"
         triage.toggleRelink(for: brokenItem)
         XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkSearchQuery, "")
 
-        // Switching tabs clears both active relink target and stale feedback.
+        // Cancel clears active relink target and query.
+        triage.toggleRelink(for: brokenItem)
+        triage.relinkSearchQuery = "ManualQuery"
+        triage.cancelRelink()
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkSearchQuery, "")
+
+        // Switching tabs clears active relink target, query, and stale feedback.
         triage.toggleRelink(for: brokenItem)
         triage.actionFeedback = "Relink failed"
         triage.actionIsError = true
         triage.selectTab(.ambiguous)
         XCTAssertEqual(triage.selectedTab, .ambiguous)
         XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkSearchQuery, "")
         XCTAssertNil(triage.actionFeedback)
         XCTAssertFalse(triage.actionIsError)
 
-        // Reconciling broken links drops relinkTarget once resolved.
+        // Reconciling broken links drops both relinkTarget and relinkSearchQuery once resolved.
         triage.selectTab(.broken)
         triage.toggleRelink(for: brokenItem)
         triage.reconcileBrokenLinks([])
         XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkSearchQuery, "")
+
+        // Failed create/rewrite preserves active relink context while surfacing error feedback;
+        // successful create/rewrite clears relinkTarget and query.
+        triage.toggleRelink(for: brokenItem)
+        triage.relinkSearchQuery = "KeepQuery"
+        triage.recordCreatedMissingNote(for: brokenItem, error: "Disk full", successMessage: "Created")
+        XCTAssertEqual(triage.relinkTarget, brokenItem)
+        XCTAssertEqual(triage.relinkSearchQuery, "KeepQuery")
+        XCTAssertEqual(triage.actionFeedback, "Disk full")
+        XCTAssertTrue(triage.actionIsError)
+
+        triage.recordCreatedMissingNote(for: brokenItem, error: nil, successMessage: "Created")
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkSearchQuery, "")
+        XCTAssertEqual(triage.actionFeedback, "Created")
+        XCTAssertFalse(triage.actionIsError)
+
+        triage.toggleRelink(for: brokenItem)
+        triage.relinkSearchQuery = "TargetQuery"
+        triage.recordRewriteOutcome(error: "Locked", successMessage: "Relinked", clearRelinkTarget: true)
+        XCTAssertEqual(triage.relinkTarget, brokenItem)
+        XCTAssertEqual(triage.relinkSearchQuery, "TargetQuery")
+        XCTAssertEqual(triage.actionFeedback, "Locked")
+        XCTAssertTrue(triage.actionIsError)
+
+        triage.recordRewriteOutcome(error: nil, successMessage: "Relinked", clearRelinkTarget: true)
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkSearchQuery, "")
+        XCTAssertEqual(triage.actionFeedback, "Relinked")
+        XCTAssertFalse(triage.actionIsError)
+
+        // Filtered empty states distinguish "no matches" from a clean vault across languages.
+        XCTAssertEqual(
+            MacVaultLinkHealthSheet.emptyStateTitle(for: .broken, isFiltered: true, language: .english),
+            "No matching broken links"
+        )
+        XCTAssertEqual(
+            MacVaultLinkHealthSheet.emptyStateTitle(for: .broken, isFiltered: false, language: .english),
+            "No broken links"
+        )
+        XCTAssertEqual(
+            MacVaultLinkHealthSheet.emptyStateTitle(for: .ambiguous, isFiltered: true, language: .simplifiedChinese),
+            "没有匹配的歧义链接"
+        )
+        XCTAssertEqual(
+            MacVaultLinkHealthSheet.emptyStateTitle(for: .orphans, isFiltered: true, language: .japanese),
+            "一致する孤立ノートはありません"
+        )
 
         // Modal sheet Create failures must not overwrite Inspector inline error state.
         XCTAssertEqual(

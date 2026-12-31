@@ -407,6 +407,7 @@ struct LocalRelationshipGraphView: View {
                     root: root,
                     theme: theme,
                     onOpenPath: onOpenPath,
+                    onOpenLinkTarget: onOpenLinkTarget,
                     onCreateMissingNote: { sourceRel, rawTarget in
                         createMissingNote(
                             sourceRelativePath: sourceRel,
