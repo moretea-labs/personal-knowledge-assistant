@@ -36,7 +36,13 @@ struct SidebarIconRailView: View {
             .padding(.bottom, 7)
 
             Spacer(minLength: 12)
-            VStack(spacing: 2) {
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07))
+                .frame(width: 22, height: 0.5)
+                .padding(.bottom, 6)
+                .accessibilityHidden(true)
+
+            VStack(spacing: 5) {
                 if showProButton, let onOpenPro {
                     Button(action: onOpenPro) {
                         LeafspanIcon(
@@ -46,8 +52,8 @@ struct SidebarIconRailView: View {
                         )
                         .foregroundStyle(Color.accentColor)
                         .frame(
-                            width: LeafspanRawTokens.Control.railUtilityTarget,
-                            height: LeafspanRawTokens.Control.railUtilityTarget
+                            width: LeafspanRawTokens.Control.railNavigationTarget,
+                            height: LeafspanRawTokens.Control.railNavigationTarget
                         )
                         .background(
                             Color.accentColor.opacity(hoveringPro ? 0.22 : 0.12),
@@ -63,7 +69,7 @@ struct SidebarIconRailView: View {
                 }
 
                 Button(action: onQuickOpen) {
-                    railIcon("magnifyingglass", hovered: hoveringQuickOpen, inGlassPill: true)
+                    railIcon("magnifyingglass", hovered: hoveringQuickOpen)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringQuickOpen = $0 }
@@ -72,7 +78,7 @@ struct SidebarIconRailView: View {
                 .accessibilityIdentifier("pks-sidebar-quick-open")
 
                 Button(action: onOpenHelp) {
-                    railIcon("questionmark.circle", hovered: hoveringHelp, inGlassPill: true)
+                    railIcon("questionmark.circle", hovered: hoveringHelp)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringHelp = $0 }
@@ -81,7 +87,7 @@ struct SidebarIconRailView: View {
                 .accessibilityIdentifier("pks-sidebar-help")
 
                 SettingsLink {
-                    railIcon("gearshape", hovered: hoveringSettings, inGlassPill: true)
+                    railIcon("gearshape", hovered: hoveringSettings)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringSettings = $0 }
@@ -89,23 +95,8 @@ struct SidebarIconRailView: View {
                 .accessibilityLabel(language.text("Settings…"))
                 .accessibilityIdentifier("pks-sidebar-settings")
             }
-            .padding(3)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay {
-                Capsule()
-                    .strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
-                        lineWidth: 0.5
-                    )
-                    .allowsHitTesting(false)
-            }
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.05),
-                radius: 6,
-                x: 0,
-                y: 2
-            )
-            .padding(.bottom, 12)
+            .padding(.horizontal, 5)
+            .padding(.bottom, 10)
         }
         .frame(width: 46)
         .frame(maxHeight: .infinity)

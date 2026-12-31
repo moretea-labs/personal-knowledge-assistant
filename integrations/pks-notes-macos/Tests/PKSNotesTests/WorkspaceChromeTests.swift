@@ -597,4 +597,27 @@ final class WorkspaceChromeTests: XCTestCase {
             isLoadingNote: false
         ))
     }
+
+    func testWorkspaceDisplayTitleHidesMarkdownExtensionOnly() {
+        XCTAssertEqual(
+            WorkspaceDisplayTitle.formatted(for: URL(fileURLWithPath: "/vault/05-Spring Batch.md")),
+            "05-Spring Batch"
+        )
+        XCTAssertEqual(
+            WorkspaceDisplayTitle.formatted(for: URL(fileURLWithPath: "/vault/Reading Note.MARKDOWN")),
+            "Reading Note"
+        )
+        XCTAssertEqual(
+            WorkspaceDisplayTitle.formatted(for: URL(fileURLWithPath: "/vault/paper.pdf")),
+            "paper.pdf"
+        )
+        XCTAssertEqual(
+            WorkspaceDisplayTitle.formatted(for: URL(fileURLWithPath: "/vault/sketch.leafnote")),
+            "sketch.leafnote"
+        )
+        XCTAssertEqual(
+            WorkspaceDisplayTitle.formatted(for: URL(fileURLWithPath: "/vault/diagram.png")),
+            "diagram.png"
+        )
+    }
 }

@@ -1,5 +1,16 @@
 import Foundation
 
+enum WorkspaceDisplayTitle {
+    static func formatted(for url: URL) -> String {
+        let ext = url.pathExtension.lowercased()
+        if ext == "md" || ext == "markdown" {
+            let stem = url.deletingPathExtension().lastPathComponent
+            if !stem.isEmpty { return stem }
+        }
+        return url.lastPathComponent
+    }
+}
+
 struct WorkspacePathPresentation: Equatable {
     let breadcrumb: String
     let fullPath: String

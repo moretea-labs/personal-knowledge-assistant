@@ -660,6 +660,7 @@ struct NotesWindow: View {
         }
     }
     @State private var sidebarTab: SidebarTab = .notes
+    @AppStorage("pks.sidebar.draftsExpanded") private var draftsExpanded = true
     @State private var sidebarCategoryFilter: SidebarCategoryFilter = .all
     @State private var sidebarCategoryVisibleLimit = 60
     @State private var pendingEditorFocus: URL?
@@ -1329,7 +1330,7 @@ struct NotesWindow: View {
     }
 
     private var toolbarDocumentFileName: String {
-        activeDocumentFileURL?.lastPathComponent ?? localizedDocumentTitle
+        activeDocumentFileURL.map(WorkspaceDisplayTitle.formatted(for:)) ?? localizedDocumentTitle
     }
 
     private var toolbarProgressIndicator: some View {
@@ -1420,7 +1421,7 @@ struct NotesWindow: View {
                                         .font(.system(size: 9.5, weight: .medium))
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
-                                        .truncationMode(.middle)
+                                        .truncationMode(.head)
                                         .layoutPriority(-1)
                                         .help(path.fullPath)
                                         .accessibilityLabel(path.breadcrumb)
@@ -4054,72 +4055,34 @@ struct NotesWindow: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private struct SidebarChipFlowLayout: Layout {
-        var horizontalSpacing: CGFloat = 4
-        var verticalSpacing: CGFloat = 5
-
-        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-            let maxWidth = proposal.width ?? .greatestFiniteMagnitude
-            var x: CGFloat = 0
-            var y: CGFloat = 0
-            var rowHeight: CGFloat = 0
-            for subview in subviews {
-                let size = subview.sizeThatFits(.unspecified)
-                if x > 0 && x + size.width > maxWidth {
-                    x = 0
-                    y += rowHeight + verticalSpacing
-                    rowHeight = 0
-                }
-                rowHeight = max(rowHeight, size.height)
-                x += size.width + horizontalSpacing
-            }
-            return CGSize(width: proposal.width ?? x, height: y + rowHeight)
-        }
-
-        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-            var x = bounds.minX
-            var y = bounds.minY
-            var rowHeight: CGFloat = 0
-            for subview in subviews {
-                let size = subview.sizeThatFits(.unspecified)
-                if x > bounds.minX && x + size.width > bounds.maxX {
-                    x = bounds.minX
-                    y += rowHeight + verticalSpacing
-                    rowHeight = 0
-                }
-                subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-                rowHeight = max(rowHeight, size.height)
-                x += size.width + horizontalSpacing
-            }
-        }
-    }
-
     private var sidebarCategoryFilterStrip: some View {
-        SidebarChipFlowLayout(horizontalSpacing: 4, verticalSpacing: 5) {
-            ForEach(SidebarCategoryFilter.allCases) { category in
-                let active = sidebarCategoryFilter == category
-                Button {
-                    sidebarCategoryFilter = category
-                    sidebarCategoryVisibleLimit = 60
-                } label: {
-                    Text(category.label(language))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(active ? Color.accentColor : Color.secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
-                        )
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(SidebarCategoryFilter.allCases) { category in
+                    let active = sidebarCategoryFilter == category
+                    Button {
+                        sidebarCategoryFilter = category
+                        sidebarCategoryVisibleLimit = 60
+                    } label: {
+                        Text(category.label(language))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
                 }
-                .buttonStyle(.plain)
-                .pointingHandCursor()
             }
+            .padding(.horizontal, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 2)
     }
 
     private var filteredCategoryRows: [NoteTreePresentation.Row] {
@@ -4380,7 +4343,7 @@ struct NotesWindow: View {
                             .frame(width: NotesGeometry.treeIconWidth,
                                    height: NotesGeometry.treeRowHeight)
                     }
-                    Text(row.item.name)
+                    Text(row.item.isMarkdown ? WorkspaceDisplayTitle.formatted(for: row.item.url) : row.item.name)
                         .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
                         .foregroundStyle(row.item.isCloudOnly && !isSelected ? Color.secondary : Color.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -5775,11 +5738,33 @@ struct NotesWindow: View {
                         LazyVStack(alignment: .leading, spacing: 2) {
                     if !model.savedDrafts.isEmpty {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(language.text("Drafts"))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    draftsExpanded.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(.tertiary)
+                                        .rotationEffect(.degrees(draftsExpanded ? 90 : 0))
+                                    Text(language.text("Drafts"))
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    Text("\(model.savedDrafts.count)")
+                                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                                        .foregroundStyle(.tertiary)
+                                    Spacer(minLength: 4)
+                                }
                                 .padding(.horizontal, 10)
                                 .padding(.top, 8)
+                                .padding(.bottom, 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .pointingHandCursor()
+                            .accessibilityIdentifier("pks-sidebar-drafts-toggle")
+                            if draftsExpanded {
                             ForEach(model.savedDrafts) { savedDraft in
                                 LeafspanHoverContainer { isHovered in
                                     HStack(spacing: 2) {
@@ -5841,6 +5826,7 @@ struct NotesWindow: View {
                                         draftToDiscard = savedDraft.id
                                     }
                                 }
+                            }
                             }
                         }
                         .padding(.bottom, 8)
