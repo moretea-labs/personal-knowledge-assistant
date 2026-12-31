@@ -147,9 +147,9 @@ final class MarkdownRichBlockTests: XCTestCase {
         XCTAssertEqual(seenKinds.count, 3)
         XCTAssertEqual(seenKinds[.externalWeb]?.hasUnderline, true)
         XCTAssertEqual(seenKinds[.externalWeb]?.hasBackground, false)
-        XCTAssertEqual(seenKinds[.sameDocumentAnchor]?.hasUnderline, true)
+        XCTAssertEqual(seenKinds[.sameDocumentAnchor]?.hasUnderline, false)
         XCTAssertEqual(seenKinds[.sameDocumentAnchor]?.hasBackground, false)
-        XCTAssertEqual(seenKinds[.internalWorkspace]?.hasUnderline, true)
+        XCTAssertEqual(seenKinds[.internalWorkspace]?.hasUnderline, false)
         XCTAssertEqual(seenKinds[.internalWorkspace]?.hasBackground, false)
     }
 

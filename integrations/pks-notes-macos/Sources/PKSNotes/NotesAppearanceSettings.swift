@@ -212,7 +212,7 @@ struct NotesAppearanceSettings: View {
         .controlSize(.small)
         .padding(28)
         }
-        .frame(width: 470, height: 640)
+        .frame(width: 500, height: 660)
         .onAppear { installedThemes = CommunityThemeStore.application.installed() }
         .sheet(item: $previewTheme) { communityPreview($0) }
         .confirmationDialog(language.text("Remove Theme?"),
@@ -394,28 +394,79 @@ private struct ThemeSwatchCard: View {
         let syntax = option.syntaxPalette
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                // Mini preview: toolbar + paper + ink lines + syntax dots
+                // Editorial mini preview: toolbar + heading ornament + quote callout + code chip
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 4) {
                         Circle().fill(option.chromeAccent).frame(width: 5, height: 5)
-                        RoundedRectangle(cornerRadius: 1.5).fill(option.ink.opacity(0.25)).frame(width: 24, height: 3)
+                        RoundedRectangle(cornerRadius: 1.5).fill(option.ink.opacity(0.24)).frame(width: 28, height: 3)
                         Spacer()
+                        RoundedRectangle(cornerRadius: 1.5).fill(option.chromeAccent.opacity(0.28)).frame(width: 10, height: 3)
                     }
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 7)
                     .frame(height: 12)
                     .background(option.chromeToolbarSurface(for: colorScheme))
 
-                    VStack(alignment: .leading, spacing: 3.5) {
-                        RoundedRectangle(cornerRadius: 1.5).fill(option.ink.opacity(0.75)).frame(width: 44, height: 3.5)
-                        RoundedRectangle(cornerRadius: 1.5).fill(option.ink.opacity(0.32)).frame(width: 68, height: 3)
-                        HStack(spacing: 4) {
-                            Circle().fill(syntax.keyword).frame(width: 5, height: 5)
-                            Circle().fill(syntax.string).frame(width: 5, height: 5)
-                            Circle().fill(syntax.type).frame(width: 5, height: 5)
-                            Circle().fill(syntax.function).frame(width: 5, height: 5)
+                    VStack(alignment: .leading, spacing: 4) {
+                        // Heading line honoring theme.headingColor + theme.heading2RuleStyle
+                        Group {
+                            switch option.heading2RuleStyle {
+                            case .accentBar:
+                                HStack(spacing: 3.5) {
+                                    RoundedRectangle(cornerRadius: 1)
+                                        .fill(option.chromeAccent)
+                                        .frame(width: 2.5, height: 6)
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(option.headingColor)
+                                        .frame(width: 48, height: 4)
+                                }
+                            case .underlined:
+                                VStack(alignment: .leading, spacing: 2) {
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(option.headingColor)
+                                        .frame(width: 52, height: 4)
+                                    Rectangle()
+                                        .fill(option.chromeAccent.opacity(0.32))
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 0.75)
+                                }
+                            case .none:
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(option.headingColor)
+                                    .frame(width: 48, height: 4)
+                            }
+                        }
+
+                        // Prose line
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(option.ink.opacity(0.30))
+                            .frame(maxWidth: 88, maxHeight: 2.5)
+                            .frame(height: 2.5)
+
+                        // Tinted blockquote mini-callout
+                        HStack(spacing: 3.5) {
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(option.blockquoteBorderColor)
+                                .frame(width: 2, height: 7)
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(option.ink.opacity(0.28))
+                                .frame(width: 44, height: 2.5)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 3.5)
+                        .padding(.vertical, 2.5)
+                        .background(option.blockquoteBackground, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+
+                        // Code chip + syntax dots
+                        HStack(spacing: 3.5) {
+                            Circle().fill(syntax.keyword).frame(width: 4.5, height: 4.5)
+                            Circle().fill(syntax.string).frame(width: 4.5, height: 4.5)
+                            Circle().fill(syntax.type).frame(width: 4.5, height: 4.5)
+                            Circle().fill(syntax.function).frame(width: 4.5, height: 4.5)
                             Spacer()
                         }
-                        .padding(.top, 2)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 2.5)
+                        .background(option.codeBackground, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 6)
@@ -448,14 +499,14 @@ private struct ThemeSwatchCard: View {
             .padding(7)
             .background(
                 selected
-                    ? Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                    ? option.chromeAccent.opacity(colorScheme == .dark ? 0.16 : 0.10)
                     : Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.025),
                 in: RoundedRectangle(cornerRadius: 9, style: .continuous)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(
-                        selected ? Color.accentColor.opacity(0.70) : Color.primary.opacity(0.07),
+                        selected ? option.chromeAccent.opacity(0.78) : Color.primary.opacity(0.07),
                         lineWidth: selected ? 1.5 : 0.5
                     )
             }

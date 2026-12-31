@@ -5,6 +5,9 @@ import AppKit
 /// and lexical code syntax highlighting. Notes remain plain Markdown on disk.
 enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     case leafspan
+    case lapis
+    case newsprint
+    case matcha
     case system
     case paper
     case warm
@@ -18,12 +21,15 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     case community(CommunityReadingTheme)
 
     static var allCases: [NotesTheme] {
-        [.leafspan, .system, .paper, .warm, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian, .solarized]
+        [.leafspan, .lapis, .newsprint, .matcha, .system, .paper, .warm, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian, .solarized]
     }
 
     init?(rawValue: String) {
         switch rawValue {
         case "leafspan": self = .leafspan
+        case "lapis": self = .lapis
+        case "newsprint": self = .newsprint
+        case "matcha": self = .matcha
         case "system": self = .system
         case "paper": self = .paper
         case "warm": self = .warm
@@ -45,6 +51,9 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     var rawValue: String {
         switch self {
         case .leafspan: "leafspan"
+        case .lapis: "lapis"
+        case .newsprint: "newsprint"
+        case .matcha: "matcha"
         case .system: "system"
         case .paper: "paper"
         case .warm: "warm"
@@ -64,6 +73,9 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     var name: String {
         switch self {
         case .leafspan: "Leafspan"
+        case .lapis: "Lapis"
+        case .newsprint: "Newsprint"
+        case .matcha: "Matcha"
         case .system: "System"
         case .paper: "Paper"
         case .warm: "Warm"
@@ -81,6 +93,9 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     var symbol: String {
         switch self {
         case .leafspan: "leaf"
+        case .lapis: "book.pages"
+        case .newsprint: "newspaper"
+        case .matcha: "cup.and.heat.waves"
         case .system: "laptopcomputer"
         case .paper: "doc.text"
         case .warm: "sun.max"
@@ -117,6 +132,9 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     var canvas: Color {
         switch self {
         case .leafspan: Self.pair("#F7F3EE", "#1F1B18")
+        case .lapis: Self.pair("#FAFBFD", "#151A22")
+        case .newsprint: Self.pair("#F4F0E6", "#1D1B18")
+        case .matcha: Self.pair("#F5F7F0", "#181F1A")
         case .system: Color(nsColor: .textBackgroundColor)
         case .paper: Self.pair("#FFFEFD", "#1B1D20")
         case .warm: Self.pair("#F8F2E6", "#221D17")
@@ -134,6 +152,9 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     var ink: Color {
         switch self {
         case .leafspan: Self.pair("#2E2620", "#EFE7DF")
+        case .lapis: Self.pair("#263242", "#DFE6F0")
+        case .newsprint: Self.pair("#2B2723", "#EAE3D5")
+        case .matcha: Self.pair("#273329", "#E1ECE2")
         case .system: .primary
         case .paper: Self.pair("#29303B", "#E8EBF0")
         case .warm: Self.pair("#474036", "#EDE0C9")
@@ -151,6 +172,9 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     var codeBackground: Color {
         switch self {
         case .leafspan: Self.pair("#EFE7DF", "#2A241F")
+        case .lapis: Self.pair("#EEF2F7", "#1E2633")
+        case .newsprint: Self.pair("#EAE4D6", "#28241F")
+        case .matcha: Self.pair("#E8EFE6", "#222D24")
         case .system: Color(nsColor: .controlBackgroundColor)
         case .paper: Self.pair("#F3F5F7", "#272B30")
         case .warm: Self.pair("#EBE2D3", "#342B22")
@@ -168,6 +192,9 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     var linkColor: Color {
         switch self {
         case .leafspan: Self.pair("#A65E33", "#E8B18C")
+        case .lapis: Self.pair("#2F5F98", "#7FB2F0")
+        case .newsprint: Self.pair("#6E4F3A", "#D9B48F")
+        case .matcha: Self.pair("#3A6B4C", "#8BC49E")
         case .system: .accentColor
         case .paper: Self.pair("#2E5C94", "#78B3F5")
         case .warm: Self.pair("#7A4A24", "#D99952")
@@ -190,6 +217,12 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         switch self {
         case .leafspan:
             return colorScheme == .dark ? Color(red: 0.153, green: 0.133, blue: 0.118) : Color(red: 0.937, green: 0.914, blue: 0.886)
+        case .lapis:
+            return colorScheme == .dark ? Color(red: 0.106, green: 0.129, blue: 0.169) : Color(red: 0.945, green: 0.957, blue: 0.976)
+        case .newsprint:
+            return colorScheme == .dark ? Color(red: 0.137, green: 0.125, blue: 0.110) : Color(red: 0.925, green: 0.906, blue: 0.863)
+        case .matcha:
+            return colorScheme == .dark ? Color(red: 0.114, green: 0.149, blue: 0.122) : Color(red: 0.918, green: 0.937, blue: 0.906)
         case .system, .paper:
             return colorScheme == .dark ? Color(red: 0.145, green: 0.148, blue: 0.155) : Color(red: 0.969, green: 0.970, blue: 0.974)
         case .warm:
@@ -221,6 +254,12 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         switch self {
         case .leafspan:
             return colorScheme == .dark ? Color(red: 0.302, green: 0.208, blue: 0.149).opacity(0.16) : Color(red: 0.910, green: 0.776, blue: 0.682).opacity(0.16)
+        case .lapis:
+            return colorScheme == .dark ? Color(red: 0.18, green: 0.28, blue: 0.44).opacity(0.16) : Color(red: 0.76, green: 0.84, blue: 0.94).opacity(0.14)
+        case .newsprint:
+            return colorScheme == .dark ? Color(red: 0.24, green: 0.20, blue: 0.15).opacity(0.14) : Color(red: 0.85, green: 0.80, blue: 0.70).opacity(0.14)
+        case .matcha:
+            return colorScheme == .dark ? Color(red: 0.17, green: 0.29, blue: 0.21).opacity(0.16) : Color(red: 0.76, green: 0.86, blue: 0.77).opacity(0.14)
         case .system, .paper:
             return colorScheme == .dark ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
         case .warm:
@@ -260,6 +299,36 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
                 type: Self.pair("#3A6B78", "#8AC0CC"),
                 number: Self.pair("#A35762", "#E5A0AA"),
                 function: Self.pair("#7A5638", "#DFB37A"),
+                plain: ink
+            )
+        case .lapis:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#2F5F98", "#7FB2F0"),
+                string: Self.pair("#2E7D6B", "#7FD1B9"),
+                comment: Self.pair("#7B8A9C", "#6F8196"),
+                type: Self.pair("#5863A8", "#A5AEEC"),
+                number: Self.pair("#B45309", "#FBBF24"),
+                function: Self.pair("#2563EB", "#93C5FD"),
+                plain: ink
+            )
+        case .matcha:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#3A6B4C", "#8BC49E"),
+                string: Self.pair("#6D7A33", "#B9C97B"),
+                comment: Self.pair("#7D8A7E", "#718073"),
+                type: Self.pair("#356D78", "#85C3CC"),
+                number: Self.pair("#9E5D47", "#E0A28A"),
+                function: Self.pair("#4D7A5E", "#95D1AB"),
+                plain: ink
+            )
+        case .newsprint:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#6E4F3A", "#D9B48F"),
+                string: Self.pair("#4A6B4E", "#9AC49F"),
+                comment: Self.pair("#857E74", "#8A8378"),
+                type: Self.pair("#4C6073", "#9EB5CC"),
+                number: Self.pair("#8C4A42", "#D9968E"),
+                function: Self.pair("#5C5242", "#C4B69F"),
                 plain: ink
             )
         case .nord:
@@ -337,8 +406,8 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var readingFont: Font.Design {
         switch self {
-        case .warm, .solarized: .serif
-        case .leafspan, .system, .paper, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian: .default
+        case .warm, .solarized, .newsprint: .serif
+        case .leafspan, .lapis, .matcha, .system, .paper, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian: .default
         case .community(let package): package.typography.design
         }
     }
@@ -422,6 +491,24 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
                 .init(toolbarSurface: CP(light: "#EFE9E2", dark: "#27221E"), glassTint: CP(light: "#E8C6AE", dark: "#4D3526"), accent: CP(light: "#A65E33", dark: "#E8B18C")),
                 .init(keyword: CP(light: "#9E4F28", dark: "#F1BD99"), string: CP(light: "#4F7345", dark: "#9EC28E"), comment: CP(light: "#8E7F74", dark: "#8C7E73"), type: CP(light: "#3A6B78", dark: "#8AC0CC"), number: CP(light: "#A35762", dark: "#E5A0AA"), function: CP(light: "#7A5638", dark: "#DFB37A"))
             )
+        case .lapis:
+            return (
+                .init(canvas: CP(light: "#FAFBFD", dark: "#151A22"), ink: CP(light: "#263242", dark: "#DFE6F0"), codeBackground: CP(light: "#EEF2F7", dark: "#1E2633"), link: CP(light: "#2F5F98", dark: "#7FB2F0")),
+                .init(toolbarSurface: CP(light: "#F1F4F9", dark: "#1B212B"), glassTint: CP(light: "#C2D6F0", dark: "#2E4770"), accent: CP(light: "#2F5F98", dark: "#7FB2F0")),
+                .init(keyword: CP(light: "#2F5F98", dark: "#7FB2F0"), string: CP(light: "#2E7D6B", dark: "#7FD1B9"), comment: CP(light: "#7B8A9C", dark: "#6F8196"), type: CP(light: "#5863A8", dark: "#A5AEEC"), number: CP(light: "#B45309", dark: "#FBBF24"), function: CP(light: "#2563EB", dark: "#93C5FD"))
+            )
+        case .matcha:
+            return (
+                .init(canvas: CP(light: "#F5F7F0", dark: "#181F1A"), ink: CP(light: "#273329", dark: "#E1ECE2"), codeBackground: CP(light: "#E8EFE6", dark: "#222D24"), link: CP(light: "#3A6B4C", dark: "#8BC49E")),
+                .init(toolbarSurface: CP(light: "#EAEFE7", dark: "#1D261F"), glassTint: CP(light: "#C2DBC4", dark: "#2B4A36"), accent: CP(light: "#3A6B4C", dark: "#8BC49E")),
+                .init(keyword: CP(light: "#3A6B4C", dark: "#8BC49E"), string: CP(light: "#6D7A33", dark: "#B9C97B"), comment: CP(light: "#7D8A7E", dark: "#718073"), type: CP(light: "#356D78", dark: "#85C3CC"), number: CP(light: "#9E5D47", dark: "#E0A28A"), function: CP(light: "#4D7A5E", dark: "#95D1AB"))
+            )
+        case .newsprint:
+            return (
+                .init(canvas: CP(light: "#F4F0E6", dark: "#1D1B18"), ink: CP(light: "#2B2723", dark: "#EAE3D5"), codeBackground: CP(light: "#EAE4D6", dark: "#28241F"), link: CP(light: "#6E4F3A", dark: "#D9B48F")),
+                .init(toolbarSurface: CP(light: "#ECE7DC", dark: "#23201C"), glassTint: CP(light: "#D9CCB3", dark: "#3D3326"), accent: CP(light: "#6E4F3A", dark: "#D9B48F")),
+                .init(keyword: CP(light: "#6E4F3A", dark: "#D9B48F"), string: CP(light: "#4A6B4E", dark: "#9AC49F"), comment: CP(light: "#857E74", dark: "#8A8378"), type: CP(light: "#4C6073", dark: "#9EB5CC"), number: CP(light: "#8C4A42", dark: "#D9968E"), function: CP(light: "#5C5242", dark: "#C4B69F"))
+            )
         case .nord:
             return (
                 .init(canvas: CP(light: "#ECEFF4", dark: "#2E3440"), ink: CP(light: "#2E3440", dark: "#ECEFF4"), codeBackground: CP(light: "#E5E9F0", dark: "#3B4252"), link: CP(light: "#5E81AC", dark: "#88C0D0")),
@@ -490,7 +577,7 @@ struct ReadingTypography {
 extension NotesTheme {
     var typography: ReadingTypography {
         switch self {
-        case .leafspan:
+        case .leafspan, .lapis, .matcha:
             ReadingTypography(
                 design: .default, bodySize: 17,
                 heading1: 2.16, heading2: 1.52, heading3: 1.17,
@@ -498,6 +585,15 @@ extension NotesTheme {
                 paragraphSpacing: 1.30, headingSpacing: 1.72,
                 pageWidth: 725, quoteInset: 14, codePadding: 16,
                 codeCorner: 9, listSpacing: 0.34
+            )
+        case .newsprint:
+            ReadingTypography(
+                design: .serif, bodySize: 17.5,
+                heading1: 2.12, heading2: 1.48, heading3: 1.20,
+                headingWeight: .semibold, lineSpacing: 0.44,
+                paragraphSpacing: 1.42, headingSpacing: 1.82,
+                pageWidth: 690, quoteInset: 16, codePadding: 18,
+                codeCorner: 6, listSpacing: 0.36
             )
         case .system:
             ReadingTypography(
@@ -549,9 +645,47 @@ extension NotesTheme {
     }
 
     var headingDesign: Font.Design { self == .system || self == .leafspan ? .serif : typography.design }
+    var headingColor: Color {
+        switch self {
+        case .lapis: Self.pair("#214A7B", "#9AC2F5")
+        case .matcha: Self.pair("#2B5239", "#9ED1AF")
+        case .newsprint: Self.pair("#221E1A", "#F0E8D8")
+        case .leafspan: Self.pair("#2E2219", "#F5EBDF")
+        case .nord: Self.pair("#3B526E", "#88C0D0")
+        case .catppuccin: Self.pair("#4C4F69", "#CBA6F7")
+        case .tokyoNight: Self.pair("#24283B", "#7AA2F7")
+        case .obsidian: Self.pair("#2D235A", "#C4B5FD")
+        case .solarized: Self.pair("#073642", "#93A1A1")
+        default: ink
+        }
+    }
+    var heading2RuleStyle: ReadingHeadingStyle {
+        switch self {
+        case .lapis: .accentBar
+        case .newsprint, .leafspan, .matcha: .underlined
+        default: .none
+        }
+    }
+    var blockquoteBackground: Color {
+        switch self {
+        case .lapis: chromeAccent.opacity(0.065)
+        case .matcha: chromeAccent.opacity(0.070)
+        case .newsprint: ink.opacity(0.038)
+        case .leafspan: chromeAccent.opacity(0.055)
+        default: ink.opacity(0.032)
+        }
+    }
+    var blockquoteBorderColor: Color {
+        switch self {
+        case .lapis, .matcha, .leafspan, .newsprint, .nord, .catppuccin, .tokyoNight, .obsidian, .solarized:
+            chromeAccent.opacity(0.62)
+        default:
+            chromeAccent.opacity(0.48)
+        }
+    }
     var quoteRuleWidth: CGFloat {
         if case .community(let package) = self { return CGFloat(package.blocks.quoteRuleWidth) }
-        return self == .warm ? 2 : 2.5
+        return self == .warm || self == .newsprint ? 2 : 2.5
     }
     var quoteRuleOpacity: Double {
         if case .community = self { return 0.30 }
@@ -559,11 +693,11 @@ extension NotesTheme {
     }
     var quoteTextOpacity: Double {
         if case .community(let package) = self { return package.blocks.quoteOpacity }
-        return self == .warm ? 0.84 : 0.80
+        return self == .warm || self == .newsprint ? 0.84 : 0.80
     }
     var quoteItalic: Bool {
         if case .community(let package) = self { return package.blocks.quoteItalic }
-        return self == .warm
+        return self == .warm || self == .newsprint
     }
     var inlineCodeScale: Double {
         if case .community(let package) = self { return package.blocks.inlineCodeScale }
@@ -573,4 +707,10 @@ extension NotesTheme {
         if case .community(let package) = self { return package.blocks.codeBlockScale }
         return self == .midnight || self == .graphite ? 0.92 : 0.86
     }
+}
+
+enum ReadingHeadingStyle: Equatable {
+    case none
+    case underlined
+    case accentBar
 }

@@ -66,20 +66,12 @@ enum MarkdownPreviewLinkRenderer {
                     attributed[range].foregroundColor = theme.linkColor
                     attributed[range].underlineStyle = Text.LineStyle(
                         pattern: .solid,
-                        color: theme.linkColor.opacity(0.42)
+                        color: theme.linkColor.opacity(0.32)
                     )
                 case .sameDocumentAnchor:
-                    attributed[range].foregroundColor = theme.chromeAccent.opacity(0.88)
-                    attributed[range].underlineStyle = Text.LineStyle(
-                        pattern: .solid,
-                        color: theme.chromeAccent.opacity(0.24)
-                    )
+                    attributed[range].foregroundColor = theme.chromeAccent.opacity(0.92)
                 case .internalWorkspace:
                     attributed[range].foregroundColor = theme.chromeAccent
-                    attributed[range].underlineStyle = Text.LineStyle(
-                        pattern: .solid,
-                        color: theme.chromeAccent.opacity(0.26)
-                    )
                 }
             }
         }

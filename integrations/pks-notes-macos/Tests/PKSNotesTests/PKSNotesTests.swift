@@ -691,8 +691,11 @@ final class PKSNotesTests: XCTestCase {
 
     func testReadingThemeDefaultsAndParsedPreviewCacheIdentity() {
         XCTAssertEqual(NotesTheme.allCases.map(\.rawValue),
-                       ["leafspan", "system", "paper", "warm", "midnight", "graphite", "nord", "catppuccin", "tokyo-night", "obsidian", "solarized"])
+                       ["leafspan", "lapis", "newsprint", "matcha", "system", "paper", "warm", "midnight", "graphite", "nord", "catppuccin", "tokyo-night", "obsidian", "solarized"])
         XCTAssertEqual(NotesTheme.restored("nonexistent"), .leafspan)
+        XCTAssertEqual(NotesTheme.restored("lapis"), .lapis)
+        XCTAssertEqual(NotesTheme.restored("newsprint"), .newsprint)
+        XCTAssertEqual(NotesTheme.restored("matcha"), .matcha)
         XCTAssertEqual(NotesTheme.restored("warm"), .warm)
         XCTAssertEqual(NotesTheme.restored("graphite"), .graphite)
         XCTAssertEqual(NotesTheme.graphite.readingFont, .default)

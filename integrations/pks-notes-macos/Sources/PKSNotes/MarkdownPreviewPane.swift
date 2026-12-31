@@ -1283,6 +1283,7 @@ extension Theme {
                     .markdownHeadingLocator(configuration.content, level: 1, sectionID: headingSectionID,
                                             enabled: trackedHeadingLevels.contains(1))
                     .fontDesign(theme.headingDesign)
+                    .foregroundStyle(theme.headingColor)
                     .markdownTextStyle {
                         FontWeight(type.headingWeight)
                         FontSize(.em(type.heading1))
@@ -1300,21 +1301,43 @@ extension Theme {
                 }
             }
             .heading2 { configuration in
-                configuration.label
+                let base = configuration.label
                     .markdownHeadingLocator(configuration.content, level: 2, sectionID: headingSectionID,
                                             enabled: trackedHeadingLevels.contains(2))
                     .fontDesign(theme.headingDesign)
+                    .foregroundStyle(theme.headingColor)
                     .markdownTextStyle {
                         FontWeight(type.headingWeight)
                         FontSize(.em(type.heading2))
                     }
-                    .markdownMargin(top: .rem(type.headingSpacing),
-                                    bottom: .rem(type.paragraphSpacing * 0.6))
+                Group {
+                    switch theme.heading2RuleStyle {
+                    case .none:
+                        base
+                    case .underlined:
+                        VStack(alignment: .leading, spacing: 6) {
+                            base
+                            Rectangle()
+                                .fill(theme.chromeAccent.opacity(0.22))
+                                .frame(height: 1)
+                        }
+                    case .accentBar:
+                        HStack(spacing: 10) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(theme.chromeAccent)
+                                .frame(width: 4, height: 22)
+                            base
+                        }
+                    }
+                }
+                .markdownMargin(top: .rem(type.headingSpacing),
+                                bottom: .rem(type.paragraphSpacing * 0.6))
             }
             .heading3 { configuration in
                 configuration.label
                     .markdownHeadingLocator(configuration.content, level: 3, sectionID: headingSectionID,
                                             enabled: trackedHeadingLevels.contains(3))
+                    .foregroundStyle(theme.headingColor)
                     .markdownTextStyle {
                         FontWeight(.semibold)
                         FontSize(.em(type.heading3))
@@ -1352,7 +1375,7 @@ extension Theme {
             .blockquote { configuration in
                 HStack(alignment: .top, spacing: max(10, type.quoteInset)) {
                     RoundedRectangle(cornerRadius: 1.5)
-                        .fill(theme.chromeAccent.opacity(0.55))
+                        .fill(theme.blockquoteBorderColor)
                         .frame(width: max(2.5, theme.quoteRuleWidth))
                     if theme.quoteItalic {
                         configuration.label
@@ -1363,12 +1386,12 @@ extension Theme {
                             .foregroundStyle(theme.ink.opacity(theme.quoteTextOpacity))
                     }
                 }
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .padding(.horizontal, 13)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(theme.ink.opacity(0.032))
+                        .fill(theme.blockquoteBackground)
                 )
                 .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))
             }
