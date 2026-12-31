@@ -690,7 +690,7 @@ struct NotesWindow: View {
     @State private var copiedDocumentPath = false
     @State private var cancellingDocumentTitleEdit = false
     @State private var isCompactToolbarTitle = false
-    @State private var toolbarTitleMaxWidth: CGFloat = 340
+    @State private var toolbarTitleMaxWidth: CGFloat = 220
     @State private var folderTrashCandidate: URL?
     @State private var confirmingFolderTrash = false
     @State private var expandedFolderPaths: Set<String> = []

@@ -99,8 +99,12 @@ final class AccessibilityIdentifierTests: XCTestCase {
         XCTAssertLessThan(historyIndex, navIndex, "navigation-history must precede document-title in .navigation placement")
         let snippet = lines[navIndex..<min(lines.count, navIndex + 10)].joined(separator: "\n")
         XCTAssertTrue(
-            snippet.contains("maxWidth: 220"),
-            "documentTitleToolbar must cap maxWidth inside .navigation ToolbarItem so narrow windows keep core .primaryAction controls visible"
+            snippet.contains("maxWidth: toolbarTitleMaxWidth"),
+            "documentTitleToolbar must cap maxWidth inside .navigation ToolbarItem via responsive toolbarTitleMaxWidth so narrow windows keep core .primaryAction controls visible"
+        )
+        XCTAssertTrue(
+            source.contains("@State private var toolbarTitleMaxWidth: CGFloat = 220"),
+            "toolbarTitleMaxWidth must default to narrow-safe 220pt before geometry updates"
         )
         XCTAssertFalse(
             snippet.contains("idealWidth:"),
@@ -133,8 +137,12 @@ final class AccessibilityIdentifierTests: XCTestCase {
             "documentTitleToolbar must not force a fixed width inside .navigation ToolbarItem"
         )
         XCTAssertTrue(
-            titleBody.contains(".frame(minWidth: 0, maxWidth: 220, alignment: .leading)"),
-            "documentTitleToolbar must keep its inner container flexible and capped at 220pt so copy buttons stay inside .navigation bounds"
+            titleBody.contains("let maxSlotWidth: CGFloat? = isCompactToolbarTitle ? nil : toolbarTitleMaxWidth"),
+            "documentTitleToolbar must bind maxSlotWidth to toolbarTitleMaxWidth when inside .navigation and unlock full width when inline"
+        )
+        XCTAssertTrue(
+            titleBody.contains(".frame(minWidth: 0, maxWidth: maxSlotWidth ?? .infinity, alignment: .leading)"),
+            "documentTitleToolbar must keep its inner container flexible and bounded by maxSlotWidth so copy buttons stay inside .navigation bounds"
         )
     }
 
