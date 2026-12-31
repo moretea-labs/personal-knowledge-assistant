@@ -1888,6 +1888,54 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             XCTFail("Expected CancellationError")
         } catch is CancellationError {
             XCTAssertTrue(FileManager.default.fileExists(atPath: originalURL.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("Cancelled Promote.md").path))
+        }
+    }
+
+    func testQuickCaptureAndMergeAsyncHonorCancellationWithoutDiskWrites() async throws {
+        let captureTask = Task {
+            try await IPadShortNoteService.createQuickCaptureDocumentAsync(
+                body: "Should not be written when cancelled",
+                title: "Cancelled Capture",
+                tags: ["cancel"],
+                targetDirectory: tempWorkspace,
+                workspaceRoot: tempWorkspace,
+                source: "quick-capture"
+            )
+        }
+        captureTask.cancel()
+        do {
+            _ = try await captureTask.value
+            XCTFail("Expected CancellationError for cancelled quick capture")
+        } catch is CancellationError {
+            let shortNotesDir = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+            let createdFiles = (try? FileManager.default.contentsOfDirectory(atPath: shortNotesDir.path)) ?? []
+            XCTAssertTrue(createdFiles.isEmpty)
+        }
+
+        let shortNotesDir = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+        let firstURL = shortNotesDir.appendingPathComponent("2026-12-30-a.md")
+        let secondURL = shortNotesDir.appendingPathComponent("2026-12-30-b.md")
+        try "# Note A".write(to: firstURL, atomically: true, encoding: .utf8)
+        try "# Note B".write(to: secondURL, atomically: true, encoding: .utf8)
+
+        let mergeTask = Task {
+            try await IPadShortNoteService.mergeToLongNoteSerialized(
+                urls: [firstURL, secondURL],
+                title: "Cancelled Merge",
+                workspaceRoot: tempWorkspace,
+                removeOriginals: true
+            )
+        }
+        mergeTask.cancel()
+        do {
+            _ = try await mergeTask.value
+            XCTFail("Expected CancellationError for cancelled merge")
+        } catch is CancellationError {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: firstURL.path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: secondURL.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("Cancelled Merge.md").path))
         }
     }
 }

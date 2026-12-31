@@ -27,14 +27,46 @@ enum IPadShortNoteService {
         var importedCount: Int { importedURLs.count }
         var lastImportedURL: URL? { importedURLs.last }
     }
+    private static func runDetachedCancellable<T: Sendable>(
+        priority: TaskPriority = .userInitiated,
+        operation: @Sendable @escaping () throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let worker = Task.detached(priority: priority) {
+            try Task.checkCancellation()
+            return try operation()
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    private static func runDetachedCancellable<T: Sendable>(
+        priority: TaskPriority = .utility,
+        operation: @Sendable @escaping () -> T
+    ) async -> T {
+        let worker = Task.detached(priority: priority) {
+            operation()
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
     static func collectAndSyncInBackground(
         from markdownDocuments: [LeafspanDocument],
         workspaceRoot: URL,
         lockedNotePaths: Set<String> = [],
         appLockEnabled: Bool = false
     ) async -> (documents: [LeafspanDocument], notes: [LeafspanShortNote], evictedCount: Int) {
+        guard !Task.isCancelled else { return ([], [], 0) }
         let workspaceName = workspaceRoot.lastPathComponent
-        return await Task.detached(priority: .utility) {
+        return await runDetachedCancellable(priority: .utility) {
+            guard !Task.isCancelled else { return ([], [], 0) }
             let result = collectShortNotesReport(from: markdownDocuments, workspaceRoot: workspaceRoot)
             guard !Task.isCancelled else { return result }
             let widgetNotes = IPadLockedNotePrivacyPolicy.widgetVisibleShortNotes(
@@ -46,16 +78,22 @@ enum IPadShortNoteService {
             guard !Task.isCancelled else { return result }
             syncWidgetSnapshot(shortNotes: widgetNotes, workspaceName: workspaceName)
             return result
-        }.value
+        }
     }
 
     static func drainWidgetOutboxInBackground(
         workspaceRoot: URL,
         containerURL: URL? = LeafspanWidgetSharedStore.containerURL()
     ) async -> OutboxDrainResult {
-        await Task.detached(priority: .utility) {
-            drainWidgetOutboxReport(workspaceRoot: workspaceRoot, containerURL: containerURL)
-        }.value
+        guard !Task.isCancelled else {
+            return OutboxDrainResult(importedURLs: [], droppedCount: 0)
+        }
+        return await runDetachedCancellable(priority: .utility) {
+            guard !Task.isCancelled else {
+                return OutboxDrainResult(importedURLs: [], droppedCount: 0)
+            }
+            return drainWidgetOutboxReport(workspaceRoot: workspaceRoot, containerURL: containerURL)
+        }
     }
 
     static func collectShortNotes(
@@ -199,9 +237,8 @@ enum IPadShortNoteService {
         workspaceRoot: URL?,
         source: String?
     ) async throws -> (url: URL, isShortNote: Bool) {
-        try await Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            return try createQuickCaptureDocument(
+        try await runDetachedCancellable(priority: .userInitiated) {
+            try createQuickCaptureDocument(
                 body: body,
                 title: title,
                 tags: tags,
@@ -209,7 +246,7 @@ enum IPadShortNoteService {
                 workspaceRoot: workspaceRoot,
                 source: source
             )
-        }.value
+        }
     }
 
     @MainActor
@@ -230,15 +267,14 @@ enum IPadShortNoteService {
             await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: url)
             try Task.checkCancellation()
         }
-        return try await Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            return try LeafspanShortNoteStore.mergeToLongNote(
+        return try await runDetachedCancellable(priority: .userInitiated) {
+            try LeafspanShortNoteStore.mergeToLongNote(
                 urls: urls,
                 title: title,
                 workspaceRoot: workspaceRoot,
                 removeOriginals: removeOriginals
             )
-        }.value
+        }
     }
 
     @MainActor
@@ -306,14 +342,13 @@ enum IPadShortNoteService {
         workspaceRoot: URL,
         isSourceLocked: Bool = false
     ) async throws -> PromoteResult {
-        try await Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            return try promoteToLongNoteReport(
+        try await runDetachedCancellable(priority: .userInitiated) {
+            try promoteToLongNoteReport(
                 at: url,
                 workspaceRoot: workspaceRoot,
                 isSourceLocked: isSourceLocked
             )
-        }.value
+        }
     }
 
     static func promoteToLongNote(
