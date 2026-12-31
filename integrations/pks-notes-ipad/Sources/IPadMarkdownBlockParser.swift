@@ -689,7 +689,7 @@ enum IPadCodeSyntaxHighlighter {
             hash ^= UInt64(byte)
             hash &*= 1099511628211
         }
-        return "\(theme.rawValue)|\(language.lowercased())|\(code.utf8.count)|\(String(hash, radix: 16))"
+        return "\(theme.cacheKey)|\(language.lowercased())|\(code.utf8.count)|\(String(hash, radix: 16))"
     }
 
     static func highlight(_ code: String, language: String, theme: IPadActiveTheme) -> AttributedString {

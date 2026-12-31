@@ -16,8 +16,17 @@ final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
         )
 
         XCTAssertEqual(liveTheme.accentColor, UIColor(sepiaTheme.accent))
-        XCTAssertEqual(liveTheme.linkColor, UIColor.link)
+        XCTAssertEqual(liveTheme.linkColor, UIColor(sepiaTheme.linkColor))
         XCTAssertNotEqual(liveTheme.linkColor, liveTheme.accentColor)
+        XCTAssertNotEqual(liveTheme.linkColor, UIColor.link)
+
+        let systemLiveTheme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: IPadActiveTheme.from(preset: .system),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(systemLiveTheme.linkColor, UIColor.link)
 
         let externalAttrs = IPadLiveMarkdownStyler.linkAttributes(
             forURLString: "https://moretea-lab.tech",
@@ -32,7 +41,7 @@ final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
             theme: liveTheme
         )
 
-        XCTAssertEqual(externalAttrs[.foregroundColor] as? UIColor, UIColor.link)
+        XCTAssertEqual(externalAttrs[.foregroundColor] as? UIColor, UIColor(sepiaTheme.linkColor))
         XCTAssertEqual(
             anchorAttrs[.foregroundColor] as? UIColor,
             liveTheme.accentColor.withAlphaComponent(0.9)
@@ -481,5 +490,123 @@ final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
         let fnFont = try XCTUnwrap(storage.attribute(.font, at: ns.range(of: "Footnote body").location, effectiveRange: nil) as? UIFont)
         let expectedFnRounded = IPadLiveMarkdownFontCache.makeFont(size: 14.5, design: .rounded, weight: .regular, italic: false)
         XCTAssertEqual(fnFont.fontName, expectedFnRounded.fontName)
+    }
+
+    @MainActor
+    func testLiveEditorRestylesImmediatelyOnPresetChangeAndSameIDCommunityReimport() throws {
+        var text = "# Heading\n\nBody with `code` and [Link](https://example.com)\n"
+        var selectionBox: Any? = nil
+        var selectionRange = NSRange(location: 0, length: 0)
+        var requestedFocus: NSRange? = nil
+
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let themeV1 = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "reimport-live-test",
+            name: "Reimport V1",
+            colors: LeafspanCommunityTheme.Palette(
+                canvas: base.colors.canvas,
+                ink: base.colors.ink,
+                codeBackground: base.colors.codeBackground,
+                link: .init(light: "#1E5AA8", dark: "#7AB3F5")
+            ),
+            chrome: LeafspanCommunityTheme.ChromePalette(
+                toolbarSurface: base.chrome?.toolbarSurface ?? base.colors.codeBackground,
+                glassTint: base.chrome?.glassTint ?? base.colors.codeBackground,
+                accent: .init(light: "#2F5F98", dark: "#7FB2F0")
+            ),
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(fontDesign: "default", codeFontName: "Menlo"),
+            blocks: LeafspanCommunityTheme.Blocks(
+                headingColor: .init(light: "#1E5AA8", dark: "#7AB3F5"),
+                inlineCodeColor: .init(light: "#1E5AA8", dark: "#7AB3F5")
+            )
+        )
+        let themeV2 = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "reimport-live-test",
+            name: "Reimport V2",
+            colors: LeafspanCommunityTheme.Palette(
+                canvas: base.colors.canvas,
+                ink: base.colors.ink,
+                codeBackground: base.colors.codeBackground,
+                link: .init(light: "#8C3B2B", dark: "#F09B8A")
+            ),
+            chrome: LeafspanCommunityTheme.ChromePalette(
+                toolbarSurface: base.chrome?.toolbarSurface ?? base.colors.codeBackground,
+                glassTint: base.chrome?.glassTint ?? base.colors.codeBackground,
+                accent: .init(light: "#8C3B2B", dark: "#F09B8A")
+            ),
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(fontDesign: "serif", codeFontName: "Courier"),
+            blocks: LeafspanCommunityTheme.Blocks(
+                headingColor: .init(light: "#8C3B2B", dark: "#F09B8A"),
+                inlineCodeColor: .init(light: "#8C3B2B", dark: "#F09B8A")
+            )
+        )
+
+        let activeV1 = IPadActiveTheme.from(community: themeV1, fallback: .leafspan)
+        let activeV2 = IPadActiveTheme.from(community: themeV2, fallback: .leafspan)
+        XCTAssertEqual(activeV1.rawValue, activeV2.rawValue)
+        XCTAssertNotEqual(activeV1.cacheKey, activeV2.cacheKey)
+
+        let repV1 = IPadLiveMarkdownUITextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            selectionBox: .init(get: { selectionBox }, set: { selectionBox = $0 }),
+            selectionRange: .init(get: { selectionRange }, set: { selectionRange = $0 }),
+            requestedFocusRange: .init(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            theme: activeV1,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            onOpenLink: nil,
+            isScrollEnabled: true
+        )
+        let coordinator = repV1.makeCoordinator()
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.delegate = coordinator
+        textView.text = text
+        coordinator.lastSyncedText = text
+        coordinator.lastTintColorRawValue = activeV1.cacheKey
+        textView.tintColor = UIColor(activeV1.accent)
+        coordinator.restyle(textView, focusedOverride: false)
+
+        let ns = text as NSString
+        let h1Loc = ns.range(of: "Heading").location
+        let codeLoc = ns.range(of: "code").location
+        let initialHeadingColor = textView.textStorage.attribute(.foregroundColor, at: h1Loc, effectiveRange: nil) as? UIColor
+        let initialCodeFont = textView.textStorage.attribute(.font, at: codeLoc, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(initialHeadingColor, UIColor(activeV1.headingColor))
+        XCTAssertEqual(initialCodeFont?.familyName, "Menlo")
+
+        // Simulate same-ID community theme re-import while editor stays open on the same note.
+        let repV2 = IPadLiveMarkdownUITextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            selectionBox: .init(get: { selectionBox }, set: { selectionBox = $0 }),
+            selectionRange: .init(get: { selectionRange }, set: { selectionRange = $0 }),
+            requestedFocusRange: .init(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            theme: activeV2,
+            fontSize: 18,
+            lineSpacing: 7,
+            useSerifFont: false,
+            onOpenLink: nil,
+            isScrollEnabled: true
+        )
+        coordinator.parent = repV2
+        if coordinator.lastTintColorRawValue != activeV2.cacheKey {
+            coordinator.lastTintColorRawValue = activeV2.cacheKey
+            textView.tintColor = UIColor(activeV2.accent)
+        }
+        coordinator.restyleIfThemeChanged(textView)
+
+        let updatedHeadingColor = textView.textStorage.attribute(.foregroundColor, at: h1Loc, effectiveRange: nil) as? UIColor
+        let updatedCodeColor = textView.textStorage.attribute(.foregroundColor, at: codeLoc, effectiveRange: nil) as? UIColor
+        let updatedCodeFont = textView.textStorage.attribute(.font, at: codeLoc, effectiveRange: nil) as? UIFont
+        let updatedBodyFont = textView.textStorage.attribute(.font, at: ns.range(of: "Body").location, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(textView.tintColor, UIColor(activeV2.accent))
+        XCTAssertEqual(updatedHeadingColor, UIColor(activeV2.headingColor))
+        XCTAssertEqual(updatedCodeColor, UIColor(activeV2.inlineCodeColor))
+        XCTAssertEqual(updatedCodeFont?.familyName, "Courier")
+        XCTAssertEqual(updatedBodyFont?.pointSize ?? 0, 18, accuracy: 0.1)
     }
 }

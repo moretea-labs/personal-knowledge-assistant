@@ -188,7 +188,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         textView.text = text
         context.coordinator.lastSyncedText = text
-        context.coordinator.lastTintColorRawValue = theme.rawValue
+        context.coordinator.lastTintColorRawValue = theme.cacheKey
         context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.restyle(textView)
         if isScrollEnabled {
@@ -312,8 +312,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
     func updateUIView(_ textView: LiveMarkdownUITextView, context: Context) {
         context.coordinator.parent = self
-        if context.coordinator.lastTintColorRawValue != theme.rawValue {
-            context.coordinator.lastTintColorRawValue = theme.rawValue
+        if context.coordinator.lastTintColorRawValue != theme.cacheKey {
+            context.coordinator.lastTintColorRawValue = theme.cacheKey
             textView.tintColor = UIColor(theme.accent)
         }
         applyContainerLayout(to: textView)
@@ -421,10 +421,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         func restyleIfThemeChanged(_ textView: LiveMarkdownUITextView) {
-            let sig = themeSignature()
-            if sig != lastThemeSignature {
-                lastThemeSignature = sig
-                restyle(textView)
+            if themeSignature() != lastThemeSignature {
+                restyle(textView, forceFullRestyle: true)
             }
         }
 
@@ -739,7 +737,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         private func themeSignature() -> String {
             IPadLiveMarkdownUITextViewRepresentable.styleSignature(
-                themeRawValue: parent.theme.rawValue,
+                themeRawValue: parent.theme.cacheKey,
                 fontSize: parent.fontSize,
                 lineSpacing: parent.lineSpacing,
                 useSerifFont: parent.useSerifFont,
