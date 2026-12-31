@@ -101,9 +101,146 @@ final class WikiLinkPopoverTests: XCTestCase {
         model.selectedIndex = 0
 
         model.moveSelection(delta: -1)
-        XCTAssertEqual(model.currentSelection, second)
+        XCTAssertEqual(model.currentSelection, .note(second))
 
         model.moveSelection(delta: 1)
-        XCTAssertEqual(model.currentSelection, first)
+        XCTAssertEqual(model.currentSelection, .note(first))
+    }
+
+    func testBuildsSameDocumentHeadingItemsAndPreservesExistingAlias() {
+        let text = "# Intro\n\n## Architecture Overview\n\nSee [[#arch|Jump]]"
+        let ns = text as NSString
+        let caret = ns.range(of: "[[#arch").location + ("[[#arch" as NSString).length
+        guard let query = LeafspanWikiLinkParser.activeQuery(in: text, caretUTF16Offset: caret) else {
+            return XCTFail("Expected active heading query")
+        }
+
+        let items = WikiLinkPopoverSupport.buildItems(
+            query: query,
+            candidates: [],
+            excludingRelativePath: nil,
+            currentDraft: text,
+            resolveTargetHeadings: { _ in nil },
+            allowCreateAndLink: true
+        )
+        XCTAssertEqual(items, [.heading(title: "Architecture Overview", targetLink: nil)])
+
+        let edit = WikiLinkPopoverSupport.replacementString(
+            for: items[0],
+            query: query,
+            in: text
+        )
+        XCTAssertEqual(edit?.replacement, "[[#Architecture Overview|Jump]]")
+    }
+
+    func testResolvesCrossNoteHeadingsSafelyAndAppliesCanonicalTarget() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("WikiLinkPopoverTests-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Projects", isDirectory: true), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let targetURL = root.appendingPathComponent("Projects/Architecture.md")
+        try "# Architecture\n\n## Data Sync\n\n## Security Model\n".write(to: targetURL, atomically: true, encoding: .utf8)
+
+        let symlinkURL = root.appendingPathComponent("Projects/Linked.md")
+        try fm.createSymbolicLink(at: symlinkURL, withDestinationURL: targetURL)
+
+        let evictedURL = root.appendingPathComponent("Projects/CloudOnly.md")
+        let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedURL)
+        try Data().write(to: placeholderURL)
+
+        let items = [
+            NoteItem(url: targetURL, children: nil),
+            NoteItem(url: symlinkURL, children: nil),
+            NoteItem(url: evictedURL, children: nil)
+        ]
+
+        let candidates = WikiLinkCandidateCollector.collect(treeItems: items, globalItems: [], root: root)
+        XCTAssertEqual(candidates.first(where: { $0.title == "CloudOnly" })?.isCloudPlaceholder, true)
+
+        let text = "Read [[Architecture#sec"
+        guard let query = LeafspanWikiLinkParser.activeQuery(in: text, caretUTF16Offset: (text as NSString).length) else {
+            return XCTFail("Expected cross-note heading query")
+        }
+
+        let built = WikiLinkPopoverSupport.buildItems(
+            query: query,
+            candidates: candidates,
+            excludingRelativePath: nil,
+            currentDraft: text,
+            resolveTargetHeadings: { noteQuery in
+                WikiLinkCandidateCollector.resolveHeadings(
+                    forNoteQuery: noteQuery,
+                    treeItems: items,
+                    globalItems: [],
+                    root: root
+                )
+            },
+            allowCreateAndLink: true
+        )
+        XCTAssertEqual(built, [.heading(title: "Security Model", targetLink: "Projects/Architecture")])
+
+        let edit = WikiLinkPopoverSupport.replacementString(for: built[0], query: query, in: text)
+        XCTAssertEqual(edit?.replacement, "[[Projects/Architecture#Security Model]]")
+
+        let symlinkHeadings = WikiLinkCandidateCollector.resolveHeadings(
+            forNoteQuery: "Linked",
+            treeItems: items,
+            globalItems: [],
+            root: root
+        )
+        XCTAssertEqual(symlinkHeadings?.headings, [])
+
+        let evictedHeadings = WikiLinkCandidateCollector.resolveHeadings(
+            forNoteQuery: "CloudOnly",
+            treeItems: items,
+            globalItems: [],
+            root: root
+        )
+        XCTAssertEqual(evictedHeadings?.headings, [])
+
+        let unsavedOpenHeadings = WikiLinkCandidateCollector.resolveHeadings(
+            forNoteQuery: "Architecture",
+            treeItems: items,
+            globalItems: [],
+            root: root,
+            activeNoteURL: targetURL,
+            activeDraft: "# Architecture\n\n## Unsaved Section\n"
+        )
+        XCTAssertEqual(unsavedOpenHeadings?.headings, ["Architecture", "Unsaved Section"])
+    }
+
+    func testBuildsCreateAndLinkItemAndSkipsInsertWhenCreationFails() {
+        let existing = LeafspanWikiLinkCandidate(title: "Design Notes", relativePath: "Design Notes.md", linkTarget: "Design Notes")
+        let text = "Compare [[Fresh Concept"
+        guard let query = LeafspanWikiLinkParser.activeQuery(in: text, caretUTF16Offset: (text as NSString).length) else {
+            return XCTFail("Expected wikilink query")
+        }
+
+        let items = WikiLinkPopoverSupport.buildItems(
+            query: query,
+            candidates: [existing],
+            excludingRelativePath: nil,
+            currentDraft: text,
+            resolveTargetHeadings: { _ in nil },
+            allowCreateAndLink: true
+        )
+        XCTAssertEqual(items, [.createNote(title: "Fresh Concept")])
+
+        let aborted = WikiLinkPopoverSupport.replacementString(
+            for: items[0],
+            query: query,
+            in: text,
+            createNoteTarget: { _ in nil }
+        )
+        XCTAssertNil(aborted)
+
+        let created = WikiLinkPopoverSupport.replacementString(
+            for: items[0],
+            query: query,
+            in: text,
+            createNoteTarget: { "Inbox/\($0)" }
+        )
+        XCTAssertEqual(created?.replacement, "[[Inbox/Fresh Concept]]")
     }
 }
