@@ -23,7 +23,7 @@ struct SidebarIconRailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 5) {
+            VStack(spacing: LeafspanRawTokens.Spacing.compact) {
                 railButton(.notes, symbol: "doc.text", title: language.text("Notes"))
                 railButton(.shortNotes, symbol: "bolt", title: SidebarTab.shortNotes.localizedTitle(language: language))
                 railButton(.recent, symbol: "clock", title: language.text("Recent"))
@@ -33,16 +33,16 @@ struct SidebarIconRailView: View {
             .padding(.horizontal, 5)
             // Align the first 34pt navigation control with the adjacent 38pt header row (midline 19pt).
             .padding(.top, 2)
-            .padding(.bottom, 7)
+            .padding(.bottom, LeafspanRawTokens.Spacing.standard)
 
             Spacer(minLength: 12)
             Rectangle()
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07))
                 .frame(width: 22, height: 0.5)
-                .padding(.bottom, 6)
+                .padding(.bottom, LeafspanRawTokens.Spacing.standard)
                 .accessibilityHidden(true)
 
-            VStack(spacing: 5) {
+            VStack(spacing: LeafspanRawTokens.Spacing.compact) {
                 if showProButton, let onOpenPro {
                     Button(action: onOpenPro) {
                         LeafspanIcon(
@@ -96,9 +96,9 @@ struct SidebarIconRailView: View {
                 .accessibilityIdentifier("pks-sidebar-settings")
             }
             .padding(.horizontal, 5)
-            .padding(.bottom, 10)
+            .padding(.bottom, LeafspanRawTokens.Spacing.standard)
         }
-        .frame(width: 46)
+        .frame(width: 44)
         .frame(maxHeight: .infinity)
     }
 
@@ -113,7 +113,7 @@ struct SidebarIconRailView: View {
             : LeafspanRawTokens.Control.railNavigationTarget
         return LeafspanIcon(
             systemName: symbol,
-            size: NotesGeometry.railSymbolSize,
+            size: NotesGeometry.railSymbolOpticalSize(symbol),
             strokeWidth: 1.5
         )
             .foregroundStyle(NotesGeometry.railSymbolTint(selected: selected, hovered: hovered))

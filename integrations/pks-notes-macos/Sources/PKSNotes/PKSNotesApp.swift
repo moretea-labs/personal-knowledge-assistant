@@ -660,7 +660,8 @@ struct NotesWindow: View {
         }
     }
     @State private var sidebarTab: SidebarTab = .notes
-    @AppStorage("pks.sidebar.draftsExpanded") private var draftsExpanded = true
+    @AppStorage("pks.sidebar.draftsExpanded") private var draftsExpanded = false
+    @State private var showCategoryFilters = false
     @State private var sidebarCategoryFilter: SidebarCategoryFilter = .all
     @State private var sidebarCategoryVisibleLimit = 60
     @State private var pendingEditorFocus: URL?
@@ -1395,7 +1396,7 @@ struct NotesWindow: View {
                             .help(language.text("Double-click to rename"))
                     }
                     Text(language.text("Draft"))
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
@@ -1405,7 +1406,7 @@ struct NotesWindow: View {
                         )
                         .help(language.text("Not saved as a file yet. Press ⌘S to save."))
                 } else if hasActiveDocumentTitle {
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(toolbarDocumentFileName)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
@@ -1418,8 +1419,8 @@ struct NotesWindow: View {
                             LeafspanHoverContainer { isPathHovered in
                                 HStack(spacing: 4) {
                                     Text(path.compactBreadcrumb(maxDisplayUnits: isCompactToolbarTitle ? 48 : 30))
-                                        .font(.system(size: 9.5, weight: .medium))
-                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(.secondary.opacity(0.95))
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                         .layoutPriority(-1)
@@ -3938,7 +3939,7 @@ struct NotesWindow: View {
                         + (linkingMindMapNode ? 44 : 0)
                 )
         )
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(theme.chromeToolbarSurface(for: colorScheme))
         .onChange(of: quickOpenQuery) { _, _ in
             quickOpenIndex = 0
         }
@@ -4052,7 +4053,7 @@ struct NotesWindow: View {
             width: 560,
             height: min(560, max(230, CGFloat(max(1, mindMapSectionHeadings.count)) * 44 + 92))
         )
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(theme.chromeToolbarSurface(for: colorScheme))
     }
 
     private var sidebarCategoryFilterStrip: some View {
@@ -4080,9 +4081,61 @@ struct NotesWindow: View {
                     .pointingHandCursor()
                 }
             }
-            .padding(.horizontal, 2)
+            .padding(.leading, LeafspanRawTokens.HorizontalRhythm.horizontalInset)
+            .padding(.trailing, 20)
         }
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.88),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func compactDraftTimestamp(_ date: Date) -> String {
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
+        let minutes = seconds / 60
+        let hours = minutes / 60
+        let days = hours / 24
+        let weeks = days / 7
+        let months = max(1, days / 30)
+        switch language.resolved {
+        case .simplifiedChinese:
+            if seconds < 60 { return "刚刚" }
+            if minutes < 60 { return "\(minutes) 分钟前" }
+            if hours < 24 { return "\(hours) 小时前" }
+            if days < 14 { return "\(days) 天前" }
+            if weeks < 8 { return "\(weeks) 周前" }
+            return "\(months) 个月前"
+        case .japanese:
+            if seconds < 60 { return "たった今" }
+            if minutes < 60 { return "\(minutes) 分前" }
+            if hours < 24 { return "\(hours) 時間前" }
+            if days < 14 { return "\(days) 日前" }
+            if weeks < 8 { return "\(weeks) 週間前" }
+            return "\(months) か月前"
+        case .system, .english:
+            if seconds < 60 { return "Just now" }
+            if minutes < 60 { return "\(minutes)m ago" }
+            if hours < 24 { return "\(hours)h ago" }
+            if days < 14 { return "\(days)d ago" }
+            if weeks < 8 { return "\(weeks)w ago" }
+            return "\(months)mo ago"
+        }
+    }
+
+    private func draftIconName(for draft: AnonymousDraftSummary) -> String {
+        let lower = draft.title.lowercased()
+        if lower.contains("mind map") || draft.title.contains("思维导图") || draft.title.contains("导图") {
+            return "point.3.connected.trianglepath.dotted"
+        }
+        return "doc.text"
     }
 
     private var filteredCategoryRows: [NoteTreePresentation.Row] {
@@ -4208,16 +4261,16 @@ struct NotesWindow: View {
             LeafspanIcon(
                 systemName: row.item.iconName,
                 size: NotesGeometry.treeSymbolSize,
-                strokeWidth: 1.45
+                strokeWidth: 1.35
             )
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.62))
             .frame(width: NotesGeometry.treeIconWidth, height: NotesGeometry.treeRowHeight)
         }
     }
 
     private func fileTreeFolderLabel(_ row: NoteTreePresentation.Row) -> some View {
         Text(row.item.name)
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.system(size: LeafspanRawTokens.HorizontalRhythm.labelSize, weight: .medium))
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .lineLimit(1)
@@ -5011,9 +5064,14 @@ struct NotesWindow: View {
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 10)
                             .frame(height: 28)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .background(
+                                LeafspanSemanticTokens.controlFill(active: false, hovered: false, for: colorScheme) == .clear
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
+                                    : LeafspanSemanticTokens.controlHoverFill(for: colorScheme),
+                                in: RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.control, style: .continuous)
+                            )
                             .overlay {
-                                Capsule()
+                                RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.control, style: .continuous)
                                     .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.5)
                                     .allowsHitTesting(false)
                             }
@@ -5041,9 +5099,12 @@ struct NotesWindow: View {
                                 .foregroundStyle(isHovered ? Color.primary : Color.secondary)
                                 .padding(.horizontal, 10)
                                 .frame(height: 28)
-                                .background(.ultraThinMaterial, in: Capsule())
+                                .background(
+                                    LeafspanSemanticTokens.controlFill(active: false, hovered: isHovered, for: colorScheme),
+                                    in: RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.control, style: .continuous)
+                                )
                                 .overlay {
-                                    Capsule()
+                                    RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.control, style: .continuous)
                                         .strokeBorder(
                                             Color.primary.opacity(isHovered ? 0.14 : (colorScheme == .dark ? 0.10 : 0.07)),
                                             lineWidth: 0.5
@@ -5509,10 +5570,6 @@ struct NotesWindow: View {
                 onOpenPro: { presentProPaywall(nil) }
             )
 
-            Rectangle()
-                .fill(NotesGeometry.chromeHairline(for: colorScheme))
-                .frame(width: 0.5)
-
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     if sidebarTab == .notes {
@@ -5585,8 +5642,7 @@ struct NotesWindow: View {
                     .accessibilityLabel(language.text("Create"))
                     .accessibilityIdentifier("pks-new-item-menu")
                 }
-                .padding(.leading, 14)
-                .padding(.trailing, 10)
+                .padding(.horizontal, LeafspanRawTokens.HorizontalRhythm.horizontalInset)
                 .frame(height: NotesGeometry.secondaryToolbarHeight)
                 .transaction { $0.animation = nil }
                 .sheet(isPresented: $showingVaultManager) {
@@ -5650,24 +5706,49 @@ struct NotesWindow: View {
                     } else if model.searching {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Text("⌘⇧F")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(
-                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            )
+                        HStack(spacing: 4) {
+                            Text("⌘⇧F")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                )
+                            if sidebarTab == .notes {
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        showCategoryFilters.toggle()
+                                    }
+                                } label: {
+                                    Image(systemName: (showCategoryFilters || sidebarCategoryFilter != .all)
+                                          ? "line.3.horizontal.decrease.circle.fill"
+                                          : "line.3.horizontal.decrease.circle")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(
+                                            (showCategoryFilters || sidebarCategoryFilter != .all)
+                                                ? Color.accentColor
+                                                : Color.secondary.opacity(0.75)
+                                        )
+                                        .frame(width: 20, height: 20)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .pointingHandCursor()
+                                .help(language.localized(en: "Filter by type", zh: "按类型筛选", ja: "種類で絞り込み"))
+                                .accessibilityIdentifier("pks-sidebar-filter-toggle")
+                            }
+                        }
                     }
                 }
             }
-            .padding(.horizontal, 11)
-            .frame(height: 33)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
             .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.035),
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.control, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.control, style: .continuous)
                     .strokeBorder(
                         searchFieldFocused
                             ? theme.brandAccent.opacity(0.65)
@@ -5676,9 +5757,9 @@ struct NotesWindow: View {
                     )
                     .allowsHitTesting(false)
             }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 5)
-                    .padding(.bottom, 9)
+                    .padding(.horizontal, LeafspanRawTokens.HorizontalRhythm.horizontalInset)
+                    .padding(.top, LeafspanRawTokens.Spacing.compact)
+                    .padding(.bottom, LeafspanRawTokens.Spacing.standard)
                 }
 
             SearchStateInvalidationHost(state: model.searchState) {
@@ -5736,6 +5817,12 @@ struct NotesWindow: View {
                         )
                     case .notes:
                         LazyVStack(alignment: .leading, spacing: 2) {
+                    if showCategoryFilters || sidebarCategoryFilter != .all {
+                        sidebarCategoryFilterStrip
+                            .padding(.top, 2)
+                            .padding(.bottom, 4)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                     if !model.savedDrafts.isEmpty {
                         VStack(alignment: .leading, spacing: 3) {
                             Button {
@@ -5752,12 +5839,12 @@ struct NotesWindow: View {
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(.secondary)
                                     Text("\(model.savedDrafts.count)")
-                                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
                                         .foregroundStyle(.tertiary)
                                     Spacer(minLength: 4)
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.top, 8)
+                                .padding(.horizontal, LeafspanRawTokens.HorizontalRhythm.horizontalInset)
+                                .padding(.top, LeafspanRawTokens.Spacing.standard)
                                 .padding(.bottom, 2)
                                 .contentShape(Rectangle())
                             }
@@ -5776,20 +5863,24 @@ struct NotesWindow: View {
                                             focusEditorAtEnd()
                                         } label: {
                                             HStack(spacing: 8) {
-                                                Image(systemName: "doc.text")
+                                                Image(systemName: draftIconName(for: savedDraft))
+                                                    .font(.system(size: 11.5))
                                                     .foregroundStyle(.secondary)
+                                                    .frame(width: 14)
                                                 Text(savedDraft.title == "Untitled"
                                                      ? language.text("Untitled")
                                                      : savedDraft.title)
                                                     .lineLimit(1)
                                                 Spacer(minLength: 8)
-                                                Text(savedDraft.modifiedAt, style: .relative)
-                                                    .font(.caption2)
+                                                Text(compactDraftTimestamp(savedDraft.modifiedAt))
+                                                    .font(.system(size: 10.5))
+                                                    .monospacedDigit()
                                                     .foregroundStyle(.tertiary)
+                                                    .help(savedDraft.modifiedAt.formatted(date: .abbreviated, time: .shortened))
                                             }
-                                            .font(.system(size: 12))
-                                            .padding(.leading, 10)
-                                            .padding(.vertical, 7)
+                                            .font(.system(size: LeafspanRawTokens.HorizontalRhythm.labelSize))
+                                            .padding(.leading, LeafspanRawTokens.HorizontalRhythm.horizontalInset)
+                                            .frame(height: NotesGeometry.treeRowHeight)
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -5832,8 +5923,6 @@ struct NotesWindow: View {
                         .padding(.bottom, 8)
                     }
                         Group {
-                            sidebarCategoryFilterStrip
-                                .padding(.bottom, 6)
                             if model.loadingFiles {
                                 HStack {
                                     ProgressView().controlSize(.small)
@@ -6943,7 +7032,7 @@ struct NotesWindow: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(theme.chromeToolbarSurface(for: colorScheme))
                 .overlay(alignment: .top) {
                     Rectangle()
                         .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))

@@ -1361,9 +1361,35 @@ extension Theme {
                 )
                 .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))
             }
+            .numberedListMarker { configuration in
+                Text("\(configuration.itemNumber).")
+                    .font(.system(size: bodySize * 0.94, weight: .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(theme.ink.opacity(0.45))
+                    .relativeFrame(minWidth: .em(1.5), alignment: .trailing)
+            }
+            .bulletedListMarker { configuration in
+                Group {
+                    switch min(max(configuration.listLevel, 1), 3) {
+                    case 1:
+                        Circle()
+                            .fill(theme.ink.opacity(0.42))
+                            .frame(width: 4.5, height: 4.5)
+                    case 2:
+                        Circle()
+                            .strokeBorder(theme.ink.opacity(0.45), lineWidth: 1)
+                            .frame(width: 4.5, height: 4.5)
+                    default:
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(theme.ink.opacity(0.38))
+                            .frame(width: 4.5, height: 4.5)
+                    }
+                }
+                .relativeFrame(minWidth: .em(1.2), alignment: .center)
+            }
             .listItem { configuration in
                 configuration.label
-                    .markdownMargin(top: .em(type.listSpacing))
+                    .markdownMargin(top: .em(max(type.listSpacing, 0.42)))
             }
             .table { configuration in
                 LeafspanExpandableTableBlock(configuration: configuration, theme: theme)

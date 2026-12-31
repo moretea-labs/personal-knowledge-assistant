@@ -154,33 +154,34 @@ struct LeafspanReadingSubheadingView: View {
     }
 }
 
-/// Theme-tinted blockquote callout with left accent bar and optional italic voice.
+/// Theme-tinted blockquote callout with flush left accent bar and optional italic voice.
 struct LeafspanReadingBlockquoteView: View {
     let configuration: BlockConfiguration
     let theme: NotesTheme
 
     var body: some View {
         let type = theme.typography
-        HStack(alignment: .top, spacing: max(10, type.quoteInset)) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(theme.blockquoteBorderColor)
-                .frame(width: max(1.5, theme.quoteRuleWidth))
-            Group {
-                if theme.quoteItalic {
-                    configuration.label.italic()
-                } else {
-                    configuration.label
-                }
+        let shape = RoundedRectangle(cornerRadius: theme.quoteCornerRadius, style: .continuous)
+        let ruleWidth = max(2.5, theme.quoteRuleWidth)
+        Group {
+            if theme.quoteItalic {
+                configuration.label.italic()
+            } else {
+                configuration.label
             }
-            .foregroundStyle(theme.ink.opacity(theme.quoteTextOpacity))
         }
-        .padding(.vertical, 9)
-        .padding(.horizontal, 13)
+        .foregroundStyle(theme.ink.opacity(theme.quoteTextOpacity))
+        .padding(.vertical, 13)
+        .padding(.leading, max(16, type.quoteInset + ruleWidth + 4))
+        .padding(.trailing, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: theme.quoteCornerRadius, style: .continuous)
-                .fill(theme.blockquoteBackground)
-        )
-        .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))
+        .background(theme.blockquoteBackground)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(theme.blockquoteBorderColor)
+                .frame(width: ruleWidth)
+        }
+        .clipShape(shape)
+        .markdownMargin(top: .rem(0.6), bottom: .rem(type.paragraphSpacing))
     }
 }
