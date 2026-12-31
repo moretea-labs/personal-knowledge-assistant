@@ -1270,6 +1270,7 @@ struct MindMapCanvas: View {
             } label: {
                 Image(systemName: "plus")
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
             }
             .disabled(nodes.isEmpty || !projectionReady || !projectionBelongsToSelectedDocument)
             .help("\(language.text("Add Child")) · Tab")
@@ -1281,6 +1282,7 @@ struct MindMapCanvas: View {
             } label: {
                 Image(systemName: "plus.square.on.square")
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
             }
             .disabled(nodes.isEmpty || !projectionReady || !projectionBelongsToSelectedDocument)
             .help("\(language.text("Add Sibling")) · Return")
@@ -1292,6 +1294,7 @@ struct MindMapCanvas: View {
             } label: {
                 Image(systemName: "pencil")
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
             }
             .disabled(selectedID == nil || editingNodeID != nil || !projectionIsCurrent)
             .help("\(language.text("Rename node")) · E")
@@ -1395,6 +1398,7 @@ struct MindMapCanvas: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
             }
             .help(language.text("Node Actions"))
             .accessibilityLabel(language.text("Node Actions"))
@@ -1442,6 +1446,7 @@ struct MindMapCanvas: View {
         } label: {
             Image(systemName: "rectangle.split.2x1")
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
         }
         .help(language.text(sourcePaneVisible ? "Hide Markdown" : "Show Markdown Beside Map"))
         .accessibilityLabel(language.text(sourcePaneVisible ? "Hide Markdown" : "Show Markdown Beside Map"))
@@ -1457,6 +1462,7 @@ struct MindMapCanvas: View {
             } label: {
                 Image(systemName: "minus.magnifyingglass")
                     .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
             }
             .help("\(language.text("Zoom out")) · ⌘-")
             .accessibilityLabel(language.text("Zoom out"))
@@ -1476,6 +1482,7 @@ struct MindMapCanvas: View {
             } label: {
                 Image(systemName: "plus.magnifyingglass")
                     .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
             }
             .help("\(language.text("Zoom in")) · ⌘+")
             .accessibilityLabel(language.text("Zoom in"))
@@ -1560,6 +1567,7 @@ struct MindMapCanvas: View {
         } label: {
             Image(systemName: "viewfinder")
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
         }
         .menuIndicator(.hidden)
         .help("\(language.text("View Options")) · \(Int((liveViewportZoom * 100).rounded()))%")
@@ -1664,6 +1672,7 @@ struct MindMapCanvas: View {
         } label: {
             Image(systemName: "square.and.pencil")
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
         }
         .menuIndicator(.hidden)
         .help(language.text("Node Actions"))
@@ -1745,6 +1754,7 @@ struct MindMapCanvas: View {
         } label: {
             Image(systemName: "square.and.arrow.up")
                 .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
         }
         .menuIndicator(.hidden)
         .help(language.text("Export Mind Map"))

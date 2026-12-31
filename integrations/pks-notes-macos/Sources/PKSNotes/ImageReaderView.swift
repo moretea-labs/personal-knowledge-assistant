@@ -159,6 +159,7 @@ struct ImageReaderView: View {
                 } label: {
                     Image(systemName: "minus")
                         .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Zoom Out"))
@@ -176,6 +177,7 @@ struct ImageReaderView: View {
                 } label: {
                     Image(systemName: "plus")
                         .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Zoom In"))

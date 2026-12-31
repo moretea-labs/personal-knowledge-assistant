@@ -139,6 +139,8 @@ struct NotesAppearanceSettings: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis")
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
                         }
                         .menuStyle(.borderlessButton)
                         .frame(width: 24)

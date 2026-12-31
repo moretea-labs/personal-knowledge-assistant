@@ -461,6 +461,7 @@ struct LiveMarkdownFindBar: View {
                         Image(systemName: "chevron.up")
                             .font(.system(size: 11, weight: .semibold))
                             .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .disabled(matchCount == 0)
@@ -471,6 +472,7 @@ struct LiveMarkdownFindBar: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 11, weight: .semibold))
                             .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .disabled(matchCount == 0)

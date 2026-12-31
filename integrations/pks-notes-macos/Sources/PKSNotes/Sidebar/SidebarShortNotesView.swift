@@ -221,6 +221,7 @@ struct SidebarShortNotesView: View {
                                 : (SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count) ? Color.secondary : Color.secondary.opacity(0.45))
                         )
                         .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!isSelectingForMerge && !SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count))
@@ -237,6 +238,7 @@ struct SidebarShortNotesView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(theme.brandAccent)
                         .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(

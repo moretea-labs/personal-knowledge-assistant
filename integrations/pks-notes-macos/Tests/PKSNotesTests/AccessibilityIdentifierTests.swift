@@ -217,4 +217,47 @@ final class AccessibilityIdentifierTests: XCTestCase {
             )
         }
     }
+
+    func testFramedIconButtonsDeclareContentShape() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let contracts: [(file: String, marker: String)] = [
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"plus\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"plus.square.on.square\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"pencil\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"ellipsis.circle\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"rectangle.split.2x1\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"minus.magnifyingglass\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"plus.magnifyingglass\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"viewfinder\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"square.and.pencil\")"),
+            ("Sources/PKSNotes/MindMapCanvas.swift", "Image(systemName: \"square.and.arrow.up\")"),
+            ("Sources/PKSNotes/Editor/LiveMarkdownFindBar.swift", "Image(systemName: \"chevron.up\")"),
+            ("Sources/PKSNotes/Editor/LiveMarkdownFindBar.swift", "Image(systemName: \"chevron.down\")"),
+            ("Sources/PKSNotes/ImageReaderView.swift", "Image(systemName: \"minus\")"),
+            ("Sources/PKSNotes/ImageReaderView.swift", "Image(systemName: \"plus\")"),
+            ("Sources/PKSNotes/LeafnoteCanvasView.swift", "Image(systemName: \"rectangle.3.group\")"),
+            ("Sources/PKSNotes/PKSNotesApp.swift", "Image(systemName: \"xmark\")"),
+            ("Sources/PKSNotes/Sidebar/SidebarShortNotesView.swift", "Image(systemName: \"mic.fill\")"),
+            ("Sources/PKSNotes/NotesAppearanceSettings.swift", "Image(systemName: \"ellipsis\")"),
+        ]
+        for contract in contracts {
+            let source = try String(
+                contentsOf: packageRoot.appendingPathComponent(contract.file),
+                encoding: .utf8
+            )
+            let lines = source.components(separatedBy: .newlines)
+            let index = try XCTUnwrap(
+                lines.firstIndex(where: { $0.contains(contract.marker) }),
+                "Missing \(contract.marker) in \(contract.file)"
+            )
+            let window = lines[index..<min(lines.count, index + 6)].joined(separator: "\n")
+            XCTAssertTrue(
+                window.contains(".contentShape(Rectangle())"),
+                "\(contract.file) around \(contract.marker) must declare .contentShape(Rectangle()) so icon-only buttons keep full hit-target and AX frames"
+            )
+        }
+    }
 }

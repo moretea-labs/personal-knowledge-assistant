@@ -1319,6 +1319,7 @@ struct LeafnoteCanvasView: View {
                         .font(.system(size: 13, weight: .medium))
                         .frame(width: 28, height: 28)
                         .foregroundStyle(.primary)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Auto-arrange flowchart nodes into clean layers"))
