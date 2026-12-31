@@ -17,6 +17,7 @@
 "Save" = "保存";
 "Markdown Editor" = "Markdown 编辑器";
 "Unable to Save Document" = "无法保存文档";
+"Save Copy" = "保存副本";
 "Search notes" = "搜索笔记";
 "Type to search file names and Markdown content." = "搜索文件名和 Markdown 正文。";
 "No Results" = "无搜索结果";

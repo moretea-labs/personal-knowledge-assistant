@@ -159,4 +159,20 @@ final class LeafspanIPadSaveResilienceTests: XCTestCase {
             XCTAssertEqual(path, symlink.standardizedFileURL.path)
         }
     }
+
+    func testRecoveryCopyHelperHandlesCollisionsAndPreservesContent() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-recovery-copy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let source = tempDir.appendingPathComponent("Draft.md")
+        let first = try IPadSaveRecoveryHelper.saveMarkdownCopy(text: "First snapshot", for: source)
+        let second = try IPadSaveRecoveryHelper.saveMarkdownCopy(text: "Second snapshot", for: source)
+
+        XCTAssertEqual(first.lastPathComponent, "Draft (Recovery Copy).md")
+        XCTAssertEqual(second.lastPathComponent, "Draft (Recovery Copy 2).md")
+        XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "First snapshot")
+        XCTAssertEqual(try String(contentsOf: second, encoding: .utf8), "Second snapshot")
+    }
 }

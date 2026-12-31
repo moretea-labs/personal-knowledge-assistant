@@ -165,13 +165,14 @@ struct IPadTransientSaveRetryPolicy: Sendable {
                  .fileReadCorruptFile,
                  .fileReadInapplicableStringEncoding:
                 return false
+            case .ubiquitousFileNotUploadedDueToQuota:
+                return false
             case .fileLocking,
                  .fileWriteUnknown,
                  .fileReadUnknown,
                  .xpcConnectionInterrupted,
-                 .xpcConnectionInvalid,
-                 .ubiquitousFileNotUploadedDueToQuota:
-                return code != .ubiquitousFileNotUploadedDueToQuota
+                 .xpcConnectionInvalid:
+                return true
             default:
                 break
             }
@@ -222,12 +223,55 @@ struct IPadTransientSaveRetryPolicy: Sendable {
     }
 }
 
+/// Helpers for non-destructively preserving unsaved document content when primary
+/// disk/iCloud writes fail permanently (e.g. permission, read-only, or conflict).
+enum IPadSaveRecoveryHelper {
+    static func uniqueRecoveryURL(
+        for sourceURL: URL,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL {
+        let dir = sourceURL.deletingLastPathComponent()
+        let ext = sourceURL.pathExtension
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        let baseStem = stem.isEmpty ? "Untitled" : stem
+        for attempt in 1...100 {
+            let suffix = attempt == 1 ? " (Recovery Copy)" : " (Recovery Copy \(attempt))"
+            let fileName = ext.isEmpty ? "\(baseStem)\(suffix)" : "\(baseStem)\(suffix).\(ext)"
+            let candidate = dir.appendingPathComponent(fileName)
+            if !fileExists(candidate.path) {
+                return candidate
+            }
+        }
+        let fallbackName = ext.isEmpty
+            ? "\(baseStem) (Recovery Copy \(UUID().uuidString.prefix(8)))"
+            : "\(baseStem) (Recovery Copy \(UUID().uuidString.prefix(8))).\(ext)"
+        return dir.appendingPathComponent(fallbackName)
+    }
+
+    static func saveMarkdownCopy(
+        text: String,
+        for sourceURL: URL,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let target = sourceURL.standardizedFileURL
+        let destination = uniqueRecoveryURL(
+            for: target,
+            fileExists: { fileManager.fileExists(atPath: $0) }
+        )
+        let data = Data(text.utf8)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destination, fileManager: fileManager)
+        return destination
+    }
+}
+
 /// Unified, non-blocking top banner surfaced when a Markdown, `.leafnote`, or PDF
-/// save exhausts retries. Keeps the editor interactive while offering one-tap Retry.
+/// save exhausts retries. Keeps the editor interactive while offering one-tap Retry
+/// and optional Save Copy recovery.
 struct IPadSaveErrorBanner: View {
     let message: String
     let theme: IPadActiveTheme
     let onRetry: () -> Void
+    var onSaveCopy: (() -> Void)? = nil
     let onDismiss: () -> Void
 
     var body: some View {
@@ -252,6 +296,26 @@ struct IPadSaveErrorBanner: View {
             }
 
             Spacer(minLength: 4)
+
+            if let onSaveCopy {
+                Button(action: onSaveCopy) {
+                    Text(String(localized: "Save Copy"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule()
+                                .fill(theme.canvas)
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(theme.hairline, lineWidth: 1)
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.saveErrorBanner.saveCopy")
+            }
 
             Button(action: onRetry) {
                 Text(String(localized: "Retry"))
@@ -289,5 +353,82 @@ struct IPadSaveErrorBanner: View {
         .padding(.horizontal, 14)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("leafspan.saveErrorBanner")
+    }
+}
+
+extension View {
+    func saveErrorBanner(
+        message: String?,
+        theme: IPadActiveTheme,
+        onRetry: @escaping () -> Void,
+        onSaveCopy: (() -> Void)? = nil,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            if let message {
+                IPadSaveErrorBanner(
+                    message: message,
+                    theme: theme,
+                    onRetry: onRetry,
+                    onSaveCopy: onSaveCopy,
+                    onDismiss: onDismiss
+                )
+                .padding(.top, 6)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+    }
+}
+
+extension IPadSaveErrorBanner {
+    @ViewBuilder
+    static func inlineNotice(
+        message: String?,
+        theme: IPadActiveTheme,
+        onRetry: @escaping () -> Void,
+        onSaveCopy: (() -> Void)? = nil,
+        onDismiss: @escaping () -> Void
+    ) -> some View {
+        if let message {
+            IPadSaveErrorBanner(
+                message: message,
+                theme: theme,
+                onRetry: onRetry,
+                onSaveCopy: onSaveCopy,
+                onDismiss: onDismiss
+            )
+            .padding(.top, 6)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
+
+struct IPadHandwrittenTopNoticeStack: View {
+    let saveErrorMessage: String?
+    let statusMessage: String?
+    let theme: IPadActiveTheme
+    let onRetrySave: () -> Void
+    let onDismissSaveError: () -> Void
+
+    var body: some View {
+        Group {
+            IPadSaveErrorBanner.inlineNotice(
+                message: saveErrorMessage,
+                theme: theme,
+                onRetry: onRetrySave,
+                onDismiss: onDismissSaveError
+            )
+            if let statusMessage {
+                IPadFloatingGlassPill(cornerRadius: 14) {
+                    Text(statusMessage)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                }
+                .padding(.top, 4)
+                .transition(.opacity)
+            }
+        }
     }
 }

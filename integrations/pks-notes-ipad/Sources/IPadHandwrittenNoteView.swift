@@ -74,6 +74,8 @@ struct IPadHandwrittenNoteView: View {
     @State private var packageReloadToken = 0
     @State private var suppressDisappearSave = false
     @State private var statusMessage: String?
+    @State private var saveErrorMessage: String?
+    @State private var failedStoreWriteRetry: (@MainActor () -> Void)?
     @State private var isExporting = false
     @State private var showsPagesPopover = false
     @State private var showsInsertPageSheet = false
@@ -264,17 +266,7 @@ struct IPadHandwrittenNoteView: View {
                         .padding(.top, 10)
                         .padding(.trailing, 14)
                     }
-                    if let statusMessage {
-                        IPadFloatingGlassPill(cornerRadius: 14) {
-                            Text(statusMessage)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(appearance.theme.ink)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                        }
-                        .padding(.top, 4)
-                        .transition(.opacity)
-                    }
+                    IPadHandwrittenTopNoticeStack(saveErrorMessage: saveErrorMessage, statusMessage: statusMessage, theme: appearance.theme, onRetrySave: { failedStoreWriteRetry?() }, onDismissSaveError: { self.saveErrorMessage = nil; self.failedStoreWriteRetry = nil })
                     Spacer()
                 }
             } else {
@@ -287,17 +279,7 @@ struct IPadHandwrittenNoteView: View {
                         .padding(.top, horizontalSizeClass == .compact ? 0 : 8)
                         .padding(.horizontal, 14)
 
-                    if let statusMessage {
-                        IPadFloatingGlassPill(cornerRadius: 14) {
-                            Text(statusMessage)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(appearance.theme.ink)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                        }
-                        .padding(.top, 4)
-                        .transition(.opacity)
-                    }
+                    IPadHandwrittenTopNoticeStack(saveErrorMessage: saveErrorMessage, statusMessage: statusMessage, theme: appearance.theme, onRetrySave: { failedStoreWriteRetry?() }, onDismissSaveError: { self.saveErrorMessage = nil; self.failedStoreWriteRetry = nil })
 
                     if connectingFromNodeID != nil {
                         IPadFloatingGlassPill(cornerRadius: 14) {
@@ -1631,8 +1613,13 @@ struct IPadHandwrittenNoteView: View {
         guard !suppressDisappearSave else { return }
         IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: targetURL) { resolvedURL in
             try await write(LeafspanInkPackageStore(rootURL: resolvedURL))
+            saveErrorMessage = nil
+            failedStoreWriteRetry = nil
         } onError: { error in
-            showTransientStatus(error.localizedDescription)
+            saveErrorMessage = error.localizedDescription
+            failedStoreWriteRetry = {
+                enqueueStoreWrite(invalidating: targetURL, write)
+            }
         }
     }
 

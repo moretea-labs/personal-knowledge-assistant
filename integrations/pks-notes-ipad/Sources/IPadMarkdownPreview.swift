@@ -241,21 +241,13 @@ struct MarkdownFilePreview: View {
         .onChange(of: pendingMarkdownAnchor?.token) { _, _ in
             applyPendingMarkdownAnchorIfNeeded()
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if saveFailed {
-                IPadSaveErrorBanner(
-                    message: saveErrorMessage ?? "",
-                    theme: appearance.theme,
-                    onRetry: { save() },
-                    onDismiss: {
-                        saveFailed = false
-                        saveErrorMessage = nil
-                    }
-                )
-                .padding(.top, 6)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
+        .saveErrorBanner(
+            message: saveFailed ? (saveErrorMessage ?? "") : nil,
+            theme: appearance.theme,
+            onRetry: { save() },
+            onSaveCopy: { saveRecoveryCopy() },
+            onDismiss: { saveFailed = false; saveErrorMessage = nil }
+        )
         .safeAreaInset(edge: .top, spacing: 0) {
             if presentation == .studyNote {
                 IPadMarkdownStudyNoteHeaderBar(
@@ -842,6 +834,13 @@ struct MarkdownFilePreview: View {
                 saveErrorMessage = error.localizedDescription
             }
         }
+    }
+
+    private func saveRecoveryCopy() {
+        do {
+            _ = try IPadSaveRecoveryHelper.saveMarkdownCopy(text: document.text, for: url)
+            saveFailed = false; saveErrorMessage = nil; workspace.refresh()
+        } catch { saveFailed = true; saveErrorMessage = error.localizedDescription }
     }
 }
 

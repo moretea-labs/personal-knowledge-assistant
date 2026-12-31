@@ -17,6 +17,7 @@
 "Save" = "保存";
 "Markdown Editor" = "Markdown エディタ";
 "Unable to Save Document" = "ドキュメントを保存できません";
+"Save Copy" = "コピーを保存";
 "Search notes" = "ノートを検索";
 "Type to search file names and Markdown content." = "入力してファイル名と Markdown の内容を検索します。";
 "No Results" = "結果なし";
