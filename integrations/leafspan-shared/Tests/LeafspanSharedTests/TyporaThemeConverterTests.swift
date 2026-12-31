@@ -210,4 +210,72 @@ final class TyporaThemeConverterTests: XCTestCase {
         XCTAssertNotEqual(first.theme.id, second.theme.id)
         XCTAssertEqual(first.theme.id, firstAgain.theme.id)
     }
+
+    func testParsesNamedColorsHSLPercentHeadingScalesAndSerifStacksWithSansFallback() throws {
+        let css = """
+        body {
+            background-color: white;
+            color: black;
+            font-family: "Baskerville", serif, sans-serif;
+            font-size: 16px;
+        }
+        h1 {
+            font-size: 210%;
+            color: hsl(210deg 60% 32% / 0.95);
+        }
+        a {
+            color: hsla(215, 70%, 40%, 0.9);
+        }
+        code {
+            color: #c7254e;
+            background-color: hsl(220, 25%, 95%);
+        }
+        blockquote {
+            background-color: hsla(0, 0%, 0%, 0);
+            border-left: 3px solid navy;
+        }
+        hr {
+            background-color: #d8dee9;
+        }
+        """
+
+        let result = try TyporaThemeConverter.convert(css: css, id: "named-hsl-serif", name: "Named HSL Serif")
+        XCTAssertNil(result.theme.validationError(), result.theme.validationError() ?? "")
+        XCTAssertEqual(result.theme.colors.canvas.light, "#FFFFFF")
+        XCTAssertEqual(result.theme.colors.ink.light, "#000000")
+        XCTAssertEqual(result.theme.typography.fontDesign, "serif")
+        XCTAssertEqual(result.theme.typography.heading1, 2.10, accuracy: 0.01)
+        XCTAssertNotNil(result.theme.blocks.headingColor)
+        XCTAssertEqual(result.theme.blocks.inlineCodeColor?.light, "#C7254E")
+        XCTAssertEqual(result.theme.blocks.horizontalRuleColor?.light, "#D8DEE9")
+        XCTAssertEqual(result.theme.blocks.blockquoteBorderColor?.light, "#000080")
+        XCTAssertNil(result.theme.blocks.blockquoteBackground)
+
+        let encoded = try JSONEncoder().encode(result.theme)
+        let decoded = try LeafspanCommunityThemeStore.decode(encoded)
+        XCTAssertEqual(decoded.blocks.inlineCodeColor, result.theme.blocks.inlineCodeColor)
+        XCTAssertEqual(decoded.blocks.horizontalRuleColor, result.theme.blocks.horizontalRuleColor)
+    }
+
+    func testDoesNotMisclassifySansSerifNameContainingSerifAsSerifDesign() throws {
+        let css = """
+        body {
+            background-color: white;
+            color: black;
+            font-family: "Microsoft Sans Serif", sans-serif;
+        }
+        """
+        let result = try TyporaThemeConverter.convert(css: css, id: "sans-name", name: "Sans Name")
+        XCTAssertEqual(result.theme.typography.fontDesign, "default")
+
+        let monoCSS = """
+        body {
+            background-color: white;
+            color: black;
+            font-family: "JetBrains Mono", monospace;
+        }
+        """
+        let monoResult = try TyporaThemeConverter.convert(css: monoCSS, id: "mono-name", name: "Mono Name")
+        XCTAssertEqual(monoResult.theme.typography.fontDesign, "monospaced")
+    }
 }

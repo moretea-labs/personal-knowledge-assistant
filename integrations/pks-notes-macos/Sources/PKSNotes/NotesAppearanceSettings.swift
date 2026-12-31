@@ -583,7 +583,10 @@ struct NotesAppearanceSettings: View {
     }
 
     private func localizedThemeError(_ error: Error) -> String {
-        LeafspanCommunityThemeStore.localizedErrorMessage(for: error, language: language.studyLanguage)
+        if let communityError = error as? CommunityThemeError {
+            return communityError.localizedDescription(for: language)
+        }
+        return LeafspanCommunityThemeStore.localizedErrorMessage(for: error, language: language.studyLanguage)
             ?? language.text(error.localizedDescription)
     }
 
