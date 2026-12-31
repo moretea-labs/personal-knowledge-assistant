@@ -20,6 +20,9 @@ struct LocalRelationshipGraphView: View {
     let theme: NotesTheme
     let onOpenPath: (String) -> Void
     let onOpenLinkTarget: (String) -> Void
+    var centerMarkdown: String? = nil
+    var onBeginLinkRepair: ((String) -> Void)? = nil
+    var onApplyActiveDraftEdit: ((String) -> Void)? = nil
 
     @State private var workspaceIndex: LeafspanWorkspaceIndex?
     @State private var expandedPaths: Set<String> = []
@@ -28,6 +31,7 @@ struct LocalRelationshipGraphView: View {
     @State private var showLocateSearch = false
     @State private var locateQuery = ""
     @State private var brokenLinkCreationError: String?
+    @State private var showLinkHealthSheet = false
 
     nonisolated static func resolvedCenterURL(
         inspectedDocumentURL: URL?,
@@ -89,6 +93,119 @@ struct LocalRelationshipGraphView: View {
         return LeafspanDocumentLinkGraphBuilder.locateNodes(in: workspaceIndex, query: trimmed, limit: 6)
     }
 
+    private var vaultHealthReport: LeafspanVaultLinkHealthReport? {
+        guard let workspaceIndex else { return nil }
+        return LeafspanDocumentLinkGraphBuilder.vaultLinkHealth(from: workspaceIndex)
+    }
+
+    private func applyCenterDraftOverlay(to index: LeafspanWorkspaceIndex) -> LeafspanWorkspaceIndex {
+        guard let root, let centerURL, let centerMarkdown else { return index }
+        return LeafspanDocumentLinkGraphBuilder.overlayingMarkdownDraft(
+            into: index,
+            workspaceRoot: root,
+            fileURL: centerURL,
+            markdown: centerMarkdown
+        )
+    }
+
+    private func rewriteLink(
+        sourceRelativePath: String,
+        rawTarget: String,
+        targetRelativePath: String,
+        preferFolderQualified: Bool
+    ) -> String? {
+        guard let root else { return nil }
+        let normalizedSource = LeafspanWorkspaceIndex.normalizeRelativePath(sourceRelativePath)
+        let centerRel = centerURL.flatMap { LeafspanDocumentLinkGraphLayout.relativePath(of: $0, in: root) }
+        if let centerRel,
+           centerRel == normalizedSource,
+           let centerMarkdown,
+           let onApplyActiveDraftEdit {
+            guard let rewritten = LeafspanDocumentLinkRepair.retargetLink(
+                in: centerMarkdown,
+                matchingRawTarget: rawTarget,
+                toRelativePath: targetRelativePath,
+                sourceRelativePath: normalizedSource,
+                index: workspaceIndex,
+                preferFolderQualified: preferFolderQualified
+            ) else {
+                return language.localized(
+                    en: "Could not locate link \"\(rawTarget)\" in the current draft.",
+                    zh: "未能在当前草稿中找到链接「\(rawTarget)」。",
+                    ja: "現在の下書き内にリンク「\(rawTarget)」が見つかりませんでした。"
+                )
+            }
+            onApplyActiveDraftEdit(rewritten.markdown)
+            if let existing = workspaceIndex, let centerURL {
+                workspaceIndex = LeafspanDocumentLinkGraphBuilder.overlayingMarkdownDraft(
+                    into: existing,
+                    workspaceRoot: root,
+                    fileURL: centerURL,
+                    markdown: rewritten.markdown
+                )
+            }
+            brokenLinkCreationError = nil
+            return nil
+        }
+
+        let sourceURL = root.standardizedFileURL.appendingPathComponent(normalizedSource)
+        do {
+            guard let rewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+                at: sourceURL,
+                workspaceRoot: root,
+                matchingRawTarget: rawTarget,
+                toRelativePath: targetRelativePath,
+                index: workspaceIndex,
+                preferFolderQualified: preferFolderQualified
+            ) else {
+                return language.localized(
+                    en: "Could not locate link \"\(rawTarget)\" in \(normalizedSource).",
+                    zh: "未能在 \(normalizedSource) 中找到链接「\(rawTarget)」。",
+                    ja: "\(normalizedSource) 内にリンク「\(rawTarget)」が見つかりませんでした。"
+                )
+            }
+            if let existing = workspaceIndex {
+                workspaceIndex = existing.overlayingMarkdownDraft(
+                    relativePath: normalizedSource,
+                    markdown: rewritten.markdown
+                )
+            }
+            brokenLinkCreationError = nil
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func createMissingNote(
+        sourceRelativePath: String,
+        rawTarget: String,
+        openCreated: Bool
+    ) -> String? {
+        guard let root else { return nil }
+        let sourceURL = root.standardizedFileURL.appendingPathComponent(sourceRelativePath)
+        do {
+            let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+                for: rawTarget,
+                relativeTo: sourceURL,
+                workspaceRoot: root
+            )
+            brokenLinkCreationError = nil
+            if let existing = workspaceIndex,
+               let createdRel = LeafspanDocumentLinkGraphLayout.relativePath(of: created, in: root) {
+                let starter = "# \(created.deletingPathExtension().lastPathComponent)\n\n"
+                workspaceIndex = existing.overlayingMarkdownDraft(relativePath: createdRel, markdown: starter)
+            }
+            if openCreated {
+                onOpenPath(created.path)
+            }
+            return nil
+        } catch {
+            brokenLinkCreationError = error.localizedDescription
+            return error.localizedDescription
+        }
+    }
+
     private var refreshTaskID: String {
         let rootKey = root?.standardizedFileURL.path ?? ""
         let centerKey = centerURL?.standardizedFileURL.path ?? ""
@@ -132,16 +249,20 @@ struct LocalRelationshipGraphView: View {
                         .padding(.horizontal, 14)
                 }
 
-                if !graph.brokenLinks.isEmpty {
-                    brokenLinksRow(graph.brokenLinks)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 6)
-                }
-
-                if !graph.ambiguousLinks.isEmpty {
-                    ambiguousLinksRow(graph.ambiguousLinks)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 6)
+                if !graph.brokenLinks.isEmpty || !graph.ambiguousLinks.isEmpty {
+                    MacLocalGraphLinkIssuesSection(
+                        brokenLinks: graph.brokenLinks,
+                        ambiguousLinks: graph.ambiguousLinks,
+                        workspaceIndex: workspaceIndex,
+                        root: root,
+                        centerURL: centerURL,
+                        theme: theme,
+                        onOpenPath: onOpenPath,
+                        onOpenLinkTarget: onOpenLinkTarget,
+                        onCreateMissingNote: { src, raw, open in createMissingNote(sourceRelativePath: src, rawTarget: raw, openCreated: open) },
+                        onRewriteLink: { src, raw, target, prefer in rewriteLink(sourceRelativePath: src, rawTarget: raw, targetRelativePath: target, preferFolderQualified: prefer) },
+                        onError: { brokenLinkCreationError = $0 }
+                    )
                 }
 
                 if let brokenLinkCreationError {
@@ -174,6 +295,14 @@ struct LocalRelationshipGraphView: View {
             focusedRelativePath = nil
             expandedPaths.removeAll()
             brokenLinkCreationError = nil
+            if let existing = workspaceIndex {
+                workspaceIndex = applyCenterDraftOverlay(to: existing)
+            }
+        }
+        .onChange(of: centerMarkdown) { _, _ in
+            if let existing = workspaceIndex {
+                workspaceIndex = applyCenterDraftOverlay(to: existing)
+            }
         }
         .task(id: refreshTaskID) {
             guard let root else {
@@ -185,7 +314,29 @@ struct LocalRelationshipGraphView: View {
                 LeafspanWorkspaceIndex.rebuild(workspaceRoot: targetRoot)
             }.value
             guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, targetRoot) else { return }
-            workspaceIndex = rebuilt
+            workspaceIndex = applyCenterDraftOverlay(to: rebuilt)
+        }
+        .sheet(isPresented: $showLinkHealthSheet) {
+            if let workspaceIndex, let root, let report = vaultHealthReport {
+                MacVaultLinkHealthSheet(
+                    report: report,
+                    workspaceIndex: workspaceIndex,
+                    root: root,
+                    theme: theme,
+                    onOpenPath: onOpenPath,
+                    onCreateMissingNote: { sourceRel, rawTarget in
+                        createMissingNote(sourceRelativePath: sourceRel, rawTarget: rawTarget, openCreated: false)
+                    },
+                    onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
+                        rewriteLink(
+                            sourceRelativePath: sourceRel,
+                            rawTarget: rawTarget,
+                            targetRelativePath: targetRel,
+                            preferFolderQualified: preferFolder
+                        )
+                    }
+                )
+            }
         }
     }
 
@@ -205,6 +356,33 @@ struct LocalRelationshipGraphView: View {
                 .font(.system(size: 10.5))
                 .foregroundStyle(theme.brandAccent)
             }
+            Button {
+                showLinkHealthSheet = true
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: (vaultHealthReport?.issueCount ?? 0) > 0 ? "exclamationmark.shield" : "checkmark.shield")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle((vaultHealthReport?.issueCount ?? 0) > 0 ? .orange : .secondary)
+                    if let issues = vaultHealthReport?.issueCount, issues > 0 {
+                        Text("\(issues)")
+                            .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .help(language.localized(
+                en: "Vault Link Health",
+                zh: "工作区链接健康检查",
+                ja: "ボールトのリンク健全性チェック"
+            ))
+            .accessibilityLabel(language.localized(
+                en: "Vault Link Health",
+                zh: "工作区链接健康检查",
+                ja: "ボールトのリンク健全性チェック"
+            ))
+            .accessibilityIdentifier("pks-inspector-graph-health")
+
             Button {
                 showLocateSearch.toggle()
                 if !showLocateSearch { locateQuery = "" }
@@ -461,146 +639,6 @@ struct LocalRelationshipGraphView: View {
             }
             Spacer(minLength: 0)
         }
-    }
-
-    private func brokenLinksRow(_ broken: [LeafspanResolvedLink]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                Text(language.localized(
-                    en: "Broken links (\(broken.count))",
-                    zh: "断链（\(broken.count)）",
-                    ja: "リンク切れ (\(broken.count))"
-                ))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(broken.prefix(5)) { item in
-                if let root, let centerURL,
-                   LeafspanBrokenLinkNoteCreator.proposedNoteURL(
-                       for: item.link.rawTarget,
-                       relativeTo: centerURL,
-                       workspaceRoot: root
-                   ) != nil {
-                    Button {
-                        do {
-                            let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
-                                for: item.link.rawTarget,
-                                relativeTo: centerURL,
-                                workspaceRoot: root
-                            )
-                            brokenLinkCreationError = nil
-                            onOpenPath(created.path)
-                        } catch {
-                            brokenLinkCreationError = error.localizedDescription
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "doc.badge.plus")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(theme.brandAccent)
-                            Text(item.link.rawTarget)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .help(language.localized(
-                        en: "Create and open \"\(item.link.rawTarget)\"",
-                        zh: "新建并打开「\(item.link.rawTarget)」",
-                        ja: "「\(item.link.rawTarget)」を作成して開く"
-                    ))
-                    .accessibilityLabel(language.localized(
-                        en: "Create and open \"\(item.link.rawTarget)\"",
-                        zh: "新建并打开「\(item.link.rawTarget)」",
-                        ja: "「\(item.link.rawTarget)」を作成して開く"
-                    ))
-                } else {
-                    Text(item.link.rawTarget)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .accessibilityIdentifier("pks-inspector-graph-broken-links")
-    }
-
-    private func ambiguousLinksRow(_ ambiguous: [LeafspanResolvedLink]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-                Text(language.localized(
-                    en: "Ambiguous links (\(ambiguous.count))",
-                    zh: "歧义链接（\(ambiguous.count)）",
-                    ja: "曖昧なリンク (\(ambiguous.count))"
-                ))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            Text(language.localized(
-                en: "Multiple notes match; open one or specify its folder.",
-                zh: "存在多个同名笔记，请打开目标或补充目录路径。",
-                ja: "同名のノートが複数あります。候補を開くかフォルダパスを指定してください。"
-            ))
-            .font(.system(size: 9.5))
-            .foregroundStyle(.tertiary)
-            ForEach(ambiguous.prefix(5)) { item in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.link.rawTarget)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    ForEach(item.ambiguousCandidates, id: \.self) { candidate in
-                        if let root {
-                            Button {
-                                if let anchorTarget = Self.candidateLinkTarget(
-                                    candidateRelativePath: candidate,
-                                    headingAnchor: item.link.headingAnchor
-                                ) {
-                                    onOpenLinkTarget(anchorTarget)
-                                } else {
-                                    onOpenPath(root.standardizedFileURL.appendingPathComponent(candidate).path)
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "doc.text")
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(theme.brandAccent)
-                                    Text(candidate)
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .help(language.localized(
-                                en: "Open \"\(candidate)\"",
-                                zh: "打开「\(candidate)」",
-                                ja: "「\(candidate)」を開く"
-                            ))
-                            .accessibilityLabel(language.localized(
-                                en: "Open \"\(candidate)\"",
-                                zh: "打开「\(candidate)」",
-                                ja: "「\(candidate)」を開く"
-                            ))
-                        }
-                    }
-                }
-            }
-            if ambiguous.count > 5 {
-                Text("+\(ambiguous.count - 5)")
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .accessibilityIdentifier("pks-inspector-graph-ambiguous-links")
     }
 
     private func legendItem(color: Color, label: String) -> some View {

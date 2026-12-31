@@ -1,0 +1,180 @@
+import Foundation
+import XCTest
+@testable import LeafspanShared
+
+final class DocumentLinkRepairTests: XCTestCase {
+    private func makeTempWorkspace() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanLinkRepairTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func write(_ content: String, to relativePath: String, in root: URL) throws -> URL {
+        let url = root.appendingPathComponent(relativePath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try content.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    func testOverlayingMarkdownDraftReflectsUnsavedLinksImmediately() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let centerURL = try write("# Center\n\nPlain text.\n", to: "Center.md", in: root)
+        _ = try write("# Target\n", to: "Target.md", in: root)
+        _ = try write("# Work\n", to: "Work/Meeting.md", in: root)
+        _ = try write("# Personal\n", to: "Personal/Meeting.md", in: root)
+
+        let diskIndex = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+        let beforeGraph = LeafspanDocumentLinkGraphBuilder.build(from: diskIndex, centeredAt: "Center.md")
+        XCTAssertTrue(beforeGraph.edges.isEmpty)
+        XCTAssertTrue(beforeGraph.brokenLinks.isEmpty)
+        XCTAssertTrue(beforeGraph.ambiguousLinks.isEmpty)
+
+        let unsavedDraft = """
+        # Center
+
+        See [[Target]], [[Missing Note]], and [[Meeting]].
+        """
+        let overlaid = LeafspanDocumentLinkGraphBuilder.overlayingMarkdownDraft(
+            into: diskIndex,
+            workspaceRoot: root,
+            fileURL: centerURL,
+            markdown: unsavedDraft
+        )
+        let afterGraph = LeafspanDocumentLinkGraphBuilder.build(from: overlaid, centeredAt: "Center.md")
+        XCTAssertEqual(afterGraph.edges.count, 1)
+        XCTAssertEqual(afterGraph.brokenLinks.map(\.link.rawTarget), ["Missing Note"])
+        XCTAssertEqual(afterGraph.ambiguousLinks.map(\.link.rawTarget), ["Meeting"])
+        XCTAssertEqual(afterGraph.ambiguousLinks.first?.ambiguousCandidates.sorted(), ["Personal/Meeting.md", "Work/Meeting.md"])
+    }
+
+    func testVaultLinkHealthComputesBrokenAmbiguousOrphansAndRespectsProtectedPaths() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        _ = try write("# Hub\n\nLinks [[Target]], [[Missing]], and [[Shared]].\n", to: "Hub.md", in: root)
+        _ = try write("# Target\n", to: "Target.md", in: root)
+        _ = try write("# Work Shared\n", to: "Work/Shared.md", in: root)
+        _ = try write("# Secret Shared\n", to: "Private/Shared.md", in: root)
+        _ = try write("# Lonely\n\nNo links.\n", to: "Lonely.md", in: root)
+        _ = try write("# Secret Orphan\n", to: "Private/Secret.md", in: root)
+        _ = try write("PDF bytes", to: "Paper.pdf", in: root)
+
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+        let report = LeafspanDocumentLinkGraphBuilder.vaultLinkHealth(
+            from: index,
+            protectedRelativePaths: ["Private/Shared.md", "Private/Secret.md"]
+        )
+
+        XCTAssertEqual(report.brokenLinks.map(\.link.rawTarget), ["Missing"])
+        XCTAssertEqual(report.ambiguousLinks.count, 1)
+        XCTAssertEqual(report.ambiguousLinks.first?.ambiguousCandidates, ["Work/Shared.md"])
+        let orphanPaths = report.orphanDocuments.map(\.relativePath)
+        XCTAssertTrue(orphanPaths.contains("Lonely.md"))
+        XCTAssertFalse(orphanPaths.contains("Private/Secret.md"))
+        XCTAssertFalse(orphanPaths.contains("Hub.md"))
+        XCTAssertFalse(orphanPaths.contains("Target.md"))
+        XCTAssertFalse(orphanPaths.contains("Paper.pdf"))
+    }
+
+    func testRetargetLinkPreservesHeadingAliasEmbedAndSkipsFrontmatterAndCode() {
+        let source = """
+        ---
+        title: [[Old Note]]
+        ---
+        # Body
+
+        Direct [[Old Note]] and heading [[Old Note#Summary]] and alias [[Old Note|Display]] and both [[Old Note#Summary|My Label]].
+        Embed ![[Old Note]].
+        Markdown [Read](Old%20Note.md#sec "Title") and [Angle](<Old Note.md>).
+        Inline code `[[Old Note]]` should stay untouched.
+
+        ```markdown
+        [[Old Note]]
+        [Code](Old%20Note.md)
+        ```
+        """
+
+        let result = LeafspanDocumentLinkRepair.retargetLink(
+            in: source,
+            matchingRawTarget: "Old Note",
+            toRelativePath: "Archive/New Note.md",
+            sourceRelativePath: "Projects/Index.md",
+            preferFolderQualified: true
+        )
+
+        XCTAssertNotNil(result)
+        XCTAssertEqual(result?.replacementCount, 7)
+        let updated = result?.markdown ?? ""
+        XCTAssertTrue(updated.contains("title: [[Old Note]]"))
+        XCTAssertTrue(updated.contains("Direct [[Archive/New Note]]"))
+        XCTAssertTrue(updated.contains("heading [[Archive/New Note#Summary]]"))
+        XCTAssertTrue(updated.contains("alias [[Archive/New Note|Display]]"))
+        XCTAssertTrue(updated.contains("both [[Archive/New Note#Summary|My Label]]"))
+        XCTAssertTrue(updated.contains("Embed ![[Archive/New Note]]."))
+        XCTAssertTrue(updated.contains("Markdown [Read](../Archive/New%20Note.md#sec \"Title\")"))
+        XCTAssertTrue(updated.contains("[Angle](<../Archive/New Note.md>)"))
+        XCTAssertTrue(updated.contains("Inline code `[[Old Note]]` should stay untouched."))
+        XCTAssertTrue(updated.contains("```markdown\n[[Old Note]]\n[Code](Old%20Note.md)\n```"))
+    }
+
+    func testPreferredWikiLinkTargetUsesBasenameWhenUniqueAndFolderWhenAmbiguous() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        _ = try write("# Unique\n", to: "Folder/UniqueNote.md", in: root)
+        _ = try write("# A\n", to: "Work/Meeting.md", in: root)
+        _ = try write("# B\n", to: "Personal/Meeting.md", in: root)
+
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+        XCTAssertEqual(
+            LeafspanDocumentLinkRepair.preferredWikiLinkTarget(toRelativePath: "Folder/UniqueNote.md", in: index),
+            "UniqueNote"
+        )
+        XCTAssertEqual(
+            LeafspanDocumentLinkRepair.preferredWikiLinkTarget(toRelativePath: "Work/Meeting.md", in: index),
+            "Work/Meeting"
+        )
+        XCTAssertEqual(
+            LeafspanDocumentLinkRepair.preferredWikiLinkTarget(toRelativePath: "Folder/UniqueNote.md", in: index, preferFolderQualified: true),
+            "Folder/UniqueNote"
+        )
+    }
+
+    func testRewriteLinkInFileRewritesDiskNoteAndRejectsOutsideWorkspace() throws {
+        let root = try makeTempWorkspace()
+        let outside = try makeTempWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+
+        let noteURL = try write("# 索引\n\n查看 [[旧笔记#结论|摘要]]。\n", to: "索引.md", in: root)
+        _ = try write("# 会议纪要\n", to: "笔记/会议纪要.md", in: root)
+        let outsideNote = try write("# Outside\n\n[[旧笔记]]\n", to: "Outside.md", in: outside)
+
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+        let rewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+            at: noteURL,
+            workspaceRoot: root,
+            matchingRawTarget: "旧笔记",
+            toRelativePath: "笔记/会议纪要.md",
+            index: index
+        )
+        XCTAssertEqual(rewritten?.replacementCount, 1)
+        let diskText = try String(contentsOf: noteURL, encoding: .utf8)
+        XCTAssertTrue(diskText.contains("[[会议纪要#结论|摘要]]"))
+
+        XCTAssertThrowsError(
+            try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+                at: outsideNote,
+                workspaceRoot: root,
+                matchingRawTarget: "旧笔记",
+                toRelativePath: "笔记/会议纪要.md",
+                index: index
+            )
+        )
+    }
+}

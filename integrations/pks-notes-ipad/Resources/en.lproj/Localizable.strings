@@ -1153,3 +1153,18 @@
 "Rename #%@ across %d note(s) in this workspace." = "Rename #%@ across %d note(s) in this workspace.";
 "Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically." = "Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically.";
 "Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files." = "Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files.";
+
+"Vault Link Health" = "Vault Link Health";
+"Link Health" = "Link Health";
+"Relink" = "Relink";
+"Use" = "Use";
+"Show all (%d)" = "Show all (%d)";
+"Show fewer" = "Show fewer";
+"Search existing notes…" = "Search existing notes…";
+"Broken" = "Broken";
+"Ambiguous" = "Ambiguous";
+"Orphans" = "Orphans";
+"No broken links" = "No broken links";
+"No ambiguous links" = "No ambiguous links";
+"No orphan notes" = "No orphan notes";
+"Could not locate that link to repair." = "Could not locate that link to repair.";

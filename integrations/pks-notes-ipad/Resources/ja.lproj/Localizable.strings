@@ -1153,3 +1153,18 @@
 "Rename #%@ across %d note(s) in this workspace." = "このワークスペース内の %2$d 件のノートで #%1$@ の名前を変更します。";
 "Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically." = "%2$d 件のノートで #%1$@ を別のタグに統合し、重複を自動整理します。";
 "Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files." = "%2$d 件のノートの YAML フロントマターと本文から #%1$@ を削除します。Markdown ファイルが直接更新されます。";
+
+"Vault Link Health" = "ボールトのリンク健全性";
+"Link Health" = "リンク健全性";
+"Relink" = "再リンク";
+"Use" = "使用";
+"Show all (%d)" = "すべて表示 (%d)";
+"Show fewer" = "折りたたむ";
+"Search existing notes…" = "既存ノートを検索…";
+"Broken" = "リンク切れ";
+"Ambiguous" = "曖昧";
+"Orphans" = "孤立ノート";
+"No broken links" = "リンク切れはありません";
+"No ambiguous links" = "曖昧なリンクはありません";
+"No orphan notes" = "孤立ノートはありません";
+"Could not locate that link to repair." = "修復対象のリンクが見つかりませんでした。";

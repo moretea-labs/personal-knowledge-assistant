@@ -64,34 +64,12 @@ enum IPadLocalGraphIndexBuilder {
               !IPadLockedNotePrivacyPolicy.isProtectedURL(centerURL, protectedPaths: protectedPaths) else {
             return existingIndex
         }
-        let ext = centerURL.pathExtension.lowercased()
-        guard (ext == "md" || ext == "markdown"),
-              let centerRelativePath = IPadLocalGraphPopover.relativePath(of: centerURL, in: rootURL) else {
-            return existingIndex
-        }
-        var updated = existingIndex
-        let existing = updated.document(at: centerRelativePath)
-        let fallbackTitle = URL(fileURLWithPath: centerRelativePath)
-            .deletingPathExtension()
-            .lastPathComponent
-        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(
-            centerMarkdown,
-            fallbackTitle: fallbackTitle
+        return LeafspanDocumentLinkGraphBuilder.overlayingMarkdownDraft(
+            into: existingIndex,
+            workspaceRoot: rootURL,
+            fileURL: centerURL,
+            markdown: centerMarkdown
         )
-        let liveDoc = LeafspanIndexedDocument(
-            relativePath: centerRelativePath,
-            title: parsed.title,
-            kind: .markdown,
-            fingerprint: LeafspanDocumentFingerprint(
-                fileSize: Int64(centerMarkdown.utf8.count),
-                modifiedAt: existing?.fingerprint.modifiedAt ?? 0
-            ),
-            headings: parsed.headings,
-            outgoingLinks: parsed.outgoingLinks,
-            searchableText: parsed.searchableText
-        )
-        updated.upsert(liveDoc)
-        return updated
     }
 
     static func activeSourceURL(centerURL: URL, focusedRelativePath: String?, workspaceRoot: URL?) -> URL {
@@ -169,12 +147,18 @@ struct IPadLocalGraphPopover: View {
     let accentColor: Color
     let onSelectPath: (String) -> Void
     var onOpenSideBySide: ((String) -> Void)? = nil
+    var onCommitDraftEdit: ((_ before: String, _ after: String) -> Void)? = nil
 
     @State private var workspaceIndex: LeafspanWorkspaceIndex?
     @State private var expandedPaths: Set<String> = []
     @State private var focusedRelativePath: String?
     @State private var locateQuery = ""
     @State private var brokenLinkCreationError: String?
+    @State private var showAllBrokenLinks = false
+    @State private var showAllAmbiguousLinks = false
+    @State private var relinkBrokenItem: LeafspanResolvedLink?
+    @State private var relinkQuery = ""
+    @State private var showLinkHealth = false
 
     static func relativePath(of url: URL, in root: URL) -> String? {
         LeafspanDocumentLinkGraphLayout.relativePath(of: url, in: root)
@@ -236,6 +220,82 @@ struct IPadLocalGraphPopover: View {
         )
     }
 
+    private var vaultHealthReport: LeafspanVaultLinkHealthReport? {
+        guard let workspaceIndex else { return nil }
+        return LeafspanDocumentLinkGraphBuilder.vaultLinkHealth(
+            from: workspaceIndex,
+            protectedRelativePaths: protectedRelativePaths
+        )
+    }
+
+    private func rewriteLink(
+        sourceRelativePath: String,
+        rawTarget: String,
+        targetRelativePath: String,
+        preferFolderQualified: Bool
+    ) -> String? {
+        guard let workspaceRoot else { return nil }
+        let normalizedSource = LeafspanWorkspaceIndex.normalizeRelativePath(sourceRelativePath)
+        guard !protectedRelativePaths.contains(normalizedSource),
+              !protectedRelativePaths.contains(LeafspanWorkspaceIndex.normalizeRelativePath(targetRelativePath)) else {
+            return nil
+        }
+        let centerRel = Self.relativePath(of: centerURL, in: workspaceRoot)
+        if let centerRel,
+           centerRel == normalizedSource,
+           let onCommitDraftEdit {
+            guard let rewritten = LeafspanDocumentLinkRepair.retargetLink(
+                in: markdown,
+                matchingRawTarget: rawTarget,
+                toRelativePath: targetRelativePath,
+                sourceRelativePath: normalizedSource,
+                index: workspaceIndex,
+                preferFolderQualified: preferFolderQualified
+            ) else {
+                return String(localized: "Could not locate that link to repair.")
+            }
+            onCommitDraftEdit(markdown, rewritten.markdown)
+            if let existing = workspaceIndex {
+                workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+                    into: existing,
+                    workspaceRoot: workspaceRoot,
+                    centerURL: centerURL,
+                    centerMarkdown: rewritten.markdown,
+                    protectedPaths: protectedPaths
+                )
+            }
+            return nil
+        }
+
+        guard let sourceURL = IPadLocalGraphIndexBuilder.containedDocumentURL(
+            forRelativePath: normalizedSource,
+            in: workspaceRoot
+        ) else {
+            return String(localized: "Could not locate that link to repair.")
+        }
+        do {
+            guard let rewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+                at: sourceURL,
+                workspaceRoot: workspaceRoot,
+                matchingRawTarget: rawTarget,
+                toRelativePath: targetRelativePath,
+                index: workspaceIndex,
+                preferFolderQualified: preferFolderQualified
+            ) else {
+                return String(localized: "Could not locate that link to repair.")
+            }
+            if let existing = workspaceIndex {
+                workspaceIndex = existing.overlayingMarkdownDraft(
+                    relativePath: normalizedSource,
+                    markdown: rewritten.markdown
+                )
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     private var displayState: IPadLocalGraphDisplayState {
         IPadLocalGraphDisplayState.resolve(
             locateQuery: locateQuery,
@@ -265,7 +325,11 @@ struct IPadLocalGraphPopover: View {
                             .padding(.vertical, 48)
                         case .graph(let graph):
                             if IPadLocalGraphDisplayState.shouldShowCanvas(for: graph) {
-                                graphCanvas(graph)
+                                IPadLocalGraphCanvasView(
+                                    graph: graph,
+                                    accentColor: accentColor,
+                                    onOpenNode: { openNode($0) }
+                                )
                                     .frame(maxWidth: .infinity)
                                     .frame(height: horizontalSizeClass == .compact ? 220 : 210)
                                     .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -280,11 +344,46 @@ struct IPadLocalGraphPopover: View {
                             }
 
                             if !graph.brokenLinks.isEmpty {
-                                brokenLinksSection(graph.brokenLinks)
+                                IPadLocalGraphBrokenLinksSection(
+                                    broken: graph.brokenLinks,
+                                    activeCenterURL: activeCenterURL,
+                                    workspaceRoot: workspaceRoot,
+                                    workspaceIndex: workspaceIndex,
+                                    protectedRelativePaths: protectedRelativePaths,
+                                    accentColor: accentColor,
+                                    showAllBrokenLinks: $showAllBrokenLinks,
+                                    relinkBrokenItem: $relinkBrokenItem,
+                                    relinkQuery: $relinkQuery,
+                                    onSelectPath: onSelectPath,
+                                    onError: { brokenLinkCreationError = $0 },
+                                    onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
+                                        rewriteLink(
+                                            sourceRelativePath: sourceRel,
+                                            rawTarget: rawTarget,
+                                            targetRelativePath: targetRel,
+                                            preferFolderQualified: preferFolder
+                                        )
+                                    }
+                                )
                             }
 
                             if !graph.ambiguousLinks.isEmpty {
-                                ambiguousLinksSection(graph.ambiguousLinks)
+                                IPadLocalGraphAmbiguousLinksSection(
+                                    ambiguous: graph.ambiguousLinks,
+                                    workspaceRoot: workspaceRoot,
+                                    accentColor: accentColor,
+                                    showAllAmbiguousLinks: $showAllAmbiguousLinks,
+                                    onSelectPath: onSelectPath,
+                                    onError: { brokenLinkCreationError = $0 },
+                                    onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
+                                        rewriteLink(
+                                            sourceRelativePath: sourceRel,
+                                            rawTarget: rawTarget,
+                                            targetRelativePath: targetRel,
+                                            preferFolderQualified: preferFolder
+                                        )
+                                    }
+                                )
                             }
                         case .empty:
                             ContentUnavailableView {
@@ -304,6 +403,25 @@ struct IPadLocalGraphPopover: View {
             .navigationTitle(String(localized: "Link Graph"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if workspaceIndex != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            showLinkHealth = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: (vaultHealthReport?.issueCount ?? 0) > 0 ? "exclamationmark.shield" : "checkmark.shield")
+                                    .foregroundStyle((vaultHealthReport?.issueCount ?? 0) > 0 ? .orange : accentColor)
+                                if let issues = vaultHealthReport?.issueCount, issues > 0 {
+                                    Text("\(issues)")
+                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                        }
+                        .accessibilityLabel(String(localized: "Vault Link Health"))
+                        .accessibilityIdentifier("leafspan.localGraph.health")
+                    }
+                }
                 if IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: horizontalSizeClass == .compact) {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(String(localized: "Done")) {
@@ -325,12 +443,64 @@ struct IPadLocalGraphPopover: View {
                     }
                 }
             }
+            .navigationDestination(isPresented: $showLinkHealth) {
+                if let workspaceIndex, let workspaceRoot, let report = vaultHealthReport {
+                    IPadVaultLinkHealthView(
+                        report: report,
+                        workspaceIndex: workspaceIndex,
+                        workspaceRoot: workspaceRoot,
+                        protectedRelativePaths: protectedRelativePaths,
+                        accentColor: accentColor,
+                        onSelectPath: { path in
+                            onSelectPath(path)
+                        },
+                        onCreateMissingNote: { sourceRel, rawTarget in
+                            guard let sourceURL = IPadLocalGraphIndexBuilder.containedDocumentURL(
+                                forRelativePath: sourceRel,
+                                in: workspaceRoot
+                            ) else { return nil }
+                            do {
+                                if let created = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
+                                    rawTarget: rawTarget,
+                                    sourceURL: sourceURL,
+                                    workspaceRoot: workspaceRoot,
+                                    appLock: appLock
+                                ) {
+                                    if let createdRel = Self.relativePath(of: created, in: workspaceRoot) {
+                                        let starter = "# \(created.deletingPathExtension().lastPathComponent)\n\n"
+                                        self.workspaceIndex = workspaceIndex.overlayingMarkdownDraft(
+                                            relativePath: createdRel,
+                                            markdown: starter
+                                        )
+                                    }
+                                    onSelectPath(created.path)
+                                }
+                                return nil
+                            } catch {
+                                return error.localizedDescription
+                            }
+                        },
+                        onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
+                            rewriteLink(
+                                sourceRelativePath: sourceRel,
+                                rawTarget: rawTarget,
+                                targetRelativePath: targetRel,
+                                preferFolderQualified: preferFolder
+                            )
+                        }
+                    )
+                }
+            }
         }
         .adaptivePopoverFrame(width: 380, height: 480)
         .onChange(of: centerURL) { _, newURL in
             focusedRelativePath = nil
             expandedPaths.removeAll()
             brokenLinkCreationError = nil
+            showAllBrokenLinks = false
+            showAllAmbiguousLinks = false
+            relinkBrokenItem = nil
+            relinkQuery = ""
             if let workspaceRoot, let existing = workspaceIndex {
                 workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
                     into: existing,
@@ -346,6 +516,10 @@ struct IPadLocalGraphPopover: View {
             expandedPaths.removeAll()
             locateQuery = ""
             brokenLinkCreationError = nil
+            showAllBrokenLinks = false
+            showAllAmbiguousLinks = false
+            relinkBrokenItem = nil
+            relinkQuery = ""
             workspaceIndex = nil
         }
         .onChange(of: markdown) { _, newMarkdown in
@@ -588,215 +762,6 @@ struct IPadLocalGraphPopover: View {
         }
     }
 
-    private func brokenLinksSection(_ broken: [LeafspanResolvedLink]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(String(format: String(localized: "Broken Links (%d)"), broken.count), systemImage: "exclamationmark.triangle")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 14)
-            ForEach(broken.prefix(5)) { item in
-                let sourceURL = activeCenterURL
-                if let workspaceRoot,
-                   LeafspanBrokenLinkNoteCreator.proposedNoteURL(
-                       for: item.link.rawTarget,
-                       relativeTo: sourceURL,
-                       workspaceRoot: workspaceRoot
-                   ) != nil {
-                    Button {
-                        do {
-                            if let created = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
-                                rawTarget: item.link.rawTarget,
-                                sourceURL: sourceURL,
-                                workspaceRoot: workspaceRoot,
-                                appLock: appLock
-                            ) {
-                                onSelectPath(created.path)
-                            }
-                        } catch {
-                            brokenLinkCreationError = error.localizedDescription
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.badge.plus")
-                                .font(.caption)
-                                .foregroundStyle(accentColor)
-                            Text(item.link.rawTarget)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(String(localized: "Create"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(accentColor)
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
-                            alignment: .leading
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(String(localized: "Create")): \(item.link.rawTarget)")
-                    .accessibilityIdentifier("leafspan.localGraph.createBroken.\(item.link.rawTarget)")
-                } else {
-                    Text(item.link.rawTarget)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                        .lineLimit(1)
-                }
-            }
-            if broken.count > 5 {
-                Text("+\(broken.count - 5)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .accessibilityIdentifier("leafspan.localGraph.brokenOverflow")
-            }
-        }
-        .padding(.top, 4)
-    }
-
-    private func ambiguousLinksSection(_ ambiguous: [LeafspanResolvedLink]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(
-                String(format: String(localized: "Ambiguous Links (%d)"), ambiguous.count),
-                systemImage: "arrow.triangle.branch"
-            )
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.orange)
-            .padding(.horizontal, 14)
-
-            Text(String(localized: "Multiple notes match this link. Open a candidate or use a folder path."))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
-
-            ForEach(ambiguous.prefix(5)) { item in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.link.rawTarget)
-                        .font(.caption.monospaced().weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 14)
-
-                    ForEach(item.ambiguousCandidates, id: \.self) { candidate in
-                        if let workspaceRoot, let candidateURL = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: candidate, in: workspaceRoot) {
-                            Button {
-                                onSelectPath(candidateURL.path)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "doc.text")
-                                        .font(.caption)
-                                        .foregroundStyle(accentColor)
-                                    Text(candidate)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer(minLength: 4)
-                                    Text(String(localized: "Open"))
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(accentColor)
-                                }
-                                .padding(.horizontal, 14)
-                                .frame(
-                                    maxWidth: .infinity,
-                                    minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
-                                    alignment: .leading
-                                )
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(String(localized: "Open")): \(candidate)")
-                            .accessibilityIdentifier("leafspan.localGraph.ambiguous.\(item.link.rawTarget).\(candidate)")
-                        }
-                    }
-                }
-            }
-
-            if ambiguous.count > 5 {
-                Text("+\(ambiguous.count - 5)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .accessibilityIdentifier("leafspan.localGraph.ambiguousOverflow")
-            }
-        }
-        .padding(.top, 4)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("leafspan.localGraph.ambiguousSection")
-    }
-
-    private func graphCanvas(_ graph: LeafspanDocumentLinkGraph) -> some View {
-        GeometryReader { geo in
-            let size = geo.size
-            if size.width > 1, size.height > 1 {
-                let positionByPath = Dictionary(
-                    graph.nodes.map { node in
-                        (node.relativePath, IPadLocalGraphCanvasLayout.point(for: node.normalizedPosition, in: size))
-                    },
-                    uniquingKeysWith: { existing, _ in existing }
-                )
-
-                ZStack {
-                    Canvas { context, _ in
-                        for edge in graph.edges {
-                            guard let fromPt = positionByPath[edge.fromRelativePath],
-                                  let toPt = positionByPath[edge.toRelativePath] else { continue }
-                            var path = Path()
-                            path.move(to: fromPt)
-                            path.addLine(to: toPt)
-                            context.stroke(path, with: .color(edgeColor(for: edge.direction).opacity(0.38)), lineWidth: 1.35)
-                        }
-                    }
-                    .allowsHitTesting(false)
-
-                    ForEach(graph.nodes) { node in
-                        if let pt = positionByPath[node.relativePath] {
-                            Button {
-                                if node.isCenter { return }
-                                openNode(node)
-                            } label: {
-                                VStack(spacing: 2) {
-                                    ZStack {
-                                        if node.canExpand {
-                                            Circle()
-                                                .strokeBorder(nodeColor(for: node).opacity(0.45), lineWidth: 1)
-                                                .frame(width: 15, height: 15)
-                                        }
-                                        Circle()
-                                            .fill(nodeColor(for: node))
-                                            .frame(width: node.isCenter ? 11 : 9, height: node.isCenter ? 11 : 9)
-                                    }
-                                    Text(node.title)
-                                        .font(node.isCenter ? .caption2.weight(.semibold) : .caption2)
-                                        .foregroundStyle(node.isCenter ? .primary : .secondary)
-                                        .lineLimit(1)
-                                        .frame(maxWidth: node.isCenter ? 96 : 76)
-                                }
-                                .frame(
-                                    minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
-                                    minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
-                                )
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(nodeAccessibilityLabel(for: node))
-                            .accessibilityAddTraits(node.isCenter ? .isSelected : [])
-                            .accessibilityRemoveTraits(node.isCenter ? [] : .isSelected)
-                            .position(pt)
-                        }
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("leafspan.ipad.localGraph")
-    }
-
     private func openNode(_ node: LeafspanDocumentLinkNode) {
         guard let workspaceRoot, let fullURL = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: node.relativePath, in: workspaceRoot) else { return }
         onSelectPath(fullURL.path)
@@ -819,18 +784,6 @@ struct IPadLocalGraphPopover: View {
         case .incoming: return .green
         case nil: return .secondary
         }
-    }
-
-    private func edgeColor(for direction: LeafspanDocumentLinkDirection) -> Color {
-        switch direction {
-        case .bidirectional: return accentColor
-        case .outgoing: return .blue
-        case .incoming: return .green
-        }
-    }
-
-    private func nodeAccessibilityLabel(for node: LeafspanDocumentLinkNode) -> String {
-        Self.accessibilityLabel(for: node)
     }
 
     static func accessibilityLabel(for node: LeafspanDocumentLinkNode) -> String {

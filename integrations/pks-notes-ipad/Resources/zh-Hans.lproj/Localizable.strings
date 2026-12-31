@@ -1153,3 +1153,18 @@
 "Rename #%@ across %d note(s) in this workspace." = "将在当前工作区的 %2$d 篇笔记中重命名 #%1$@。";
 "Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically." = "将在 %2$d 篇笔记中把 #%1$@ 合并到目标标签，并自动去重。";
 "Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files." = "将从 %2$d 篇笔记的 YAML Frontmatter 和正文中移除 #%1$@。此操作会直接更新原 Markdown 文件。";
+
+"Vault Link Health" = "工作区链接健康";
+"Link Health" = "链接健康";
+"Relink" = "重新链接";
+"Use" = "采用";
+"Show all (%d)" = "展开全部（%d）";
+"Show fewer" = "收起";
+"Search existing notes…" = "搜索既有笔记…";
+"Broken" = "断链";
+"Ambiguous" = "歧义";
+"Orphans" = "孤立笔记";
+"No broken links" = "没有发现断链";
+"No ambiguous links" = "没有发现歧义链接";
+"No orphan notes" = "没有孤立笔记";
+"Could not locate that link to repair." = "未找到需要修复的目标链接。";
