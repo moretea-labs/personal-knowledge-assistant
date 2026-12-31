@@ -16,70 +16,43 @@ struct PKSNotesSettingsView: View {
     @State private var selectedPane: PKSNotesSettingsPane = .appearance
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                settingsPaneButton(
-                    pane: .appearance,
-                    title: language.text("Appearance"),
-                    symbol: "textformat.size"
-                )
-                settingsPaneButton(
-                    pane: .pro,
-                    title: language.text("Pro"),
-                    symbol: (purchases.unlocked || ProAccess.isLocalQA) ? "checkmark.seal.fill" : "sparkles"
-                )
-                settingsPaneButton(
-                    pane: .search,
-                    title: language.text("Search"),
-                    symbol: "magnifyingglass"
-                )
-            }
-            .frame(width: 350)
-            .padding(.top, 16)
-            .padding(.bottom, 10)
-
-            Divider()
-
-            Group {
-                switch selectedPane {
-                case .search:
-                    GlobalSearchSettingsView()
-                case .pro:
-                    ProSettingsView(isEmbeddedInSettings: true)
-                        .environmentObject(purchases)
-                case .appearance:
-                    NotesAppearanceSettings()
+        TabView(selection: $selectedPane) {
+            NotesAppearanceSettings()
+                .tabItem {
+                    Label(language.text("Appearance"), systemImage: "paintpalette")
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .tag(PKSNotesSettingsPane.appearance)
+                .accessibilityIdentifier(PKSNotesSettingsPane.appearance.accessibilityIdentifier)
+
+            GlobalSearchSettingsView()
+                .tabItem {
+                    Label(language.text("Search"), systemImage: "magnifyingglass")
+                }
+                .tag(PKSNotesSettingsPane.search)
+                .accessibilityIdentifier(PKSNotesSettingsPane.search.accessibilityIdentifier)
+
+            ProSettingsView(isEmbeddedInSettings: true)
+                .environmentObject(purchases)
+                .tabItem {
+                    Label(
+                        language.text("Pro"),
+                        systemImage: (purchases.unlocked || ProAccess.isLocalQA) ? "checkmark.seal.fill" : "sparkles"
+                    )
+                }
+                .tag(PKSNotesSettingsPane.pro)
+                .accessibilityIdentifier(PKSNotesSettingsPane.pro.accessibilityIdentifier)
         }
-        .frame(width: 600, height: 700)
+        .frame(width: 580, height: tabHeight)
+        .animation(.easeInOut(duration: 0.18), value: selectedPane)
         .navigationTitle(PKSNotesSettingsCopy.windowTitle(language: language))
     }
 
-    private func settingsPaneButton(
-        pane: PKSNotesSettingsPane,
-        title: String,
-        symbol: String
-    ) -> some View {
-        let selected = selectedPane == pane
-        return Button {
-            selectedPane = pane
-        } label: {
-            Label(title, systemImage: symbol)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(
-                    selected ? Color.accentColor.opacity(0.14) : .clear,
-                    in: RoundedRectangle(cornerRadius: 7)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 7))
+    private var tabHeight: CGFloat {
+        switch selectedPane {
+        case .appearance: 660
+        case .search: 620
+        case .pro: 600
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityRemoveTraits(selected ? [] : .isSelected)
-        .accessibilityIdentifier(pane.accessibilityIdentifier)
     }
 }
 

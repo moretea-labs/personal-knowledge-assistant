@@ -1337,14 +1337,7 @@ extension Theme {
                 LeafspanReadingBlockquoteView(configuration: configuration, theme: theme)
             }
             .code {
-                if let customCode = theme.codeFontName {
-                    FontFamily(.custom(customCode))
-                } else {
-                    FontFamilyVariant(.monospaced)
-                }
-                FontSize(.em(theme.inlineCodeScale))
-                ForegroundColor(theme.inlineCodeColor)
-                BackgroundColor(theme.codeBackground)
+                Self.pksInlineCodeStyle(for: theme)
             }
             .thematicBreak {
                 Rectangle()
@@ -1369,23 +1362,7 @@ extension Theme {
                     .relativeFrame(minWidth: .em(1.5), alignment: .trailing)
             }
             .bulletedListMarker { configuration in
-                Group {
-                    switch min(max(configuration.listLevel, 1), 3) {
-                    case 1:
-                        Circle()
-                            .fill(theme.ink.opacity(0.42))
-                            .frame(width: 4.5, height: 4.5)
-                    case 2:
-                        Circle()
-                            .strokeBorder(theme.ink.opacity(0.45), lineWidth: 1)
-                            .frame(width: 4.5, height: 4.5)
-                    default:
-                        RoundedRectangle(cornerRadius: 1, style: .continuous)
-                            .fill(theme.ink.opacity(0.38))
-                            .frame(width: 4.5, height: 4.5)
-                    }
-                }
-                .relativeFrame(minWidth: .em(1.2), alignment: .center)
+                Self.pksBulletedMarker(level: configuration.listLevel, theme: theme)
             }
             .listItem { configuration in
                 configuration.label
@@ -1402,6 +1379,39 @@ extension Theme {
                     .relativePadding(.vertical, length: .em(0.4))
                     .background(configuration.row == 0 ? theme.tableHeaderBackground : .clear)
             }
+    }
+
+    @TextStyleBuilder
+    private static func pksInlineCodeStyle(for theme: NotesTheme) -> some TextStyle {
+        if let customCode = theme.codeFontName {
+            FontFamily(.custom(customCode))
+        } else {
+            FontFamilyVariant(.monospaced)
+        }
+        FontSize(.em(theme.inlineCodeScale))
+        ForegroundColor(theme.inlineCodeColor)
+        BackgroundColor(theme.codeBackground)
+    }
+
+    @ViewBuilder
+    private static func pksBulletedMarker(level: Int, theme: NotesTheme) -> some View {
+        Group {
+            switch min(max(level, 1), 3) {
+            case 1:
+                Circle()
+                    .fill(theme.ink.opacity(0.42))
+                    .frame(width: 4.5, height: 4.5)
+            case 2:
+                Circle()
+                    .strokeBorder(theme.ink.opacity(0.45), lineWidth: 1)
+                    .frame(width: 4.5, height: 4.5)
+            default:
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(theme.ink.opacity(0.38))
+                    .frame(width: 4.5, height: 4.5)
+            }
+        }
+        .relativeFrame(minWidth: .em(1.2), alignment: .center)
     }
 }
 

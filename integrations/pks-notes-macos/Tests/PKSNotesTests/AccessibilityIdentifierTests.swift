@@ -181,11 +181,6 @@ final class AccessibilityIdentifierTests: XCTestCase {
             .deletingLastPathComponent()
         let contracts: [(file: String, marker: String, expectedShape: String)] = [
             (
-                "Sources/PKSNotes/Settings/PKSNotesSettingsView.swift",
-                "selected ? Color.accentColor.opacity(0.14) : .clear",
-                ".contentShape(RoundedRectangle(cornerRadius: 7))"
-            ),
-            (
                 "Sources/PKSNotes/NotesAppearanceSettings.swift",
                 "selected == option ? Color.accentColor.opacity(0.14) : .clear",
                 ".contentShape(RoundedRectangle(cornerRadius: 7))"

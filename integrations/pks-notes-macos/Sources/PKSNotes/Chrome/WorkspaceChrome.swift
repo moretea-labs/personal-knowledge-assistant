@@ -28,7 +28,7 @@ enum NotesGeometry {
     static let disclosureWidth: CGFloat = 16
     static let treeIconWidth: CGFloat = 20
     static let treeTextGap: CGFloat = 8
-    static let treeIndent: CGFloat = 16
+    static let treeIndent: CGFloat = 12
     static let treeRowHeight: CGFloat = 32
     static let sidebarInset: CGFloat = 14
     static let symbolSize: CGFloat = 15

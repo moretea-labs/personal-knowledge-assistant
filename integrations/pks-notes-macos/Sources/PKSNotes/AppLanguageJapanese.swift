@@ -12,6 +12,7 @@ enum AppLanguageJapaneseCore {
         "System": "システム",
         "Light": "ライト",
         "Dark": "ダーク",
+        "General": "一般",
         "Appearance": "外観",
         "View Options": "表示オプション",
         "Language": "言語",

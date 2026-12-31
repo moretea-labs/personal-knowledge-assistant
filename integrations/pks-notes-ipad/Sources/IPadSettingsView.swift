@@ -151,8 +151,12 @@ struct IPadSettingsView: View {
                 helpSection
                 proSection
             }
+            .listStyle(.insetGrouped)
             .navigationTitle(String(localized: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
+            .sensoryFeedback(.selection, trigger: appearance.colorSchemePreference)
+            .sensoryFeedback(.selection, trigger: appearance.themePreset)
+            .sensoryFeedback(.selection, trigger: editorEngineModeRaw)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Done")) { dismiss() }
@@ -163,14 +167,14 @@ struct IPadSettingsView: View {
             .overlay(alignment: .bottom) {
                 if let statusBanner {
                     Text(statusBanner)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.theme.ink)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
-                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-                        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(.regularMaterial, in: Capsule(style: .continuous))
+                        .overlay(Capsule(style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.08), radius: 12, y: 4)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 16)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -454,34 +458,39 @@ struct IPadSettingsView: View {
     @ViewBuilder
     private func communityThemeRow(_ community: LeafspanCommunityTheme) -> some View {
         let isSelected = appearance.activeCommunityTheme?.id == community.id
-        HStack(spacing: 12) {
-            Circle()
-                .fill(IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark))
-                .frame(width: 24, height: 24)
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(community.name)
-                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                Text(community.id)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if isSelected {
-                Image(systemName: "checkmark")
-                    .foregroundStyle(appearance.theme.accent)
-                    .fontWeight(.semibold)
-                    .accessibilityAddTraits(.isSelected)
-            } else {
-                Button(String(localized: "Apply")) {
-                    appearance.selectCommunityTheme(community)
-                    showStatus(String(localized: "Applied theme"))
+        Button {
+            guard !isSelected else { return }
+            appearance.selectCommunityTheme(community)
+            showStatus(String(localized: "Applied theme"))
+        } label: {
+            HStack(spacing: 12) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark))
+                    .frame(width: 28, height: 28)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(community.name)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                    Text(community.id)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityIdentifier("leafspan.settings.applyTheme.\(community.id)")
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(appearance.theme.accent)
+                        .fontWeight(.semibold)
+                }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("leafspan.settings.applyTheme.\(community.id)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -503,7 +512,6 @@ struct IPadSettingsView: View {
     private var markdownEditorSection: some View {
         Section(String(localized: "Markdown Editor")) {
             Picker(
-                String(localized: "Editor Engine"),
                 selection: $editorEngineModeRaw
             ) {
                 Text(String(localized: "Live Preview (Default)"))
@@ -512,8 +520,10 @@ struct IPadSettingsView: View {
                      ? String(localized: "Classic Source")
                      : String(localized: "Classic Source & Split"))
                     .tag(LeafspanMarkdownEditorEngineMode.classicSource.rawValue)
+            } label: {
+                settingsIconLabel(String(localized: "Editor Engine"), systemImage: "doc.text.magnifyingglass", tint: .indigo)
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .accessibilityIdentifier("leafspan.settings.editorEngine")
         }
     }
@@ -748,6 +758,18 @@ struct IPadSettingsView: View {
                 .disabled(purchases.busy)
                 .accessibilityIdentifier("leafspan.settings.restorePurchases")
             }
+        }
+    }
+
+    private func settingsIconLabel(_ title: String, systemImage: String, tint: Color) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(tint.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
     }
 

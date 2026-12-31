@@ -115,6 +115,7 @@ private enum AppLanguageSimplifiedChineseCore {
         "System": "跟随系统",
         "Light": "浅色",
         "Dark": "深色",
+        "General": "通用",
         "Appearance": "外观",
         "View Options": "视图选项",
         "Language": "语言",

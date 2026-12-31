@@ -4345,10 +4345,10 @@ struct NotesWindow: View {
     }
 
     private func fileTreeRowBackground(for row: NoteTreePresentation.Row, isSelected: Bool, isHovered: Bool) -> Color {
-        if isSelected { return Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11) }
+        if isSelected { return Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.065) }
         if fileDropTargetPath == row.id { return theme.linkColor.opacity(0.12) }
-        if treeFocused && treeCursorPath == row.id { return Color.accentColor.opacity(0.075) }
-        if isHovered { return Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035) }
+        if treeFocused && treeCursorPath == row.id { return Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04) }
+        if isHovered { return Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.03) }
         return .clear
     }
 
@@ -4368,7 +4368,7 @@ struct NotesWindow: View {
                 openFromSidebar(row.item.url)
             } label: {
                 HStack(spacing: 0) {
-                    Color.clear.frame(width: NotesGeometry.disclosureWidth,
+                    Color.clear.frame(width: 8,
                                       height: NotesGeometry.treeRowHeight)
                     if model.fileOperationInProgress?.standardizedFileURL == row.item.url.standardizedFileURL {
                         ProgressView()

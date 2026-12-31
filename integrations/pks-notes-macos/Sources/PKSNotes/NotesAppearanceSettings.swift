@@ -29,53 +29,55 @@ struct NotesAppearanceSettings: View {
     private var theme: NotesTheme { NotesTheme.restored(themeID) }
 
     var body: some View {
-        ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-            Label(language.text("Appearance & Language"), systemImage: "gearshape")
-                .font(.headline)
-
-            settingsGroup(title: language.text("Appearance")) {
-                preferenceChoices(AppAppearance.allCases, selected: appearance, idPrefix: "pks-appearance-choice-") { option in
-                    appearanceID = option.rawValue
-                } label: { option in
-                    language.text(option.rawValue.capitalized)
-                } symbol: { option in
-                    option.symbol
+        Form {
+            Section {
+                LabeledContent(language.text("Appearance")) {
+                    preferenceChoices(AppAppearance.allCases, selected: appearance, idPrefix: "pks-appearance-choice-") { option in
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            appearanceID = option.rawValue
+                        }
+                    } label: { option in
+                        language.text(option.rawValue.capitalized)
+                    } symbol: { option in
+                        option.symbol
+                    }
+                    .frame(maxWidth: 300)
                 }
+
+                LabeledContent(language.text("Language")) {
+                    preferenceChoices(AppLanguage.allCases, selected: language, idPrefix: "pks-language-choice-") { option in
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            languageID = option.rawValue
+                        }
+                    } label: { option in
+                        switch option {
+                        case .system: language.text("System")
+                        case .simplifiedChinese: language.text("Simplified Chinese")
+                        case .japanese: language.text("Japanese")
+                        case .english: language.text("English")
+                        }
+                    } symbol: { option in
+                        switch option {
+                        case .system: "globe"
+                        case .simplifiedChinese: "character.book.closed"
+                        case .japanese: "character.textbox"
+                        case .english: "a.circle"
+                        }
+                    }
+                    .frame(maxWidth: 380)
+                }
+            } header: {
+                Text(language.text("General"))
             }
 
-            settingsGroup(title: language.text("Language")) {
-                preferenceChoices(AppLanguage.allCases, selected: language, idPrefix: "pks-language-choice-") { option in
-                    languageID = option.rawValue
-                } label: { option in
-                    switch option {
-                    case .system: language.text("System")
-                    case .simplifiedChinese: language.text("Simplified Chinese")
-                    case .japanese: language.text("Japanese")
-                    case .english: language.text("English")
-                    }
-                } symbol: { option in
-                    switch option {
-                    case .system: "globe"
-                    case .simplifiedChinese: "character.book.closed"
-                    case .japanese: "character.textbox"
-                    case .english: "a.circle"
-                    }
-                }
-            }
-
-            Divider()
-
-            settingsGroup(title: language.text("Lists and Document Outline")) {
+            Section {
                 Picker(language.text("List presentation"), selection: $auxiliaryListPresentation) {
                     Text(language.text("Side Pane")).tag("pane")
                     Text(language.text("Large Sheet")).tag("sheet")
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("pks-list-presentation-setting")
-            }
 
-            settingsGroup(title: language.text("Markdown Editor")) {
                 Picker(language.text("Editor Engine"), selection: $editorEngineModeRaw) {
                     Text(language.localized(en: "Live Preview (Default)", zh: "所见即所得（默认）", ja: "ライブプレビュー（デフォルト）"))
                         .tag(LeafspanMarkdownEditorEngineMode.livePreview.rawValue)
@@ -84,7 +86,9 @@ struct NotesAppearanceSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("pks-editor-engine-setting")
-
+            } header: {
+                Text(language.text("Markdown Editor"))
+            } footer: {
                 Text(
                     language.localized(
                         en: "Live Preview uses a single Typora-style surface for reading and writing and hides the toolbar Edit / Split / Read bar. Switch to Classic to restore Source & Split views.",
@@ -94,14 +98,11 @@ struct NotesAppearanceSettings: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             }
 
-            Divider()
-
-            settingsGroup(title: language.localized(en: "Theme", zh: "主题", ja: "テーマ")) {
-                let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
-                LazyVGrid(columns: columns, spacing: 8) {
+            Section {
+                let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                LazyVGrid(columns: columns, spacing: 10) {
                     ForEach(NotesTheme.curatedCases) { option in
                         ThemeSwatchCard(
                             option: option,
@@ -109,7 +110,9 @@ struct NotesAppearanceSettings: View {
                             selected: theme == option,
                             tintsChrome: tintsChrome
                         ) {
-                            themeID = option.rawValue
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                                themeID = option.rawValue
+                            }
                         }
                     }
                     ForEach(installedThemes) { package in
@@ -127,13 +130,16 @@ struct NotesAppearanceSettings: View {
                                 confirmingRemoval = true
                             }
                         ) {
-                            themeID = candidate.rawValue
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                                themeID = candidate.rawValue
+                            }
                         }
                     }
                 }
+                .padding(.vertical, 2)
 
                 DisclosureGroup(isExpanded: $showClassicThemes) {
-                    LazyVGrid(columns: columns, spacing: 8) {
+                    LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(NotesTheme.classicCases) { option in
                             ThemeSwatchCard(
                                 option: option,
@@ -141,21 +147,22 @@ struct NotesAppearanceSettings: View {
                                 selected: theme == option,
                                 tintsChrome: tintsChrome
                             ) {
-                                themeID = option.rawValue
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                                    themeID = option.rawValue
+                                }
                             }
                         }
                     }
-                    .padding(.top, 6)
+                    .padding(.top, 8)
                 } label: {
                     Text(language.localized(
                         en: "More Classic Themes (\(NotesTheme.classicCases.count))",
                         zh: "更多经典内置主题（\(NotesTheme.classicCases.count)）",
                         ja: "その他のクラシックテーマ（\(NotesTheme.classicCases.count)）"
                     ))
-                    .font(.caption.weight(.medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                 }
-                .padding(.top, 4)
                 .accessibilityIdentifier("pks-theme-classic-disclosure")
 
                 Toggle(isOn: $tintsChrome) {
@@ -172,44 +179,119 @@ struct NotesAppearanceSettings: View {
                         ))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.top, 6)
                 .accessibilityIdentifier("pks-theme-tint-chrome-toggle")
 
-                HStack(spacing: 8) {
-                    Button(language.text("Import Theme…")) { importCommunityTheme() }
+                HStack(spacing: 10) {
+                    Menu {
+                        Button {
+                            importCommunityTheme()
+                        } label: {
+                            Label(language.text("Import Theme…"), systemImage: "square.and.arrow.down")
+                        }
                         .accessibilityIdentifier("pks-community-theme-import")
-                    Button(language.localized(en: "Import Typora CSS…", zh: "导入 Typora CSS…", ja: "Typora CSS を読み込む…")) {
-                        importTyporaCSSTheme()
-                    }
-                    .accessibilityIdentifier("pks-community-theme-import-typora-css")
-                    Button(language.text("Export Theme Template…")) {
-                        exportCommunityTheme(theme.exportStarterPackage())
-                    }
-                    .accessibilityIdentifier("pks-community-theme-export-template")
-                }
-                .padding(.top, 4)
 
-                if case .community = theme {
-                    Button(language.text("Revert to Default Theme")) {
-                        themeID = NotesTheme.leafspan.rawValue
+                        Button {
+                            importTyporaCSSTheme()
+                        } label: {
+                            Label(
+                                language.localized(en: "Import Typora CSS…", zh: "导入 Typora CSS…", ja: "Typora CSS を読み込む…"),
+                                systemImage: "doc.text"
+                            )
+                        }
+                        .accessibilityIdentifier("pks-community-theme-import-typora-css")
+
+                        Divider()
+
+                        Button {
+                            exportCommunityTheme(theme.exportStarterPackage())
+                        } label: {
+                            Label(language.text("Export Theme Template…"), systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier("pks-community-theme-export-template")
+                    } label: {
+                        Label(
+                            language.localized(en: "Manage Themes…", zh: "管理主题…", ja: "テーマを管理…"),
+                            systemImage: "slider.horizontal.3"
+                        )
                     }
-                    .buttonStyle(.link)
+                    .controlSize(.small)
+                    .fixedSize()
+
+                    if case .community = theme {
+                        Button(language.text("Revert to Default Theme")) {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                                themeID = NotesTheme.leafspan.rawValue
+                            }
+                        }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    if let themeMessage {
+                        Text(themeMessage)
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
-                if let themeMessage {
-                    Text(themeMessage)
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
+            } header: {
+                Text(language.localized(en: "Theme", zh: "主题", ja: "テーマ"))
             }
 
-            Divider()
+            Section {
+                LabeledContent(language.text("Text Size")) {
+                    HStack(spacing: 10) {
+                        Slider(value: $fontAdjustment, in: -2...4)
+                            .accessibilityIdentifier("pks-typography-size")
+                        Text(String(format: "%.1f pt", theme.typography.bodySize + fontAdjustment))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Label(language.text("Typography"), systemImage: "textformat.size")
-                    .font(.subheadline.weight(.semibold))
+                LabeledContent(language.text("Line Spacing")) {
+                    HStack(spacing: 10) {
+                        Slider(value: $lineAdjustment, in: -0.15...0.30)
+                            .accessibilityIdentifier("pks-typography-leading")
+                        Text(String(format: "%d%%", Int((theme.typography.lineSpacing + lineAdjustment) * 100)))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                }
+
+                LabeledContent(language.text("Reading Width")) {
+                    HStack(spacing: 10) {
+                        Slider(value: $widthAdjustment, in: -160...160)
+                            .accessibilityIdentifier("pks-typography-width")
+                        Text(String(format: "%d pt", Int(theme.typography.pageWidth + widthAdjustment)))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button(language.text("Reset Typography")) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                            fontAdjustment = 0
+                            lineAdjustment = 0
+                            widthAdjustment = 0
+                        }
+                    }
+                    .disabled(fontAdjustment == 0 && lineAdjustment == 0 && widthAdjustment == 0)
+                    .controlSize(.small)
+                }
+            } header: {
+                Text(language.text("Typography"))
+            } footer: {
                 Text(language.localized(
                     en: "Adjustments apply on top of the active theme.",
                     zh: "以下滑块为基于当前主题默认值的个人微调。",
@@ -218,54 +300,8 @@ struct NotesAppearanceSettings: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(language.text("Text Size"))
-                    Spacer()
-                    Text(String(format: "%.1f pt", theme.typography.bodySize + fontAdjustment))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                Slider(value: $fontAdjustment, in: -2...4)
-                    .accessibilityIdentifier("pks-typography-size")
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(language.text("Line Spacing"))
-                    Spacer()
-                    Text(String(format: "%d%%", Int((theme.typography.lineSpacing + lineAdjustment) * 100)))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                Slider(value: $lineAdjustment, in: -0.15...0.30)
-                    .accessibilityIdentifier("pks-typography-leading")
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(language.text("Reading Width"))
-                    Spacer()
-                    Text(String(format: "%d pt", Int(theme.typography.pageWidth + widthAdjustment)))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-                Slider(value: $widthAdjustment, in: -160...160)
-                    .accessibilityIdentifier("pks-typography-width")
-            }
-            Button(language.text("Reset Typography")) {
-                fontAdjustment = 0
-                lineAdjustment = 0
-                widthAdjustment = 0
-            }
-            .disabled(fontAdjustment == 0 && lineAdjustment == 0 && widthAdjustment == 0)
-            .font(.caption)
-            .buttonStyle(.link)
         }
-        .font(.system(size: 13))
-        .controlSize(.small)
-        .padding(28)
-        }
-        .frame(width: 500, height: 660)
+        .formStyle(.grouped)
         .onAppear {
             installedThemes = CommunityThemeStore.application.installed()
             if NotesTheme.classicCases.contains(theme) {
@@ -279,7 +315,6 @@ struct NotesAppearanceSettings: View {
             Button(language.text("Cancel"), role: .cancel) { removalTarget = nil }
         }
     }
-
 
     @MainActor
     private func importCommunityTheme() {

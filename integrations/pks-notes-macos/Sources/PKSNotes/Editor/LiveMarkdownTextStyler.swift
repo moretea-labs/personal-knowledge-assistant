@@ -368,7 +368,7 @@ enum MacLiveMarkdownStyler {
             storage.addAttribute(.foregroundColor, value: theme.syntaxRevealColor, range: prefix)
         } else if isOrdered {
             let markerColor = theme.listMarkerColor ?? theme.accentColor
-            let numFont = cachedMonoFont(size: theme.bodyFontSize, weight: .semibold, digits: true)
+            let numFont = cachedMonoFont(size: theme.bodyFontSize, weight: .regular, digits: true)
             storage.addAttributes([
                 .font: numFont,
                 .foregroundColor: markerColor
