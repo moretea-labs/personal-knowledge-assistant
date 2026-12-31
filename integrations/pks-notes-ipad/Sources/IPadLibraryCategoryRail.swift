@@ -9,10 +9,12 @@ struct IPadLibraryCategoryRail: View {
 
     let selectedSection: IPadLibrarySection
     let selectedTag: String?
+    var selectedFrontmatterFilter: LeafspanFrontmatterFilter? = nil
     let isSearchActive: Bool
     @Binding var showsAppearancePopover: Bool
     let onSelectSection: (IPadLibrarySection) -> Void
     let onSelectTag: (String) -> Void
+    var onShowAllTags: (() -> Void)? = nil
     let onShowProPaywall: () -> Void
     var onShowFeatureGuide: (() -> Void)? = nil
 
@@ -53,7 +55,7 @@ struct IPadLibraryCategoryRail: View {
                 VStack(alignment: .leading, spacing: 20) {
                     railSection(title: String(localized: "Library"), sections: IPadLibrarySection.primarySections)
                     railSection(title: String(localized: "Types"), sections: IPadLibrarySection.typeSections)
-                    if !workspace.tagIndex.tags.isEmpty {
+                    if !workspace.tagIndex.tags.isEmpty || !workspace.tagIndex.frontmatterKeys.isEmpty {
                         railTagsSection(tags: Array(workspace.tagIndex.tags.prefix(16)))
                     }
                 }
@@ -182,7 +184,7 @@ struct IPadLibraryCategoryRail: View {
                 .padding(.bottom, 2)
 
             ForEach(sections) { section in
-                let isSelected = selectedSection == section && selectedTag == nil && !isSearchActive
+                let isSelected = selectedSection == section && selectedTag == nil && selectedFrontmatterFilter == nil && !isSearchActive
                 Button {
                     onSelectSection(section)
                 } label: {
@@ -210,13 +212,49 @@ struct IPadLibraryCategoryRail: View {
 
     private func railTagsSection(tags: [LeafspanTagSummary]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(String(localized: "Tags"))
-                .font(.caption2.weight(.semibold))
-                .textCase(.uppercase)
-                .tracking(0.6)
-                .foregroundStyle(appearance.theme.mutedInk)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 2)
+            HStack {
+                Text(String(localized: "Tags"))
+                    .font(.caption2.weight(.semibold))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(appearance.theme.mutedInk)
+                Spacer(minLength: 4)
+                if let onShowAllTags,
+                   workspace.tagIndex.tags.count > 16 || !workspace.tagIndex.frontmatterKeys.isEmpty {
+                    Button(action: onShowAllTags) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(selectedFrontmatterFilter != nil ? appearance.theme.accent : appearance.theme.secondaryInk)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "All Tags & Properties…"))
+                    .accessibilityIdentifier("leafspan.library.allTagsHeaderButton")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 2)
+
+            if let fm = selectedFrontmatterFilter, !isSearchActive, let onShowAllTags {
+                Button(action: onShowAllTags) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "tag.square")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(appearance.theme.accent)
+                            .frame(width: 20, alignment: .center)
+                        Text(fm.value.map { "\(fm.key):\($0)" } ?? "\(fm.key):*")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 36, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.selectionFill))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
 
             ForEach(tags) { summary in
                 let isSelected = selectedTag == summary.name && !isSearchActive
@@ -233,6 +271,9 @@ struct IPadLibraryCategoryRail: View {
                             .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.84))
                             .lineLimit(1)
                         Spacer(minLength: 4)
+                        Text("\(summary.documentCount)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(appearance.theme.mutedInk)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
@@ -242,6 +283,228 @@ struct IPadLibraryCategoryRail: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            if let onShowAllTags,
+               workspace.tagIndex.tags.count > 16 || !workspace.tagIndex.frontmatterKeys.isEmpty {
+                Button(action: onShowAllTags) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(appearance.theme.accent)
+                            .frame(width: 20, alignment: .center)
+                        Text(String(localized: "All Tags & Properties…"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(appearance.theme.accent)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 36, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.library.allTagsButton")
+            }
+        }
+    }
+}
+
+/// Full searchable tag hierarchy & YAML frontmatter property filter sheet for iPadOS / iPhone.
+/// Eliminates the 16/20 tag truncation cap and exposes nested `#parent/child` trees and frontmatter filters.
+struct IPadAllTagsSheet: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.dismiss) private var dismiss
+
+    let selectedTag: String?
+    let selectedFrontmatterFilter: LeafspanFrontmatterFilter?
+    let onSelectTag: (String) -> Void
+    let onSelectFrontmatter: (LeafspanFrontmatterFilter) -> Void
+
+    @State private var searchQuery = ""
+    @State private var collapsedIDs: Set<String> = []
+
+    private var trimmedQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var flattenedTree: [LeafspanTagTreeNode] {
+        let roots = workspace.tagIndex.tagTree(matching: trimmedQuery.isEmpty ? nil : trimmedQuery)
+        let forceExpand = !trimmedQuery.isEmpty
+        var result: [LeafspanTagTreeNode] = []
+        func visit(_ nodes: [LeafspanTagTreeNode]) {
+            for node in nodes {
+                result.append(node)
+                if !node.children.isEmpty && (forceExpand || !collapsedIDs.contains(node.id)) {
+                    visit(node.children)
+                }
+            }
+        }
+        visit(roots)
+        return result
+    }
+
+    private var filteredProperties: [LeafspanFrontmatterKeySummary] {
+        let all = workspace.tagIndex.frontmatterKeySummaries()
+        guard !trimmedQuery.isEmpty else { return all }
+        return all.filter { summary in
+            summary.key.localizedCaseInsensitiveContains(trimmedQuery)
+                || summary.sampleValues.contains { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !filteredProperties.isEmpty {
+                    Section(String(localized: "Properties")) {
+                        ForEach(filteredProperties) { prop in
+                            VStack(alignment: .leading, spacing: 8) {
+                                let keyFilter = LeafspanFrontmatterFilter(key: prop.key, value: nil)
+                                let isKeyActive = selectedFrontmatterFilter == keyFilter
+                                Button {
+                                    onSelectFrontmatter(keyFilter)
+                                } label: {
+                                    HStack {
+                                        Label(prop.key, systemImage: "tag.square")
+                                            .font(.subheadline.weight(isKeyActive ? .semibold : .medium))
+                                            .foregroundStyle(isKeyActive ? appearance.theme.accent : appearance.theme.ink)
+                                        Spacer()
+                                        Text("\(prop.documentCount)")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(appearance.theme.mutedInk)
+                                        if isKeyActive {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.accent)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+
+                                if !prop.sampleValues.isEmpty {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 6) {
+                                            ForEach(prop.sampleValues, id: \.self) { val in
+                                                let valFilter = LeafspanFrontmatterFilter(key: prop.key, value: val)
+                                                let active = selectedFrontmatterFilter == valFilter
+                                                Button {
+                                                    onSelectFrontmatter(valFilter)
+                                                } label: {
+                                                    Text(val)
+                                                        .font(.caption.weight(active ? .semibold : .regular))
+                                                        .foregroundStyle(active ? Color.white : appearance.theme.secondaryInk)
+                                                        .padding(.horizontal, 9)
+                                                        .padding(.vertical, 4)
+                                                        .background(
+                                                            Capsule(style: .continuous)
+                                                                .fill(active ? appearance.theme.accent : appearance.theme.surface)
+                                                        )
+                                                }
+                                                .buttonStyle(.plain)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                if !flattenedTree.isEmpty {
+                    Section(String(localized: "Tags")) {
+                        ForEach(flattenedTree) { node in
+                            let isSelected = selectedTag?.lowercased() == node.id
+                            let hasChildren = !node.children.isEmpty
+                            let isExpanded = !collapsedIDs.contains(node.id)
+                            HStack(spacing: 8) {
+                                if hasChildren {
+                                    Button {
+                                        withAnimation(.easeOut(duration: 0.14)) {
+                                            if collapsedIDs.contains(node.id) {
+                                                collapsedIDs.remove(node.id)
+                                            } else {
+                                                collapsedIDs.insert(node.id)
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(appearance.theme.mutedInk)
+                                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                            .frame(width: 24, height: 24)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    Color.clear.frame(width: 24, height: 1)
+                                }
+
+                                Button {
+                                    onSelectTag(node.fullPath)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: hasChildren ? "number.square" : "number")
+                                            .font(.subheadline)
+                                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                        Text(node.segment)
+                                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.ink)
+                                        Spacer()
+                                        Text("\(node.documentCount)")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(appearance.theme.mutedInk)
+                                        if isSelected {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.accent)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.leading, CGFloat(min(node.depth, 5)) * 16)
+                        }
+                    }
+                }
+
+                if flattenedTree.isEmpty && filteredProperties.isEmpty {
+                    Text(String(localized: "No matching tags or properties."))
+                        .font(.subheadline)
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                }
+            }
+            .searchable(text: $searchQuery, prompt: String(localized: "Search tags or properties…"))
+            .navigationTitle(String(localized: "All Tags & Properties"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Done")) {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+enum IPadFrontmatterFilterMatcher {
+    @MainActor
+    static func documents(
+        matching filter: LeafspanFrontmatterFilter,
+        in workspace: IPadWorkspaceCoordinator,
+        protectedPaths: Set<String>
+    ) -> [LeafspanDocument] {
+        let matchedPaths = workspace.tagIndex.paths(matchingFrontmatter: filter)
+        guard !matchedPaths.isEmpty else { return [] }
+        return workspace.markdownDocuments.filter {
+            let path = $0.url.standardizedFileURL.path
+            return matchedPaths.contains(path)
+                && !IPadLockedNotePrivacyPolicy.isProtectedURL($0.url, protectedPaths: protectedPaths)
         }
     }
 }

@@ -21,6 +21,8 @@ struct IPadLibraryHubView: View {
 
     @State private var selectedSection: IPadLibrarySection = UIDevice.current.userInterfaceIdiom == .phone ? .recent : .all
     @State private var selectedTag: String? = nil
+    @State private var selectedFrontmatterFilter: LeafspanFrontmatterFilter? = nil
+    @State private var showsAllTagsSheet = false
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
     private struct QuickCapturePresentation: Identifiable {
@@ -88,14 +90,14 @@ struct IPadLibraryHubView: View {
 
     private var listCacheKey: String {
         let folderKey = currentFolder?.id ?? ""
-        let tagKey = selectedTag ?? ""
+        let tagKey = (selectedTag ?? "") + "|" + (selectedFrontmatterFilter.map { "\($0.key):\($0.value ?? "*")" } ?? "")
         let lockKey = selectedSection == .shortNotes ? String(lockPrivacyRevision) : ""
         return "\(workspace.libraryRevision)|\(selectedSection.rawValue)|\(tagKey)|\(folderKey)|\(sortOrderRaw)|\(shortNotesFilterCacheKey)|\(lockKey)"
     }
 
     private var navigationScopeKey: String {
         let folderKey = currentFolder?.id ?? ""
-        let tagKey = selectedTag ?? ""
+        let tagKey = (selectedTag ?? "") + "|" + (selectedFrontmatterFilter.map { "\($0.key):\($0.value ?? "*")" } ?? "")
         return "\(selectedSection.rawValue)|\(tagKey)|\(folderKey)|\(sortOrderRaw)|\(displayModeRaw)"
     }
 
@@ -228,6 +230,9 @@ struct IPadLibraryHubView: View {
         if let selectedTag {
             return workspace.documents(matchingTag: selectedTag)
         }
+        if let selectedFrontmatterFilter {
+            return IPadFrontmatterFilterMatcher.documents(matching: selectedFrontmatterFilter, in: workspace, protectedPaths: appLock.contentProtectedNotePaths)
+        }
         if let folder {
             return workspace.document(at: folder.url)?.children ?? folder.children
         }
@@ -256,8 +261,9 @@ struct IPadLibraryHubView: View {
 
     private func selectSection(_ section: IPadLibrarySection) {
         if isSearchActive { workspace.updateSearch("") }
-        guard selectedSection != section || selectedTag != nil || !folderStack.isEmpty else { return }
+        guard selectedSection != section || selectedTag != nil || selectedFrontmatterFilter != nil || !folderStack.isEmpty else { return }
         selectedTag = nil
+        selectedFrontmatterFilter = nil
         selectedSection = section
         if section != .shortNotes {
             shortNotesFilter = .all
@@ -274,6 +280,7 @@ struct IPadLibraryHubView: View {
 
     private func selectTag(_ tag: String) {
         if isSearchActive { workspace.updateSearch("") }
+        selectedFrontmatterFilter = nil
         if selectedTag == tag {
             selectedTag = nil
         } else {
@@ -369,6 +376,25 @@ struct IPadLibraryHubView: View {
                     showsFeatureGuide = false
                 }
             )
+            .environmentObject(appearance)
+        }
+        .sheet(isPresented: $showsAllTagsSheet) {
+            IPadAllTagsSheet(
+                selectedTag: selectedTag,
+                selectedFrontmatterFilter: selectedFrontmatterFilter,
+                onSelectTag: { tag in
+                    showsAllTagsSheet = false
+                    selectTag(tag)
+                },
+                onSelectFrontmatter: { filter in
+                    showsAllTagsSheet = false
+                    if isSearchActive { workspace.updateSearch("") }
+                    selectedTag = nil
+                    selectedFrontmatterFilter = (selectedFrontmatterFilter == filter) ? nil : filter
+                    folderStack = []
+                }
+            )
+            .environmentObject(workspace)
             .environmentObject(appearance)
         }
         .sheet(isPresented: $showsCloudConflictsSheet) {
@@ -472,10 +498,12 @@ struct IPadLibraryHubView: View {
         IPadLibraryCategoryRail(
             selectedSection: selectedSection,
             selectedTag: selectedTag,
+            selectedFrontmatterFilter: selectedFrontmatterFilter,
             isSearchActive: isSearchActive,
             showsAppearancePopover: $showsAppearancePopover,
             onSelectSection: selectSection,
             onSelectTag: selectTag,
+            onShowAllTags: { showsAllTagsSheet = true },
             onShowProPaywall: onShowProPaywall,
             onShowFeatureGuide: { showsFeatureGuide = true }
         )
@@ -692,9 +720,12 @@ struct IPadLibraryHubView: View {
         IPadLibraryCompactSectionStrip(
             selectedSection: selectedSection,
             selectedTag: $selectedTag,
+            selectedFrontmatterFilter: selectedFrontmatterFilter,
             isSearchActive: isSearchActive,
             onSelectSection: selectSection,
-            onSelectTag: selectTag
+            onSelectTag: selectTag,
+            onClearFrontmatterFilter: { selectedFrontmatterFilter = nil },
+            onShowAllTags: { showsAllTagsSheet = true }
         )
     }
 

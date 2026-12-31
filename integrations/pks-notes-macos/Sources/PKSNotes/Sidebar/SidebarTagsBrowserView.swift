@@ -14,12 +14,24 @@ struct SidebarTagsBrowserView: View {
     let onOpenFile: (URL) -> Void
     var currentWorkspaceRoot: (() -> URL?)? = nil
     let onPrefetchFile: (URL) -> Void
+    var onPrepareVaultTagMutation: (@MainActor ([URL]) async -> String?)? = nil
+    var onVaultTagMutated: (@MainActor (LeafspanVaultTagMutationReport) async -> Void)? = nil
 
     @State private var index: LeafspanTagIndex = .empty
     @State private var isLoading = false
     @State private var selectedTag: String?
     @State private var filterText = ""
     @State private var reloadNonce = 0
+    @State private var collapsedTagIDs: Set<String> = []
+    @State private var isMutatingTag = false
+    @State private var mutationFeedback: String?
+    @State private var mutationFeedbackIsError = false
+
+    @State private var pendingRenameNode: LeafspanTagTreeNode?
+    @State private var renameTargetText = ""
+    @State private var pendingMergeNode: LeafspanTagTreeNode?
+    @State private var mergeTargetText = ""
+    @State private var pendingDeleteNode: LeafspanTagTreeNode?
 
     static func scanningLabel(for language: AppLanguage) -> String {
         language.localized(
@@ -78,13 +90,30 @@ struct SidebarTagsBrowserView: View {
         filterText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var visibleTags: [LeafspanTagSummary] {
-        guard !trimmedFilter.isEmpty, activeFrontmatterFilter == nil else {
-            return index.tags
+    private var visibleTagTree: [LeafspanTagTreeNode] {
+        if activeFrontmatterFilter != nil {
+            return index.tagTree(matching: nil)
         }
-        let needle = trimmedFilter.hasPrefix("#") ? String(trimmedFilter.dropFirst()) : trimmedFilter
-        guard !needle.isEmpty else { return index.tags }
-        return index.tags.filter { $0.name.localizedCaseInsensitiveContains(needle) }
+        return index.tagTree(matching: trimmedFilter.isEmpty ? nil : trimmedFilter)
+    }
+
+    private var flattenedVisibleNodes: [LeafspanTagTreeNode] {
+        let forceExpand = !trimmedFilter.isEmpty && activeFrontmatterFilter == nil
+        var result: [LeafspanTagTreeNode] = []
+        func visit(_ nodes: [LeafspanTagTreeNode]) {
+            for node in nodes {
+                result.append(node)
+                if !node.children.isEmpty && (forceExpand || !collapsedTagIDs.contains(node.id)) {
+                    visit(node.children)
+                }
+            }
+        }
+        visit(visibleTagTree)
+        return result
+    }
+
+    private var frontmatterKeySummaries: [LeafspanFrontmatterKeySummary] {
+        index.frontmatterKeySummaries()
     }
 
     private var hasActiveDocumentFilter: Bool {
@@ -122,6 +151,38 @@ struct SidebarTagsBrowserView: View {
         VStack(alignment: .leading, spacing: 8) {
             filterBar
 
+            if let feedback = mutationFeedback {
+                HStack(spacing: 6) {
+                    Image(systemName: mutationFeedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(mutationFeedbackIsError ? Color.orange : theme.brandAccent)
+                    Text(feedback)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        mutationFeedback = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .padding(.horizontal, 8)
+            }
+
+            if !frontmatterKeySummaries.isEmpty {
+                frontmatterKeyChipsStrip
+            }
+
             if hasActiveDocumentFilter {
                 activeFilterHeader
                 matchedNotesSection
@@ -156,6 +217,105 @@ struct SidebarTagsBrowserView: View {
             ) else { return }
             reloadNonce &+= 1
         }
+        .alert(
+            language.localized(en: "Rename Tag", zh: "重命名标签", ja: "タグ名を変更"),
+            isPresented: Binding(
+                get: { pendingRenameNode != nil },
+                set: { if !$0 { pendingRenameNode = nil } }
+            )
+        ) {
+            TextField(
+                language.localized(en: "New tag name", zh: "新标签名", ja: "新しいタグ名"),
+                text: $renameTargetText
+            )
+            Button(language.localized(en: "Cancel", zh: "取消", ja: "キャンセル"), role: .cancel) {
+                pendingRenameNode = nil
+            }
+            Button(language.localized(en: "Rename", zh: "重命名", ja: "変更")) {
+                if let node = pendingRenameNode {
+                    let target = renameTargetText
+                    pendingRenameNode = nil
+                    runVaultTagMutation(
+                        .rename(from: node.fullPath, to: target, includeChildren: !node.children.isEmpty),
+                        sourceTag: node.fullPath,
+                        replacementTag: target
+                    )
+                }
+            }
+            .disabled(renameTargetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            if let node = pendingRenameNode {
+                Text(language.localized(
+                    en: "Rename #\(node.fullPath) across \(node.documentCount) note(s) in this workspace.",
+                    zh: "将在当前工作区的 \(node.documentCount) 篇笔记中重命名 #\(node.fullPath)。",
+                    ja: "このワークスペース内の \(node.documentCount) 件のノートで #\(node.fullPath) の名前を変更します。"
+                ))
+            }
+        }
+        .alert(
+            language.localized(en: "Merge Tag", zh: "合并标签", ja: "タグを統合"),
+            isPresented: Binding(
+                get: { pendingMergeNode != nil },
+                set: { if !$0 { pendingMergeNode = nil } }
+            )
+        ) {
+            TextField(
+                language.localized(en: "Target tag name", zh: "目标标签名", ja: "統合先のタグ名"),
+                text: $mergeTargetText
+            )
+            Button(language.localized(en: "Cancel", zh: "取消", ja: "キャンセル"), role: .cancel) {
+                pendingMergeNode = nil
+            }
+            Button(language.localized(en: "Merge", zh: "合并", ja: "統合")) {
+                if let node = pendingMergeNode {
+                    let target = mergeTargetText
+                    pendingMergeNode = nil
+                    runVaultTagMutation(
+                        .merge(from: node.fullPath, into: target, includeChildren: !node.children.isEmpty),
+                        sourceTag: node.fullPath,
+                        replacementTag: target
+                    )
+                }
+            }
+            .disabled(mergeTargetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            if let node = pendingMergeNode {
+                Text(language.localized(
+                    en: "Merge #\(node.fullPath) into another tag across \(node.documentCount) note(s). Duplicate tags are cleaned automatically.",
+                    zh: "将在 \(node.documentCount) 篇笔记中把 #\(node.fullPath) 合并到目标标签，并自动去重。",
+                    ja: "\(node.documentCount) 件のノートで #\(node.fullPath) を別のタグに統合し、重複を自動整理します。"
+                ))
+            }
+        }
+        .alert(
+            language.localized(en: "Delete Tag from Vault?", zh: "从工作区删除标签？", ja: "ワークスペースからタグを削除しますか？"),
+            isPresented: Binding(
+                get: { pendingDeleteNode != nil },
+                set: { if !$0 { pendingDeleteNode = nil } }
+            )
+        ) {
+            Button(language.localized(en: "Cancel", zh: "取消", ja: "キャンセル"), role: .cancel) {
+                pendingDeleteNode = nil
+            }
+            Button(language.localized(en: "Delete", zh: "删除", ja: "削除"), role: .destructive) {
+                if let node = pendingDeleteNode {
+                    pendingDeleteNode = nil
+                    runVaultTagMutation(
+                        .delete(tag: node.fullPath, includeChildren: !node.children.isEmpty),
+                        sourceTag: node.fullPath,
+                        replacementTag: nil
+                    )
+                }
+            }
+        } message: {
+            if let node = pendingDeleteNode {
+                Text(language.localized(
+                    en: "Remove #\(node.fullPath) from YAML frontmatter and inline text in \(node.documentCount) note(s). This writes directly to your Markdown files.",
+                    zh: "将从 \(node.documentCount) 篇笔记的 YAML Frontmatter 和正文中移除 #\(node.fullPath)。此操作会直接更新原 Markdown 文件。",
+                    ja: "\(node.documentCount) 件のノートの YAML フロントマターと本文から #\(node.fullPath) を削除します。Markdown ファイルが直接更新されます。"
+                ))
+            }
+        }
     }
 
     private struct TaskKey: Equatable {
@@ -184,6 +344,86 @@ struct SidebarTagsBrowserView: View {
             selectedTag = nil
         }
         isLoading = false
+    }
+
+    private func runVaultTagMutation(
+        _ operation: LeafspanVaultTagOperation,
+        sourceTag: String,
+        replacementTag: String?
+    ) {
+        guard let root, !isMutatingTag else { return }
+        isMutatingTag = true
+        mutationFeedback = nil
+        mutationFeedbackIsError = false
+        let candidatePaths = index.paths(matchingTag: sourceTag, includeChildren: true).sorted()
+        let candidateURLs = candidatePaths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+        let studyLanguage = LeafspanStudyLanguage.resolve()
+
+        Task {
+            if let prepare = onPrepareVaultTagMutation,
+               let prepareError = await prepare(candidateURLs) {
+                mutationFeedback = prepareError
+                mutationFeedbackIsError = true
+                isMutatingTag = false
+                return
+            }
+
+            let report = await Task.detached(priority: .userInitiated) {
+                LeafspanVaultTagMutator.apply(operation, in: root, candidatePaths: candidatePaths)
+            }.value
+
+            if let selected = selectedTag, selected.lowercased() == sourceTag.lowercased() {
+                selectedTag = replacementTag.flatMap { LeafspanTagAndFrontmatterParser.normalizeTag($0) }
+            }
+            mutationFeedback = report.summary(language: studyLanguage)
+            mutationFeedbackIsError = report.hasWarnings
+            isMutatingTag = false
+
+            if let onVaultTagMutated {
+                await onVaultTagMutated(report)
+            }
+            reloadNonce &+= 1
+        }
+    }
+
+    private var frontmatterKeyChipsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(frontmatterKeySummaries) { summary in
+                    let active = activeFrontmatterFilter?.key == summary.key
+                    Button {
+                        if active {
+                            filterText = ""
+                        } else {
+                            filterText = "\(summary.key):*"
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "tag.square")
+                                .font(.system(size: 9.5, weight: .medium))
+                            Text(summary.key)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            Text("\(summary.documentCount)")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(active ? theme.brandAccent.opacity(0.85) : .secondary)
+                        }
+                        .foregroundStyle(active ? theme.brandAccent : .secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            active
+                                ? theme.brandAccent.opacity(colorScheme == .dark ? 0.22 : 0.13)
+                                : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                    .accessibilityIdentifier("pks-tags-fm-key-\(summary.key)")
+                }
+            }
+            .padding(.horizontal, 10)
+        }
     }
 
     private var filterBar: some View {
@@ -373,11 +613,13 @@ struct SidebarTagsBrowserView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if !index.frontmatterKeys.isEmpty {
-                        Text(Self.keysSummaryLabel(index.frontmatterKeys, for: language))
-                            .font(.system(size: 10))
+                    if isMutatingTag {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Text("\(index.tags.count)")
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
                             .foregroundStyle(.tertiary)
-                            .lineLimit(1)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -385,7 +627,7 @@ struct SidebarTagsBrowserView: View {
                 .padding(.bottom, 2)
             }
 
-            if visibleTags.isEmpty {
+            if flattenedVisibleNodes.isEmpty {
                 Text(language.localized(
                     en: "No matching tags.",
                     zh: "没有匹配的标签。",
@@ -396,51 +638,114 @@ struct SidebarTagsBrowserView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
             } else {
-                ForEach(visibleTags) { summary in
-                    let active = selectedTag?.lowercased() == summary.id
-                    LeafspanHoverContainer { isHovered in
-                        Button {
-                            selectedTag = active ? nil : summary.name
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "number")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(active ? theme.brandAccent : .secondary)
-                                    .frame(width: 14)
-                                Text(summary.name)
-                                    .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                                    .foregroundStyle(active ? theme.brandAccent : .primary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Text("\(summary.documentCount)")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1.5)
-                                    .background(
-                                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.05),
-                                        in: Capsule()
-                                    )
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5.5)
-                            .background(
-                                active
-                                    ? theme.brandAccent.opacity(colorScheme == .dark ? 0.16 : 0.10)
-                                    : (isHovered
-                                       ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                                       : .clear),
-                                in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("pks-sidebar-tag-\(summary.id)")
-                    }
-                    .pointingHandCursor()
+                ForEach(flattenedVisibleNodes) { node in
+                    tagTreeRow(node)
                 }
             }
         }
+    }
+
+    private func tagTreeRow(_ node: LeafspanTagTreeNode) -> some View {
+        let active = selectedTag?.lowercased() == node.id
+        let hasChildren = !node.children.isEmpty
+        let isExpanded = !collapsedTagIDs.contains(node.id)
+        let indent = CGFloat(min(node.depth, 5)) * 14
+
+        return LeafspanHoverContainer { isHovered in
+            HStack(spacing: 4) {
+                if hasChildren {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            if collapsedTagIDs.contains(node.id) {
+                                collapsedTagIDs.remove(node.id)
+                            } else {
+                                collapsedTagIDs.insert(node.id)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .frame(width: 14, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pks-sidebar-tag-disclosure-\(node.id)")
+                } else {
+                    Color.clear.frame(width: 14, height: 1)
+                }
+
+                Button {
+                    selectedTag = active ? nil : node.fullPath
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: hasChildren ? "number.square" : "number")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(active ? theme.brandAccent : .secondary)
+                            .frame(width: 14)
+                        Text(node.segment)
+                            .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                            .foregroundStyle(active ? theme.brandAccent : .primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("\(node.documentCount)")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.05),
+                                in: Capsule()
+                            )
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pks-sidebar-tag-\(node.id)")
+            }
+            .padding(.leading, 4 + indent)
+            .padding(.trailing, 8)
+            .padding(.vertical, 5)
+            .background(
+                active
+                    ? theme.brandAccent.opacity(colorScheme == .dark ? 0.16 : 0.10)
+                    : (isHovered
+                       ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                       : .clear),
+                in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
+            )
+        }
+        .pointingHandCursor()
+        .contextMenu { tagTreeContextMenu(for: node) }
+    }
+
+    @ViewBuilder
+    private func tagTreeContextMenu(for node: LeafspanTagTreeNode) -> some View {
+        Button {
+            renameTargetText = node.fullPath
+            pendingRenameNode = node
+        } label: {
+            Label(language.localized(en: "Rename Tag…", zh: "重命名标签…", ja: "タグ名を変更…"), systemImage: "pencil")
+        }
+        .disabled(isMutatingTag)
+
+        Button {
+            mergeTargetText = ""
+            pendingMergeNode = node
+        } label: {
+            Label(language.localized(en: "Merge Into Tag…", zh: "合并到其他标签…", ja: "別のタグに統合…"), systemImage: "arrow.triangle.merge")
+        }
+        .disabled(isMutatingTag)
+
+        Divider()
+
+        Button(role: .destructive) {
+            pendingDeleteNode = node
+        } label: {
+            Label(language.localized(en: "Delete Tag from Vault…", zh: "从工作区删除标签…", ja: "ワークスペースから削除…"), systemImage: "trash")
+        }
+        .disabled(isMutatingTag)
     }
 
     private var emptyState: some View {

@@ -1137,3 +1137,7 @@
 "Item skipped (already here or unsupported)" = "Item skipped (already here or unsupported)";
 "%d items skipped (already here or unsupported)" = "%d items skipped (already here or unsupported)";
 "Create & Link “%@”" = "Create & Link “%@”";
+"All Tags & Properties…" = "All Tags & Properties…";
+"All Tags & Properties" = "All Tags & Properties";
+"Search tags or properties…" = "Search tags or properties…";
+"No matching tags or properties." = "No matching tags or properties.";

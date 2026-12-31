@@ -1137,3 +1137,7 @@
 "Item skipped (already here or unsupported)" = "已跳过该项（已在当前位置或不支持的格式）";
 "%d items skipped (already here or unsupported)" = "已跳过 %d 项（已在当前位置或不支持的格式）";
 "Create & Link “%@”" = "创建并链接“%@”";
+"All Tags & Properties…" = "全部标签与属性…";
+"All Tags & Properties" = "全部标签与属性";
+"Search tags or properties…" = "搜索标签或属性…";
+"No matching tags or properties." = "没有匹配的标签或属性。";

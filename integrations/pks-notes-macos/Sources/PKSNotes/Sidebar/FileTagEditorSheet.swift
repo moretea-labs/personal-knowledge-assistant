@@ -60,6 +60,23 @@ enum FileTagEditorSessionCoordinator {
         model.refresh()
     }
 
+
+    static func prepareForVaultTagMutation(urls: [URL], model: NotesModel, language: AppLanguage) async -> String? {
+        for url in urls {
+            if let err = await prepareForTagEdit(at: url, model: model, language: language) {
+                return err
+            }
+        }
+        return nil
+    }
+
+    static func syncAfterVaultTagMutation(report: LeafspanVaultTagMutationReport, model: NotesModel) async {
+        for path in report.updatedPaths {
+            await syncAfterTagSave(at: URL(fileURLWithPath: path), model: model)
+        }
+        model.message = report.summary(language: LeafspanStudyLanguage.resolve())
+    }
+
     static func saveRequiredMessage(for language: AppLanguage) -> String {
         language.localized(
             en: "Save or resolve the active note before editing its tags.",
@@ -136,15 +153,24 @@ struct FileTagEditorSheet: View {
     @State private var tags: [String] = []
     @State private var draftTag = ""
     @State private var workspaceTags: [String] = []
+    @State private var suggestionFilter = ""
     @State private var errorMessage: String?
     @State private var isLoadingTags = true
     @State private var loadFailed = false
     @State private var isSaving = false
     @FocusState private var inputFocused: Bool
 
-    private var suggestedTags: [String] {
+    private var availableWorkspaceTags: [String] {
         let activeLowered = Set(tags.map { $0.lowercased() })
-        return workspaceTags.filter { !activeLowered.contains($0.lowercased()) }.prefix(18).map { $0 }
+        return workspaceTags.filter { !activeLowered.contains($0.lowercased()) }
+    }
+
+    private var suggestedTags: [String] {
+        let needle = suggestionFilter
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard !needle.isEmpty else { return availableWorkspaceTags }
+        return availableWorkspaceTags.filter { $0.localizedCaseInsensitiveContains(needle) }
     }
 
     var body: some View {
@@ -229,29 +255,60 @@ struct FileTagEditorSheet: View {
                 }
             }
 
-            if !suggestedTags.isEmpty {
+            if !availableWorkspaceTags.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(language.localized(
-                        en: "Workspace Tags (click to add)",
-                        zh: "工作区已有标签（点击添加）",
-                        ja: "ワークスペース内のタグ（クリックで追加）"
-                    ))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    HStack {
+                        Text(language.localized(
+                            en: "Workspace Tags (click to add)",
+                            zh: "工作区已有标签（点击添加）",
+                            ja: "ワークスペース内のタグ（クリックで追加）"
+                        ))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(suggestedTags.count)/\(availableWorkspaceTags.count)")
+                            .font(.system(size: 10.5, design: .rounded))
+                            .foregroundStyle(.tertiary)
+                    }
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(suggestedTags, id: \.self) { suggestion in
-                                Button {
-                                    tags = LeafspanFrontmatterTagEditor.normalizedTags(tags + [suggestion])
-                                } label: {
-                                    Text("+ #\(suggestion)")
-                                        .font(.system(size: 11.5))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .background(Color.primary.opacity(0.06), in: Capsule())
+                    if availableWorkspaceTags.count > 8 {
+                        TextField(
+                            language.localized(
+                                en: "Search workspace tags…",
+                                zh: "搜索工作区标签…",
+                                ja: "ワークスペース内のタグを検索…"
+                            ),
+                            text: $suggestionFilter
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5))
+                        .accessibilityIdentifier("leafspan.tagEditor.search")
+                    }
+
+                    if suggestedTags.isEmpty {
+                        Text(language.localized(
+                            en: "No matching workspace tags.",
+                            zh: "没有匹配的工作区标签。",
+                            ja: "一致するタグがありません。"
+                        ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.tertiary)
+                        .padding(.vertical, 2)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(suggestedTags, id: \.self) { suggestion in
+                                    Button {
+                                        tags = LeafspanFrontmatterTagEditor.normalizedTags(tags + [suggestion])
+                                    } label: {
+                                        Text("+ #\(suggestion)")
+                                            .font(.system(size: 11.5))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3.5)
+                                            .background(Color.primary.opacity(0.06), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }

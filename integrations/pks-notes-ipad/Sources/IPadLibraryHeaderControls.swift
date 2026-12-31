@@ -320,9 +320,12 @@ struct IPadLibraryCompactSectionStrip: View {
 
     let selectedSection: IPadLibrarySection
     @Binding var selectedTag: String?
+    var selectedFrontmatterFilter: LeafspanFrontmatterFilter? = nil
     let isSearchActive: Bool
     let onSelectSection: (IPadLibrarySection) -> Void
     let onSelectTag: (String) -> Void
+    var onClearFrontmatterFilter: (() -> Void)? = nil
+    var onShowAllTags: (() -> Void)? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -379,11 +382,12 @@ struct IPadLibraryCompactSectionStrip: View {
                     .contentShape(Rectangle())
                 }
 
-                if !workspace.tagIndex.tags.isEmpty {
+                if !workspace.tagIndex.tags.isEmpty || !workspace.tagIndex.frontmatterKeys.isEmpty {
                     Menu {
-                        if selectedTag != nil {
+                        if selectedTag != nil || selectedFrontmatterFilter != nil {
                             Button {
                                 selectedTag = nil
+                                onClearFrontmatterFilter?()
                             } label: {
                                 Label(String(localized: "Clear Tag Filter"), systemImage: "xmark.circle")
                             }
@@ -400,11 +404,26 @@ struct IPadLibraryCompactSectionStrip: View {
                                 }
                             }
                         }
+                        if let onShowAllTags {
+                            Divider()
+                            Button {
+                                onShowAllTags()
+                            } label: {
+                                Label(String(localized: "All Tags & Properties…"), systemImage: "line.3.horizontal.decrease.circle")
+                            }
+                        }
                     } label: {
-                        let tagActive = selectedTag != nil && !isSearchActive
+                        let tagActive = (selectedTag != nil || selectedFrontmatterFilter != nil) && !isSearchActive
+                        let activeLabel: String = {
+                            if let selectedTag { return "#\(selectedTag)" }
+                            if let fm = selectedFrontmatterFilter {
+                                return fm.value.map { "\(fm.key):\($0)" } ?? "\(fm.key):*"
+                            }
+                            return String(localized: "Tags")
+                        }()
                         Label(
-                            selectedTag.map { "#\($0)" } ?? String(localized: "Tags"),
-                            systemImage: "number"
+                            activeLabel,
+                            systemImage: selectedFrontmatterFilter != nil && selectedTag == nil ? "tag.square" : "number"
                         )
                         .font(.caption.weight(tagActive ? .semibold : .medium))
                         .foregroundStyle(tagActive ? Color.white : appearance.theme.secondaryInk)
