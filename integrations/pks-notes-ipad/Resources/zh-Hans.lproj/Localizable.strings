@@ -1173,3 +1173,8 @@
 "Updated link target" = "已更新链接目标";
 "Could not create missing note." = "无法新建缺失笔记。";
 "Unlock protected notes to repair links." = "请先解锁受保护的笔记再修复链接。";
+"Filter by note or target…" = "按笔记或链接目标筛选…";
+"Clear filter" = "清除筛选";
+"No matching broken links" = "没有匹配的断链";
+"No matching ambiguous links" = "没有匹配的歧义链接";
+"No matching orphan notes" = "没有匹配的孤立笔记";

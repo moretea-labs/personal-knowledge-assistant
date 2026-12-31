@@ -1332,4 +1332,71 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertNil(triage.relinkTarget)
         XCTAssertEqual(triage.relinkQuery, "")
     }
+
+    func testIPadVaultLinkHealthFilteringAndEmptyStateTitles() {
+        let brokenA = LeafspanResolvedLink(
+            sourceRelativePath: "Notes/Alpha.md",
+            link: LeafspanIndexedLink(
+                rawTarget: "MissingTarget",
+                targetPathComponent: "MissingTarget",
+                headingAnchor: nil,
+                displayLabel: nil,
+                lineNumber: 1,
+                contextSnippet: "[[MissingTarget]]",
+                sourceKind: .wikilink
+            ),
+            status: .broken(rawTarget: "MissingTarget")
+        )
+        let brokenB = LeafspanResolvedLink(
+            sourceRelativePath: "Projects/Roadmap.md",
+            link: LeafspanIndexedLink(
+                rawTarget: "OtherGap",
+                targetPathComponent: "OtherGap",
+                headingAnchor: nil,
+                displayLabel: nil,
+                lineNumber: 3,
+                contextSnippet: "[[OtherGap]]",
+                sourceKind: .wikilink
+            ),
+            status: .broken(rawTarget: "OtherGap")
+        )
+        let ambig = LeafspanResolvedLink(
+            sourceRelativePath: "Notes/Index.md",
+            link: LeafspanIndexedLink(
+                rawTarget: "Shared",
+                targetPathComponent: "Shared",
+                headingAnchor: nil,
+                displayLabel: nil,
+                lineNumber: 2,
+                contextSnippet: "[[Shared]]",
+                sourceKind: .wikilink
+            ),
+            status: .ambiguous(candidates: ["A/Shared.md", "B/Shared.md"])
+        )
+        let orphanA = LeafspanIndexedDocument(
+            relativePath: "Archive/OldIdea.md",
+            title: "Old Idea",
+            kind: .markdown,
+            fingerprint: LeafspanDocumentFingerprint(fileSize: 10, modifiedAt: 0)
+        )
+        let orphanB = LeafspanIndexedDocument(
+            relativePath: "Notes/Fresh.md",
+            title: "Fresh Note",
+            kind: .markdown,
+            fingerprint: LeafspanDocumentFingerprint(fileSize: 10, modifiedAt: 0)
+        )
+
+        XCTAssertEqual(IPadVaultLinkHealthView.filterBrokenLinks([brokenA, brokenB], query: "  "), [brokenA, brokenB])
+        XCTAssertEqual(IPadVaultLinkHealthView.filterBrokenLinks([brokenA, brokenB], query: "roadmap"), [brokenB])
+        XCTAssertEqual(IPadVaultLinkHealthView.filterBrokenLinks([brokenA, brokenB], query: "missingtarget"), [brokenA])
+        XCTAssertEqual(IPadVaultLinkHealthView.filterAmbiguousLinks([ambig], query: "B/Shared"), [ambig])
+        XCTAssertTrue(IPadVaultLinkHealthView.filterAmbiguousLinks([ambig], query: "nomatch").isEmpty)
+        XCTAssertEqual(IPadVaultLinkHealthView.filterOrphans([orphanA, orphanB], query: "old idea"), [orphanA])
+        XCTAssertEqual(IPadVaultLinkHealthView.filterOrphans([orphanA, orphanB], query: "notes/"), [orphanB])
+
+        XCTAssertEqual(IPadVaultLinkHealthView.emptyStateTitle(for: .broken, isFiltered: false), String(localized: "No broken links"))
+        XCTAssertEqual(IPadVaultLinkHealthView.emptyStateTitle(for: .broken, isFiltered: true), String(localized: "No matching broken links"))
+        XCTAssertEqual(IPadVaultLinkHealthView.emptyStateTitle(for: .ambiguous, isFiltered: true), String(localized: "No matching ambiguous links"))
+        XCTAssertEqual(IPadVaultLinkHealthView.emptyStateTitle(for: .orphans, isFiltered: true), String(localized: "No matching orphan notes"))
+    }
 }

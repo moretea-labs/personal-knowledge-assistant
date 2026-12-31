@@ -21,6 +21,7 @@ struct MacVaultLinkHealthSheet: View {
     let report: LeafspanVaultLinkHealthReport
     let workspaceIndex: LeafspanWorkspaceIndex
     let root: URL
+    var protectedRelativePaths: Set<String> = []
     let theme: NotesTheme
     let onOpenPath: (String) -> Void
     var onOpenLinkTarget: ((String) -> Void)? = nil
@@ -141,7 +142,8 @@ struct MacVaultLinkHealthSheet: View {
         LeafspanDocumentLinkRepair.relinkCandidates(
             in: workspaceIndex,
             query: triage.relinkSearchQuery,
-            limit: 24
+            limit: 24,
+            excludingRelativePaths: protectedRelativePaths
         )
     }
 
@@ -250,45 +252,54 @@ struct MacVaultLinkHealthSheet: View {
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    switch triage.selectedTab {
-                    case .broken:
-                        if filteredBroken.isEmpty {
-                            emptyState(
-                                icon: isFilterActive ? "magnifyingglass" : "checkmark.seal",
-                                title: Self.emptyStateTitle(for: .broken, isFiltered: isFilterActive, language: language)
-                            )
-                        } else {
-                            ForEach(filteredBroken) { item in
-                                brokenRow(item)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        switch triage.selectedTab {
+                        case .broken:
+                            if filteredBroken.isEmpty {
+                                emptyState(
+                                    icon: isFilterActive ? "magnifyingglass" : "checkmark.seal",
+                                    title: Self.emptyStateTitle(for: .broken, isFiltered: isFilterActive, language: language)
+                                )
+                            } else {
+                                ForEach(filteredBroken) { item in
+                                    brokenRow(item)
+                                        .id(item.id)
+                                }
                             }
-                        }
-                    case .ambiguous:
-                        if filteredAmbiguous.isEmpty {
-                            emptyState(
-                                icon: isFilterActive ? "magnifyingglass" : "checkmark.seal",
-                                title: Self.emptyStateTitle(for: .ambiguous, isFiltered: isFilterActive, language: language)
-                            )
-                        } else {
-                            ForEach(filteredAmbiguous) { item in
-                                ambiguousRow(item)
+                        case .ambiguous:
+                            if filteredAmbiguous.isEmpty {
+                                emptyState(
+                                    icon: isFilterActive ? "magnifyingglass" : "checkmark.seal",
+                                    title: Self.emptyStateTitle(for: .ambiguous, isFiltered: isFilterActive, language: language)
+                                )
+                            } else {
+                                ForEach(filteredAmbiguous) { item in
+                                    ambiguousRow(item)
+                                }
                             }
-                        }
-                    case .orphans:
-                        if filteredOrphans.isEmpty {
-                            emptyState(
-                                icon: isFilterActive ? "magnifyingglass" : "checkmark.seal",
-                                title: Self.emptyStateTitle(for: .orphans, isFiltered: isFilterActive, language: language)
-                            )
-                        } else {
-                            ForEach(filteredOrphans, id: \.relativePath) { doc in
-                                orphanRow(doc)
+                        case .orphans:
+                            if filteredOrphans.isEmpty {
+                                emptyState(
+                                    icon: isFilterActive ? "magnifyingglass" : "checkmark.seal",
+                                    title: Self.emptyStateTitle(for: .orphans, isFiltered: isFilterActive, language: language)
+                                )
+                            } else {
+                                ForEach(filteredOrphans, id: \.relativePath) { doc in
+                                    orphanRow(doc)
+                                }
                             }
                         }
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
+                .onChange(of: triage.relinkTarget?.id) { _, newID in
+                    guard let newID else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(newID, anchor: .center)
+                    }
+                }
             }
         }
         .padding(16)

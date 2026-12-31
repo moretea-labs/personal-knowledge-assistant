@@ -89,7 +89,78 @@ struct IPadVaultLinkHealthView: View {
     }
 
     @State private var triage = TriageState()
+    @State private var filterQuery = ""
     @State private var isRepairing = false
+
+    private var isFilterActive: Bool {
+        !filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var filteredBroken: [LeafspanResolvedLink] {
+        Self.filterBrokenLinks(report.brokenLinks, query: filterQuery)
+    }
+
+    private var filteredAmbiguous: [LeafspanResolvedLink] {
+        Self.filterAmbiguousLinks(report.ambiguousLinks, query: filterQuery)
+    }
+
+    private var filteredOrphans: [LeafspanIndexedDocument] {
+        Self.filterOrphans(report.orphanDocuments, query: filterQuery)
+    }
+
+    nonisolated static func filterBrokenLinks(
+        _ items: [LeafspanResolvedLink],
+        query: String
+    ) -> [LeafspanResolvedLink] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return items }
+        return items.filter {
+            $0.sourceRelativePath.lowercased().contains(q)
+                || $0.link.rawTarget.lowercased().contains(q)
+        }
+    }
+
+    nonisolated static func filterAmbiguousLinks(
+        _ items: [LeafspanResolvedLink],
+        query: String
+    ) -> [LeafspanResolvedLink] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return items }
+        return items.filter {
+            $0.sourceRelativePath.lowercased().contains(q)
+                || $0.link.rawTarget.lowercased().contains(q)
+                || $0.ambiguousCandidates.contains(where: { $0.lowercased().contains(q) })
+        }
+    }
+
+    nonisolated static func filterOrphans(
+        _ items: [LeafspanIndexedDocument],
+        query: String
+    ) -> [LeafspanIndexedDocument] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return items }
+        return items.filter {
+            $0.title.lowercased().contains(q)
+                || $0.relativePath.lowercased().contains(q)
+        }
+    }
+
+    nonisolated static func emptyStateTitle(for tab: Tab, isFiltered: Bool) -> String {
+        switch (tab, isFiltered) {
+        case (.broken, false):
+            return String(localized: "No broken links")
+        case (.broken, true):
+            return String(localized: "No matching broken links")
+        case (.ambiguous, false):
+            return String(localized: "No ambiguous links")
+        case (.ambiguous, true):
+            return String(localized: "No matching ambiguous links")
+        case (.orphans, false):
+            return String(localized: "No orphan notes")
+        case (.orphans, true):
+            return String(localized: "No matching orphan notes")
+        }
+    }
 
     private var relinkCandidates: [LeafspanIndexedDocument] {
         LeafspanDocumentLinkRepair.relinkCandidates(
@@ -116,25 +187,66 @@ struct IPadVaultLinkHealthView: View {
 
             Divider()
 
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField(String(localized: "Filter by note or target…"), text: $filterQuery)
+                    .font(.caption)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("leafspan.linkHealth.filter")
+                if !filterQuery.isEmpty {
+                    Button {
+                        filterQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(
+                                minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Clear filter"))
+                    .accessibilityIdentifier("leafspan.linkHealth.filterClear")
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+
             if let feedbackMessage = triage.feedbackMessage {
                 feedbackBanner(feedbackMessage)
                     .padding(.horizontal, 14)
-                    .padding(.top, 10)
+                    .padding(.top, 4)
                     .padding(.bottom, 4)
             }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    switch triage.selectedTab {
-                    case .broken:
-                        brokenTabContent
-                    case .ambiguous:
-                        ambiguousTabContent
-                    case .orphans:
-                        orphansTabContent
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        switch triage.selectedTab {
+                        case .broken:
+                            brokenTabContent
+                        case .ambiguous:
+                            ambiguousTabContent
+                        case .orphans:
+                            orphansTabContent
+                        }
+                    }
+                    .padding(14)
+                }
+                .onChange(of: triage.relinkTarget?.id) { _, newID in
+                    guard let newID else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(newID, anchor: .center)
                     }
                 }
-                .padding(14)
             }
         }
         .frame(idealWidth: 380, maxWidth: .infinity, idealHeight: 480, maxHeight: .infinity, alignment: .top)
@@ -328,10 +440,10 @@ struct IPadVaultLinkHealthView: View {
 
     @ViewBuilder
     private var brokenTabContent: some View {
-        if report.brokenLinks.isEmpty {
-            emptyPlaceholder(String(localized: "No broken links"))
+        if filteredBroken.isEmpty {
+            emptyPlaceholder(Self.emptyStateTitle(for: .broken, isFiltered: isFilterActive), isFiltered: isFilterActive)
         } else {
-            ForEach(report.brokenLinks) { item in
+            ForEach(filteredBroken) { item in
                 let canCreate = LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
                     for: item.link.rawTarget,
                     sourceRelativePath: item.sourceRelativePath,
@@ -390,16 +502,17 @@ struct IPadVaultLinkHealthView: View {
                         relinkCard(for: item)
                     }
                 }
+                .id(item.id)
             }
         }
     }
 
     @ViewBuilder
     private var ambiguousTabContent: some View {
-        if report.ambiguousLinks.isEmpty {
-            emptyPlaceholder(String(localized: "No ambiguous links"))
+        if filteredAmbiguous.isEmpty {
+            emptyPlaceholder(Self.emptyStateTitle(for: .ambiguous, isFiltered: isFilterActive), isFiltered: isFilterActive)
         } else {
-            ForEach(report.ambiguousLinks) { item in
+            ForEach(filteredAmbiguous) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     sourceInfoHeader(for: item)
                     ForEach(item.ambiguousCandidates, id: \.self) { candidate in
@@ -476,10 +589,10 @@ struct IPadVaultLinkHealthView: View {
 
     @ViewBuilder
     private var orphansTabContent: some View {
-        if report.orphanDocuments.isEmpty {
-            emptyPlaceholder(String(localized: "No orphan notes"))
+        if filteredOrphans.isEmpty {
+            emptyPlaceholder(Self.emptyStateTitle(for: .orphans, isFiltered: isFilterActive), isFiltered: isFilterActive)
         } else {
-            ForEach(report.orphanDocuments, id: \.relativePath) { doc in
+            ForEach(filteredOrphans, id: \.relativePath) { doc in
                 if let docURL = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: doc.relativePath, in: workspaceRoot) {
                     Button {
                         onSelectPath(docURL.path)
@@ -539,10 +652,10 @@ struct IPadVaultLinkHealthView: View {
         .accessibilityIdentifier("leafspan.linkHealth.tab.\(tab.rawValue)")
     }
 
-    private func emptyPlaceholder(_ text: String) -> some View {
+    private func emptyPlaceholder(_ text: String, isFiltered: Bool = false) -> some View {
         HStack {
             Spacer()
-            Label(text, systemImage: "checkmark.seal")
+            Label(text, systemImage: isFiltered ? "magnifyingglass" : "checkmark.seal")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 32)

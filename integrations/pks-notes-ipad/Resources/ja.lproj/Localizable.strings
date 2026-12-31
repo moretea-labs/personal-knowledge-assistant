@@ -1173,3 +1173,8 @@
 "Updated link target" = "リンク先を更新しました";
 "Could not create missing note." = "不足しているノートを作成できませんでした。";
 "Unlock protected notes to repair links." = "リンクを修復するには保護されたノートのロックを解除してください。";
+"Filter by note or target…" = "ノートやリンク先で絞り込み…";
+"Clear filter" = "絞り込みをクリア";
+"No matching broken links" = "一致するリンク切れはありません";
+"No matching ambiguous links" = "一致する曖昧なリンクはありません";
+"No matching orphan notes" = "一致する孤立ノートはありません";

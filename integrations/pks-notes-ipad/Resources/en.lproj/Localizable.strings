@@ -1173,3 +1173,8 @@
 "Updated link target" = "Updated link target";
 "Could not create missing note." = "Could not create missing note.";
 "Unlock protected notes to repair links." = "Unlock protected notes to repair links.";
+"Filter by note or target…" = "Filter by note or target…";
+"Clear filter" = "Clear filter";
+"No matching broken links" = "No matching broken links";
+"No matching ambiguous links" = "No matching ambiguous links";
+"No matching orphan notes" = "No matching orphan notes";

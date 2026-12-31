@@ -529,6 +529,14 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
             limit: 6
         )
         XCTAssertEqual(candidates.first?.relativePath, "Notes/MissingNote.md")
+
+        let filteredProtected = LeafspanDocumentLinkRepair.relinkCandidates(
+            in: indexedAfter,
+            query: "MissingNote",
+            limit: 6,
+            excludingRelativePaths: ["Notes/MissingNote.md"]
+        )
+        XCTAssertFalse(filteredProtected.contains(where: { $0.relativePath == "Notes/MissingNote.md" }))
     }
 
     func testMacVaultLinkHealthTriageStateClearsStaleFeedbackTogglesRelinkAndIsolatesInlineErrors() {
