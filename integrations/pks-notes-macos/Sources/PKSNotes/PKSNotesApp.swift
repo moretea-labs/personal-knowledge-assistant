@@ -690,6 +690,7 @@ struct NotesWindow: View {
     @State private var copiedDocumentPath = false
     @State private var cancellingDocumentTitleEdit = false
     @State private var isCompactToolbarTitle = false
+    @State private var toolbarTitleMaxWidth: CGFloat = 340
     @State private var folderTrashCandidate: URL?
     @State private var confirmingFolderTrash = false
     @State private var expandedFolderPaths: Set<String> = []
@@ -1372,7 +1373,9 @@ struct NotesWindow: View {
     }
 
     private var documentTitleToolbar: some View {
-        LeafspanHoverContainer { isTitleHovered in
+        let maxSlotWidth: CGFloat? = isCompactToolbarTitle ? nil : toolbarTitleMaxWidth
+        let breadcrumbLimit: CGFloat? = isCompactToolbarTitle ? 180 : WorkspaceTitlebarHelper.breadcrumbMaxWidth(availableSlotWidth: toolbarTitleMaxWidth)
+        return LeafspanHoverContainer { isTitleHovered in
             HStack(spacing: 6) {
                 if model.isAnonymousDraft, model.previewPDF == nil, model.externalBody == nil {
                     if editingDocumentTitle, documentTitleDraftID == model.anonymousDraftID {
@@ -1411,20 +1414,19 @@ struct NotesWindow: View {
                         .help(language.text("Not saved as a file yet. Press ⌘S to save."))
                 } else if hasActiveDocumentTitle {
                     HStack(spacing: 5) {
-                        if !showingMindMap, let path = documentPathPresentation {
-                            let parentFolder = activeDocumentFileURL?.deletingLastPathComponent().lastPathComponent
-                            let hasVisibleParent = parentFolder.map { !$0.isEmpty && $0 != "/" } ?? false
-                            if hasVisibleParent, let folderName = parentFolder {
-                                Text("\(folderName) /")
-                                    .font(.system(size: 12.5, weight: .regular))
-                                    .foregroundStyle(.secondary.opacity(0.66))
-                                    .lineLimit(1)
-                                    .truncationMode(.head)
-                                    .layoutPriority(-1)
-                                    .help(path.fullPath)
-                                    .accessibilityLabel(path.breadcrumb)
-                                    .accessibilityIdentifier("pks-document-path-toolbar")
-                            }
+                        if !showingMindMap, let path = documentPathPresentation, let crumbMax = breadcrumbLimit,
+                           let folderName = activeDocumentFileURL?.deletingLastPathComponent().lastPathComponent,
+                           !folderName.isEmpty, folderName != "/" {
+                            Text("\(folderName) /")
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundStyle(.secondary.opacity(0.66))
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                                .frame(minWidth: 0, maxWidth: crumbMax, alignment: .leading)
+                                .layoutPriority(-1)
+                                .help(path.fullPath)
+                                .accessibilityLabel(path.breadcrumb)
+                                .accessibilityIdentifier("pks-document-path-toolbar")
                         }
 
                         Text(toolbarDocumentFileName)
@@ -1568,9 +1570,7 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-document-title-copy")
                 }
             }
-            // Keep the title slot flexible up to 220pt so long filenames truncate
-            // cleanly inside .navigation and narrow windows (920-960pt) keep core actions and copy buttons inside bounds.
-            .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: maxSlotWidth ?? .infinity, alignment: .leading)
         }
         .accessibilityHidden(!hasActiveDocumentTitle)
     }
@@ -4860,7 +4860,7 @@ struct NotesWindow: View {
             if !isCompactToolbarTitle {
                 ToolbarItem(id: "document-title", placement: .navigation) {
                     documentTitleToolbar
-                        .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
+                        .frame(minWidth: 0, maxWidth: toolbarTitleMaxWidth, alignment: .leading)
                         .clipped()
                         .layoutPriority(-1)
                         .buttonStyle(.plain)
@@ -5507,7 +5507,13 @@ struct NotesWindow: View {
                     }
                 }
                 }
-                .modifier(CompactToolbarWidthModifier(width: geometry.size.width, threshold: 660, isCompact: $isCompactToolbarTitle))
+                .modifier(CompactToolbarWidthModifier(
+                    width: geometry.size.width,
+                    threshold: 660,
+                    showsModePicker: !isLivePreviewEngine && model.hasActiveMarkdownDocument && model.externalBody == nil && model.previewImage == nil && !model.isTransientExternalDocument,
+                    isCompact: $isCompactToolbarTitle,
+                    toolbarTitleMaxWidth: $toolbarTitleMaxWidth
+                ))
                 .padding(.top, NotesGeometry.workspacePanelInset)
                 .padding(.bottom, NotesGeometry.workspacePanelInset)
                 .padding(.trailing, NotesGeometry.workspacePanelInset)

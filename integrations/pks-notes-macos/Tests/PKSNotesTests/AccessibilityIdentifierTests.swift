@@ -371,4 +371,28 @@ final class AccessibilityIdentifierTests: XCTestCase {
             "MarkdownScrollOutline.swift missing readable AX label for scroll outline container"
         )
     }
+
+    func testToolbarTitleMaxWidthAndBreadcrumbBudgetPreventSliverCollapse() {
+        // Wide Live Preview window (~1220pt window -> ~860pt detail column): gets full 460pt slot
+        // and a readable parent-folder breadcrumb budget instead of crushing to 1.5pt.
+        let wideLive = WorkspaceTitlebarHelper.toolbarTitleMaxWidth(detailWidth: 860, showsModePicker: false)
+        XCTAssertEqual(wideLive, 460)
+        XCTAssertEqual(WorkspaceTitlebarHelper.breadcrumbMaxWidth(availableSlotWidth: wideLive), 156)
+
+        // Medium Live Preview window (~720pt detail column): scales smoothly to 320pt.
+        let mediumLive = WorkspaceTitlebarHelper.toolbarTitleMaxWidth(detailWidth: 720, showsModePicker: false)
+        XCTAssertEqual(mediumLive, 320)
+        XCTAssertEqual(WorkspaceTitlebarHelper.breadcrumbMaxWidth(availableSlotWidth: mediumLive), 108)
+
+        // Classic mode with 3-way mode picker on a medium window: reserves extra space for picker
+        // and omits the inline breadcrumb cleanly rather than collapsing it to a sliver.
+        let mediumClassic = WorkspaceTitlebarHelper.toolbarTitleMaxWidth(detailWidth: 720, showsModePicker: true)
+        XCTAssertEqual(mediumClassic, 220)
+        XCTAssertNil(WorkspaceTitlebarHelper.breadcrumbMaxWidth(availableSlotWidth: mediumClassic))
+
+        // Invalid / zero widths fall back safely to 220pt.
+        XCTAssertEqual(WorkspaceTitlebarHelper.toolbarTitleMaxWidth(detailWidth: 0, showsModePicker: false), 220)
+        XCTAssertEqual(WorkspaceTitlebarHelper.toolbarTitleMaxWidth(detailWidth: .nan, showsModePicker: false), 220)
+        XCTAssertNil(WorkspaceTitlebarHelper.breadcrumbMaxWidth(availableSlotWidth: .nan))
+    }
 }

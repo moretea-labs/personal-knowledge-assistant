@@ -491,21 +491,50 @@ struct DualPrimaryHeaderActionsView: View {
 struct CompactToolbarWidthModifier: ViewModifier {
     let width: CGFloat
     let threshold: CGFloat
+    let showsModePicker: Bool
     @Binding var isCompact: Bool
+    @Binding var toolbarTitleMaxWidth: CGFloat
 
     func body(content: Content) -> some View {
         let compact = width < threshold
+        let nextTitleMax = WorkspaceTitlebarHelper.toolbarTitleMaxWidth(
+            detailWidth: width,
+            showsModePicker: showsModePicker
+        )
         content
             .onAppear {
                 if isCompact != compact { isCompact = compact }
+                if toolbarTitleMaxWidth != nextTitleMax { toolbarTitleMaxWidth = nextTitleMax }
             }
             .onChange(of: compact) { _, next in
                 if isCompact != next { isCompact = next }
+            }
+            .onChange(of: nextTitleMax) { _, next in
+                if toolbarTitleMaxWidth != next { toolbarTitleMaxWidth = next }
             }
     }
 }
 
 enum WorkspaceTitlebarHelper {
+    /// Computes a responsive maximum width for the macOS `.navigation` document title
+    /// toolbar slot so wide windows display both the parent folder breadcrumb and the
+    /// document filename without crushing the breadcrumb to a 1-2pt sliver, while narrow
+    /// windows keep `.primaryAction` controls safely inside bounds.
+    static func toolbarTitleMaxWidth(detailWidth: CGFloat, showsModePicker: Bool) -> CGFloat {
+        guard detailWidth.isFinite, detailWidth > 0 else { return 220 }
+        let reservedForActions: CGFloat = showsModePicker ? 540 : 400
+        let raw = max(220, min(460, detailWidth - reservedForActions))
+        // Quantize to 20pt buckets to avoid toolbar layout churn during live window resize.
+        return (raw / 20).rounded(.down) * 20
+    }
+
+    /// Returns a readable cap for the inline parent-folder breadcrumb, or `nil` when the
+    /// available title slot is too narrow to show a breadcrumb without collapsing it.
+    static func breadcrumbMaxWidth(availableSlotWidth: CGFloat) -> CGFloat? {
+        guard availableSlotWidth.isFinite, availableSlotWidth >= 250 else { return nil }
+        return min(160, (availableSlotWidth * 0.34).rounded(.down))
+    }
+
     static func ancestorFolders(for fileURL: URL, root: URL?) -> [URL] {
         var folders: [URL] = []
         var cursor = fileURL.standardizedFileURL.deletingLastPathComponent()
