@@ -543,7 +543,7 @@ struct IPadEditorialMarkdownReader: View {
         theme: IPadActiveTheme,
         readingScale: IPadReadingScale
     ) -> CGFloat {
-        theme.pageWidth ?? readingScale.maxReadingWidth
+        IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: theme, readingScale: readingScale)
     }
 
     static func listItemVerticalPadding(

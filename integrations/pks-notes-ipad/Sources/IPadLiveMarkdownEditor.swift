@@ -8,6 +8,7 @@ struct IPadLiveMarkdownEditor: View {
     let theme: IPadActiveTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
+    var maxColumnWidth: CGFloat = IPadMarkdownReadingColumnLayout.maxWidth
     let useSerifFont: Bool
     var bodyDesignOverride: Font.Design? = nil
     let onOpenTags: (() -> Void)?
@@ -244,7 +245,7 @@ struct IPadLiveMarkdownEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             if let frontmatter = cachedFrontmatter {
                 IPadLiveMarkdownTagCapsuleBar(frontmatter: frontmatter, theme: theme, onTap: onOpenTags)
-                    .frame(maxWidth: IPadMarkdownReadingColumnLayout.maxWidth, alignment: .leading)
+                    .frame(maxWidth: maxColumnWidth, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.horizontal, horizontalPadding)
                     .padding(.top, 16)
@@ -257,7 +258,7 @@ struct IPadLiveMarkdownEditor: View {
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
                     bodyDesignOverride: bodyDesignOverride,
                     onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge,
-                    centeredColumnMaxWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                    centeredColumnMaxWidth: maxColumnWidth,
                     minimumHorizontalPadding: horizontalPadding,
                     baseContentInset: UIEdgeInsets(top: hasFrontmatter ? 4 : 20, left: 0, bottom: 100, right: 0),
                     bottomScrollIndicatorInset: 76
@@ -345,7 +346,7 @@ struct IPadLiveMarkdownEditor: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .frame(maxWidth: IPadMarkdownReadingColumnLayout.maxWidth, alignment: .leading)
+                    .frame(maxWidth: maxColumnWidth, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .padding(.horizontal, horizontalPadding)
                     .padding(.top, hasFrontmatter ? 4 : 16)
@@ -384,7 +385,7 @@ struct IPadLiveMarkdownEditor: View {
                 text: $text,
                 selection: selectionRange,
                 theme: theme,
-                maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                maxColumnWidth: maxColumnWidth,
                 horizontalPadding: horizontalPadding,
                 bottomPadding: isFocusMode ? 20 : 76,
                 hasMarkedText: activeMarkedText,
@@ -402,7 +403,7 @@ struct IPadLiveMarkdownEditor: View {
                 workspaceRoot: workspaceRoot,
                 theme: theme,
                 currentHeadings: headings,
-                maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                maxColumnWidth: maxColumnWidth,
                 horizontalPadding: horizontalPadding,
                 bottomPadding: isFocusMode ? 20 : 76,
                 hasMarkedText: activeMarkedText,
@@ -418,7 +419,7 @@ struct IPadLiveMarkdownEditor: View {
                 selection: selectionRange,
                 tags: tagSuggestions,
                 theme: theme,
-                maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                maxColumnWidth: maxColumnWidth,
                 horizontalPadding: horizontalPadding,
                 bottomPadding: isFocusMode ? 20 : 76,
                 hasMarkedText: activeMarkedText,

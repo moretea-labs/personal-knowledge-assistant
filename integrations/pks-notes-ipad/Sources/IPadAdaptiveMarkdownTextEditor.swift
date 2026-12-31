@@ -59,6 +59,13 @@ import UIKit
 enum IPadMarkdownReadingColumnLayout {
     static let maxWidth: CGFloat = 760
 
+    static func resolvedMaxWidth(
+        theme: IPadActiveTheme,
+        readingScale: IPadReadingScale
+    ) -> CGFloat {
+        theme.pageWidth ?? readingScale.maxReadingWidth
+    }
+
     static func horizontalMargin(
         viewportWidth: CGFloat,
         maxColumnWidth: CGFloat = maxWidth,
@@ -133,10 +140,15 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     }
 
     var body: some View {
+        let columnMaxWidth = IPadMarkdownReadingColumnLayout.resolvedMaxWidth(
+            theme: appearance.theme,
+            readingScale: appearance.readingScale
+        )
         if isLive {
             IPadLiveMarkdownEditor(
                 text: $text, selectionBox: $selectionBox, theme: appearance.theme,
                 fontSize: appearance.readingScale.bodyPointSize, lineSpacing: appearance.readingScale.lineSpacing,
+                maxColumnWidth: columnMaxWidth,
                 useSerifFont: appearance.fontStyle == .serif,
                 bodyDesignOverride: appearance.fontStyle == .sans ? nil : appearance.fontStyle.fontDesign,
                 onOpenTags: onOpenTags, onOpenLink: onOpenLink,
@@ -152,6 +164,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
             GeometryReader { proxy in
                 let sideMargin = IPadMarkdownReadingColumnLayout.horizontalMargin(
                     viewportWidth: proxy.size.width,
+                    maxColumnWidth: columnMaxWidth,
                     minimumPadding: horizontalSizeClass == .compact ? 16 : 24
                 )
                 classicTextEditor

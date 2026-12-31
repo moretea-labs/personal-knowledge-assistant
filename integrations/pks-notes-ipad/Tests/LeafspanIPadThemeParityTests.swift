@@ -628,6 +628,71 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         let taskLoc = ns.range(of: "Task item").location
         let taskParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: taskLoc, effectiveRange: nil) as? NSParagraphStyle)
         XCTAssertEqual(taskParagraph.paragraphSpacing, 15, accuracy: 0.01)
+
+        // Editor reading column layout resolves community pageWidth and built-in readingScale parity.
+        XCTAssertEqual(
+            IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: active, readingScale: .compact),
+            920,
+            accuracy: 0.001
+        )
+        for scale in IPadReadingScale.allCases {
+            XCTAssertEqual(
+                IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: presetTheme, readingScale: scale),
+                scale.maxReadingWidth,
+                accuracy: 0.001
+            )
+            XCTAssertEqual(
+                IPadEditorialMarkdownReader.resolvedMaxReadingWidth(theme: presetTheme, readingScale: scale),
+                IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: presetTheme, readingScale: scale),
+                accuracy: 0.001
+            )
+        }
+
+        let wideBaseInset = UIEdgeInsets(top: 20, left: 0, bottom: 100, right: 0)
+        XCTAssertEqual(
+            IPadMarkdownReadingColumnLayout.textContainerInset(
+                viewportWidth: 1366,
+                maxColumnWidth: IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: active, readingScale: .comfortable),
+                minimumPadding: 24,
+                baseInset: wideBaseInset
+            ),
+            UIEdgeInsets(top: 20, left: 223, bottom: 100, right: 223)
+        )
+        XCTAssertEqual(
+            IPadMarkdownReadingColumnLayout.textContainerInset(
+                viewportWidth: 500,
+                maxColumnWidth: IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: active, readingScale: .comfortable),
+                minimumPadding: 24,
+                baseInset: wideBaseInset
+            ),
+            UIEdgeInsets(top: 20, left: 24, bottom: 100, right: 24)
+        )
+        XCTAssertEqual(
+            IPadMarkdownReadingColumnLayout.textContainerInset(
+                viewportWidth: 393,
+                maxColumnWidth: IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: active, readingScale: .comfortable),
+                minimumPadding: 16,
+                baseInset: wideBaseInset
+            ),
+            UIEdgeInsets(top: 20, left: 16, bottom: 100, right: 16)
+        )
+
+        // LiveMarkdownUITextView dynamically updates centered textContainerInset when theme pageWidth changes.
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.minimumHorizontalPadding = 24
+        textView.baseContentInset = wideBaseInset
+        textView.frame = CGRect(x: 0, y: 0, width: 1200, height: 600)
+        textView.text = "Column width test\n"
+        textView.centeredColumnMaxWidth = IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: presetTheme, readingScale: .comfortable)
+        textView.layoutIfNeeded()
+        XCTAssertEqual(textView.textContainerInset.left, 230, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainer.size.width, 740, accuracy: 0.5)
+
+        textView.centeredColumnMaxWidth = IPadMarkdownReadingColumnLayout.resolvedMaxWidth(theme: active, readingScale: .comfortable)
+        textView.layoutIfNeeded()
+        XCTAssertEqual(textView.textContainerInset.left, 140, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainer.size.width, 920, accuracy: 0.5)
+        XCTAssertEqual(textView.text, "Column width test\n")
     }
 
     private func assertResolvedColorPair(
