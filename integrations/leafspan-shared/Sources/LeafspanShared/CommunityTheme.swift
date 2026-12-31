@@ -703,7 +703,7 @@ public struct LeafspanCommunityThemeStore: Sendable {
         let displayName = cleanedStem.isEmpty ? "Typora Imported" : "Typora " + cleanedStem.capitalized
         let result = try TyporaThemeConverter.convert(
             css: decoded.textNormalizedLF,
-            id: "typora-" + stem.lowercased(),
+            id: "typora-" + stem,
             name: displayName
         )
         if let error = result.theme.validationError() {

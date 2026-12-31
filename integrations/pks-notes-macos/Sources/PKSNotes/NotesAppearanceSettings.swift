@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import LeafspanShared
 import MarkdownUI
 
@@ -16,6 +17,7 @@ struct NotesAppearanceSettings: View {
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
     @State private var installedThemes: [CommunityReadingTheme] = []
     @State private var previewTheme: NotesTheme?
+    @State private var previewImportReport: (mappedRules: [String], skippedRules: [String])?
     @State private var themeMessage: String?
     @State private var removalTarget: CommunityReadingTheme?
     @State private var confirmingRemoval = false
@@ -241,6 +243,7 @@ struct NotesAppearanceSettings: View {
             let imported = try CommunityThemeStore.application.importFile(url)
             installedThemes = CommunityThemeStore.application.installed()
             themeMessage = nil
+            previewImportReport = nil
             previewTheme = .community(imported)
         } catch {
             themeMessage = language.text(error.localizedDescription)
@@ -253,6 +256,11 @@ struct NotesAppearanceSettings: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
+        var cssTypes: [UTType] = [.plainText]
+        if let cssType = UTType(filenameExtension: "css") {
+            cssTypes.insert(cssType, at: 0)
+        }
+        panel.allowedContentTypes = cssTypes
         panel.message = language.localized(
             en: "Choose a Typora .css theme file.",
             zh: "选择一个 Typora .css 主题文件。",
@@ -265,10 +273,11 @@ struct NotesAppearanceSettings: View {
             let result = try CommunityThemeStore.application.importTyporaCSS(url)
             installedThemes = CommunityThemeStore.application.installed()
             themeMessage = language.localized(
-                en: "Imported \(result.theme.name) (\(result.mappedCount) rules mapped, \(result.skippedCount) skipped).",
-                zh: "已导入「\(result.theme.name)」（映射 \(result.mappedCount) 条规则，跳过 \(result.skippedCount) 条不支持规则）。",
-                ja: "「\(result.theme.name)」を読み込みました（\(result.mappedCount) 件変換、\(result.skippedCount) 件スキップ）。"
+                en: "Imported \(result.theme.name) (\(result.mappedRules.count) rules mapped, \(result.skippedRules.count) skipped).",
+                zh: "已导入「\(result.theme.name)」（映射 \(result.mappedRules.count) 条规则，跳过 \(result.skippedRules.count) 条不支持规则）。",
+                ja: "「\(result.theme.name)」を読み込みました（\(result.mappedRules.count) 件変換、\(result.skippedRules.count) 件スキップ）。"
             )
+            previewImportReport = (result.mappedRules, result.skippedRules)
             previewTheme = .community(result.theme)
         } catch {
             themeMessage = language.text(error.localizedDescription)
@@ -311,7 +320,10 @@ struct NotesAppearanceSettings: View {
             HStack {
                 Text(candidate.name).font(.headline)
                 Spacer()
-                Button(language.text("Close")) { previewTheme = nil }
+                Button(language.text("Close")) {
+                    previewImportReport = nil
+                    previewTheme = nil
+                }
                     .buttonStyle(.plain)
             }
             ScrollView {
@@ -359,10 +371,57 @@ struct NotesAppearanceSettings: View {
             }
             .background(candidate.canvas)
             .frame(height: 350)
+            if let report = previewImportReport {
+                DisclosureGroup {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !report.mappedRules.isEmpty {
+                                Text(language.localized(
+                                    en: "Mapped Rules (\(report.mappedRules.count))",
+                                    zh: "已映射规则（\(report.mappedRules.count)）",
+                                    ja: "変換されたルール（\(report.mappedRules.count)）"
+                                ))
+                                .font(.caption.weight(.semibold))
+                                ForEach(Array(report.mappedRules.enumerated()), id: \.offset) { _, rule in
+                                    Text("• " + rule)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            if !report.skippedRules.isEmpty {
+                                Text(language.localized(
+                                    en: "Skipped Rules (\(report.skippedRules.count))",
+                                    zh: "已跳过规则（\(report.skippedRules.count)）",
+                                    ja: "スキップされたルール（\(report.skippedRules.count)）"
+                                ))
+                                .font(.caption.weight(.semibold))
+                                .padding(.top, report.mappedRules.isEmpty ? 0 : 4)
+                                ForEach(Array(report.skippedRules.enumerated()), id: \.offset) { _, rule in
+                                    Text("• " + rule)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                    }
+                    .frame(maxHeight: 110)
+                } label: {
+                    Text(language.localized(
+                        en: "Conversion Report: \(report.mappedRules.count) mapped, \(report.skippedRules.count) skipped",
+                        zh: "转换报告：已映射 \(report.mappedRules.count) 条，跳过 \(report.skippedRules.count) 条",
+                        ja: "変換レポート：\(report.mappedRules.count) 件変換、\(report.skippedRules.count) 件スキップ"
+                    ))
+                    .font(.caption.weight(.medium))
+                }
+                .accessibilityIdentifier("pks-typora-import-report")
+            }
             HStack {
                 Spacer()
                 Button(language.text("Apply Theme")) {
                     themeID = candidate.rawValue
+                    previewImportReport = nil
                     previewTheme = nil
                 }
                 .keyboardShortcut(.defaultAction)

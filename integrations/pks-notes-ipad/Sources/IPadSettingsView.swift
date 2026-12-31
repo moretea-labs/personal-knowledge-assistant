@@ -94,8 +94,14 @@ struct IPadSettingsView: View {
         case typoraCSS
     }
 
+    private struct TyporaImportReportItem: Identifiable {
+        let id = UUID()
+        let result: TyporaThemeConversionResult
+    }
+
     @State private var showingThemeImporter = false
     @State private var themeImportMode: ThemeImportMode = .leafspanTheme
+    @State private var typoraImportReport: TyporaImportReportItem?
     @State private var showingProPaywall = false
     @State private var showingFeatureGuide = false
     @State private var pendingFeatureGuideFollowUp: IPadSettingsFeatureGuideFollowUp?
@@ -181,6 +187,7 @@ struct IPadSettingsView: View {
                     do {
                         if fileURL.pathExtension.lowercased() == "css" || themeImportMode == .typoraCSS {
                             let converted = try appearance.importTyporaCSS(from: fileURL)
+                            typoraImportReport = TyporaImportReportItem(result: converted)
                             showStatus(String(
                                 format: String(localized: "Imported %@ (%lld rules mapped, %lld skipped)"),
                                 converted.theme.name,
@@ -217,6 +224,64 @@ struct IPadSettingsView: View {
                 IPadProPaywallView()
                     .environmentObject(purchases)
                     .environmentObject(appearance)
+            }
+            .sheet(item: $typoraImportReport) { item in
+                NavigationStack {
+                    List {
+                        Section {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.result.theme.name)
+                                    .font(.headline)
+                                Text(studyLanguage.localized(
+                                    en: "\(item.result.mappedRules.count) rules mapped, \(item.result.skippedRules.count) skipped",
+                                    zh: "已映射 \(item.result.mappedRules.count) 条规则，跳过 \(item.result.skippedRules.count) 条",
+                                    ja: "\(item.result.mappedRules.count) 件変換、\(item.result.skippedRules.count) 件スキップ"
+                                ))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+                        if !item.result.mappedRules.isEmpty {
+                            Section(studyLanguage.localized(
+                                en: "Mapped Rules",
+                                zh: "已映射规则",
+                                ja: "変換されたルール"
+                            )) {
+                                ForEach(Array(item.result.mappedRules.enumerated()), id: \.offset) { _, rule in
+                                    Text(rule)
+                                        .font(.caption)
+                                }
+                            }
+                        }
+                        if !item.result.skippedRules.isEmpty {
+                            Section(studyLanguage.localized(
+                                en: "Skipped Rules",
+                                zh: "已跳过规则",
+                                ja: "スキップされたルール"
+                            )) {
+                                ForEach(Array(item.result.skippedRules.enumerated()), id: \.offset) { _, rule in
+                                    Text(rule)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .navigationTitle(studyLanguage.localized(
+                        en: "Typora Import Report",
+                        zh: "Typora 导入报告",
+                        ja: "Typora インポートレポート"
+                    ))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(String(localized: "Done")) {
+                                typoraImportReport = nil
+                            }
+                            .fontWeight(.semibold)
+                        }
+                    }
+                }
             }
             .sheet(item: $exportedTemplateShare) { request in
                 IPadActivityView(items: request.items)

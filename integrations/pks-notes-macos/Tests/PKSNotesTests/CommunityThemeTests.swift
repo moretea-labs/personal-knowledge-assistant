@@ -155,4 +155,46 @@ final class CommunityThemeTests: XCTestCase {
         )
         XCTAssertThrowsError(try store.importFile(sampleURL))
     }
+
+    func testImportTyporaCSSHandlesBOMDistinctCJKIDsReportAndInvalidCSSFileError() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pks-macos-typora-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = CommunityThemeStore(directory: root.appendingPathComponent("Themes", isDirectory: true))
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let css1 = """
+        @charset "UTF-8";
+        :root { --BgColor: #fafbfd; --TextColor: #263242; --PrimaryColor: #2f5f98; }
+        body { background-color: var(--BgColor); color: var(--TextColor); }
+        h2 { border-left: 4px solid rgba(47, 95, 152, 0.85); color: var(--PrimaryColor); }
+        @font-face { font-family: "Custom"; src: url("x.woff2"); }
+        """
+        let url1 = root.appendingPathComponent("青玉.css")
+        try (bom + Data(css1.utf8)).write(to: url1)
+
+        let css2 = """
+        :root { --bg-color: #fbf8f1; --text-color: #2c2a25; --primary-color: #4a6b53; }
+        body { background-color: var(--bg-color); color: var(--text-color); }
+        """
+        let url2 = root.appendingPathComponent("墨韵.css")
+        try Data(css2.utf8).write(to: url2)
+
+        let r1 = try store.importTyporaCSS(url1)
+        let r2 = try store.importTyporaCSS(url2)
+
+        XCTAssertNotEqual(r1.theme.id, r2.theme.id)
+        XCTAssertNotEqual(r1.theme.id, "typora")
+        XCTAssertFalse(r1.mappedRules.isEmpty)
+        XCTAssertTrue(r1.skippedRules.contains(where: { $0.contains("@font-face") }))
+        XCTAssertEqual(store.installed().count, 2)
+
+        let badExt = root.appendingPathComponent("notes.txt")
+        try Data("body {}".utf8).write(to: badExt)
+        XCTAssertThrowsError(try store.importTyporaCSS(badExt)) { error in
+            XCTAssertEqual(error as? CommunityThemeError, .invalidCSSFile)
+            XCTAssertTrue(error.localizedDescription.contains("128 KB"))
+        }
+    }
 }

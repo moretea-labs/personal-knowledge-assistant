@@ -134,4 +134,80 @@ final class TyporaThemeConverterTests: XCTestCase {
             4.5
         )
     }
+
+    func testPreservesRootVariablesAfterCharsetImportAndUTF8BOM() throws {
+        let css = "\u{FEFF}" + """
+        @charset "UTF-8";
+        @import url("https://example.com/fonts.css");
+        @namespace svg url("http://www.w3.org/2000/svg");
+        :root {
+            --bg-color: #fafbfd;
+            --text-color: #263242;
+            --primary-color: #2f5f98;
+            --code-bg: #eef2f7;
+        }
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+        }
+        a { color: var(--primary-color); }
+        """
+
+        let result = try TyporaThemeConverter.convert(css: css, id: "bom-atrule", name: "BOM AtRule")
+        XCTAssertNil(result.theme.validationError(), result.theme.validationError() ?? "")
+        XCTAssertEqual(result.theme.colors.canvas.light, "#FAFBFD")
+        XCTAssertEqual(result.theme.colors.ink.light, "#263242")
+        XCTAssertEqual(result.theme.colors.link.light, "#2F5F98")
+        XCTAssertTrue(result.skippedRules.contains(where: { $0.contains("@import") }))
+    }
+
+    func testResolvesMixedCaseCSSVarsRGBABorderShorthandAndIgnoresZeroAlpha() throws {
+        let css = """
+        :root {
+            --BgSurface: #fafbfd;
+            --TextInk: #263242;
+            --PrimaryAccent: #2f5f98;
+        }
+        body {
+            background-color: var(--BgSurface);
+            color: var(--TextInk);
+        }
+        a {
+            color: var(--PrimaryAccent);
+        }
+        h2 {
+            color: var(--PrimaryAccent);
+            border-left: 4px solid rgba(47, 95, 152, 0.85);
+        }
+        blockquote {
+            background-color: rgba(0, 0, 0, 0);
+            border-left: 3px solid rgb(47, 95, 152);
+        }
+        """
+
+        let result = try TyporaThemeConverter.convert(css: css, id: "mixed-rgba", name: "Mixed RGBA")
+        XCTAssertNil(result.theme.validationError(), result.theme.validationError() ?? "")
+        XCTAssertEqual(result.theme.colors.canvas.light, "#FAFBFD")
+        XCTAssertEqual(result.theme.colors.ink.light, "#263242")
+        XCTAssertEqual(result.theme.colors.link.light, "#2F5F98")
+        XCTAssertEqual(result.theme.blocks.heading2RuleStyle, "accentBar")
+        XCTAssertEqual(result.theme.blocks.blockquoteBorderColor?.light, "#2F5F98")
+        XCTAssertNotEqual(result.theme.blocks.blockquoteBackground?.light, "#000000")
+    }
+
+    func testGeneratesDistinctDeterministicIDsForPureCJKFilenames() throws {
+        let css = """
+        body { background-color: #fafbfd; color: #263242; }
+        """
+        let first = try TyporaThemeConverter.convert(css: css, id: "typora-青玉", name: "Typora 青玉")
+        let second = try TyporaThemeConverter.convert(css: css, id: "typora-墨韵", name: "Typora 墨韵")
+        let firstAgain = try TyporaThemeConverter.convert(css: css, id: "typora-青玉", name: "Typora 青玉")
+
+        XCTAssertTrue(LeafspanCommunityThemeStore.isValidIdentifier(first.theme.id))
+        XCTAssertTrue(LeafspanCommunityThemeStore.isValidIdentifier(second.theme.id))
+        XCTAssertNotEqual(first.theme.id, "typora")
+        XCTAssertNotEqual(second.theme.id, "typora")
+        XCTAssertNotEqual(first.theme.id, second.theme.id)
+        XCTAssertEqual(first.theme.id, firstAgain.theme.id)
+    }
 }

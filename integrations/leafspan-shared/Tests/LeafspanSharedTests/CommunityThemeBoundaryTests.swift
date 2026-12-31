@@ -411,4 +411,37 @@ final class CommunityThemeBoundaryTests: XCTestCase {
             XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
         }
     }
+
+    func testImportTyporaCSSPreservesDistinctPureCJKThemesAndStripsBOM() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-typora-cjk-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = LeafspanCommunityThemeStore(directoryURL: root.appendingPathComponent("Themes", isDirectory: true))
+        let bomPrefix = Data([0xEF, 0xBB, 0xBF])
+
+        let css1 = """
+        @charset "UTF-8";
+        :root { --bg-color: #FAFBFD; --text-color: #263242; --primary-color: #2F5F98; }
+        body { background-color: var(--bg-color); color: var(--text-color); }
+        """
+        let url1 = root.appendingPathComponent("青玉.css")
+        try (bomPrefix + Data(css1.utf8)).write(to: url1)
+
+        let css2 = """
+        :root { --bg-color: #FBF8F1; --text-color: #2C2A25; --primary-color: #4A6B53; }
+        body { background-color: var(--bg-color); color: var(--text-color); }
+        """
+        let url2 = root.appendingPathComponent("墨韵.css")
+        try Data(css2.utf8).write(to: url2)
+
+        let r1 = try store.importTyporaCSS(url1)
+        let r2 = try store.importTyporaCSS(url2)
+
+        XCTAssertNotEqual(r1.theme.id, r2.theme.id)
+        XCTAssertEqual(r1.theme.colors.canvas.light, "#FAFBFD")
+        XCTAssertEqual(r2.theme.colors.canvas.light, "#FBF8F1")
+        XCTAssertEqual(store.installed().count, 2)
+    }
 }

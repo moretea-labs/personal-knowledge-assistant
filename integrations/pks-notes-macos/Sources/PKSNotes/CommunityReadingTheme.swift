@@ -331,6 +331,7 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
 
 enum CommunityThemeError: LocalizedError, Equatable {
     case invalidFile
+    case invalidCSSFile
     case invalidTheme
     case validationFailed(String)
     case duplicate
@@ -347,6 +348,12 @@ enum CommunityThemeError: LocalizedError, Equatable {
                 en: "Choose a regular .leafspan-theme or .json file smaller than 64 KB.",
                 zh: "请选择小于 64 KB 的常规 .leafspan-theme 或 .json 文件。",
                 ja: "64 KB 未満の通常の .leafspan-theme または .json ファイルを選択してください。"
+            )
+        case .invalidCSSFile:
+            return language.localized(
+                en: "Choose a regular Typora .css file smaller than 128 KB.",
+                zh: "请选择小于 128 KB 的常规 Typora .css 文件。",
+                ja: "128 KB 未満の通常の Typora .css ファイルを選択してください。"
             )
         case .invalidTheme:
             return language.localized(
@@ -449,7 +456,7 @@ struct CommunityThemeStore {
     }
 
     @discardableResult
-    func importTyporaCSS(_ url: URL) throws -> (theme: CommunityReadingTheme, mappedCount: Int, skippedCount: Int) {
+    func importTyporaCSS(_ url: URL) throws -> (theme: CommunityReadingTheme, mappedRules: [String], skippedRules: [String]) {
         guard url.pathExtension.lowercased() == "css",
               let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
               values.isRegularFile == true,
@@ -457,14 +464,22 @@ struct CommunityThemeStore {
               !WorkspaceFiles.isDataless(url),
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
               let size = values.fileSize, size > 0, size <= TyporaThemeConverter.maxCSSBytes
-        else { throw CommunityThemeError.invalidFile }
+        else { throw CommunityThemeError.invalidCSSFile }
         let cssData = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
-        guard let css = String(data: cssData, encoding: .utf8) else {
+        guard case .success(let decodedCSS) = LeafspanTextEncodingPolicy.decode(cssData) else {
             throw CommunityThemeError.invalidTheme
         }
         let stem = url.deletingPathExtension().lastPathComponent
-        let displayName = "Typora " + stem.replacingOccurrences(of: "-", with: " ").capitalized
-        let converted = try TyporaThemeConverter.convert(css: css, id: "typora-" + stem.lowercased(), name: displayName)
+        let cleanedStem = stem
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = cleanedStem.isEmpty ? "Typora Imported" : "Typora " + cleanedStem.capitalized
+        let converted = try TyporaThemeConverter.convert(
+            css: decodedCSS.textNormalizedLF,
+            id: "typora-" + stem,
+            name: displayName
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let jsonData = try encoder.encode(converted.theme)
@@ -472,7 +487,7 @@ struct CommunityThemeStore {
         guard let target = file(for: decoded.id) else { throw CommunityThemeError.invalidTheme }
         try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: directory, withIntermediateDirectories: true)
         try LeafspanCoordinatedFileIO.coordinatedWrite(jsonData, to: target)
-        return (decoded, converted.mappedRules.count, converted.skippedRules.count)
+        return (decoded, converted.mappedRules, converted.skippedRules)
     }
 
     func export(_ theme: CommunityReadingTheme, to url: URL) throws {

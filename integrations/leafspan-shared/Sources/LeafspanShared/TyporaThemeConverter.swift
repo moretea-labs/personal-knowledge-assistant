@@ -71,14 +71,14 @@ public enum TyporaThemeConverter {
                 return nil
             }
             for _ in 0..<4 {
-                guard let varStart = value.range(of: "var("),
+                guard let varStart = value.range(of: "var(", options: .caseInsensitive),
                       let varEnd = Self.matchingParenIndex(in: value, after: varStart.upperBound) else {
                     break
                 }
                 let inside = value[varStart.upperBound..<varEnd]
                 let parts = inside.split(separator: ",", maxSplits: 1)
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                let varName = parts.first ?? ""
+                let varName = (parts.first ?? "").lowercased()
                 let replacement = rootVars[varName] ?? (parts.count > 1 ? parts[1] : "")
                 if replacement.isEmpty { break }
                 value.replaceSubrange(varStart.lowerBound...varEnd, with: replacement)
@@ -100,7 +100,7 @@ public enum TyporaThemeConverter {
 
         func varColor(_ keys: [String]) -> RGB? {
             for key in keys {
-                if let raw = resolve(rootVars[key]), let rgb = TyporaThemeConverter.parseColor(raw) {
+                if let raw = resolve(rootVars[key.lowercased()]), let rgb = TyporaThemeConverter.parseColor(raw) {
                     return rgb
                 }
             }
@@ -131,7 +131,8 @@ public enum TyporaThemeConverter {
         guard css.utf8.count <= maxCSSBytes else {
             throw TyporaThemeConversionError.inputTooLarge
         }
-        let trimmed = css.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedCSS = css.hasPrefix("\u{FEFF}") ? String(css.dropFirst()) : css
+        let trimmed = normalizedCSS.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw TyporaThemeConversionError.emptyInput
         }
@@ -141,7 +142,7 @@ public enum TyporaThemeConverter {
 
         var skippedRules: [String] = []
         var mappedRules: [String] = []
-        let styles = parseStylesheet(from: css, skippedRules: &skippedRules)
+        let styles = parseStylesheet(from: normalizedCSS, skippedRules: &skippedRules)
 
         let (palette, chromePalette, isDarkSource) = buildColorsAndChrome(
             from: styles,
@@ -442,18 +443,21 @@ public enum TyporaThemeConverter {
         var blocks: [RuleBlock] = []
         var cursor = css.startIndex
 
-        while cursor < css.endIndex, let openIdx = css[cursor...].firstIndex(of: "{") {
-            let selector = css[cursor..<openIdx].trimmingCharacters(in: .whitespacesAndNewlines)
-            var depth = 1
-            var scan = css.index(after: openIdx)
-            while scan < css.endIndex && depth > 0 {
-                if css[scan] == "{" { depth += 1 }
-                else if css[scan] == "}" { depth -= 1 }
-                if depth > 0 { scan = css.index(after: scan) }
+        while cursor < css.endIndex {
+            while cursor < css.endIndex && (css[cursor].isWhitespace || css[cursor] == ";") {
+                cursor = css.index(after: cursor)
             }
-            guard depth == 0 else { break }
-            let body = String(css[css.index(after: openIdx)..<scan])
-            cursor = css.index(after: scan)
+            guard cursor < css.endIndex,
+                  let (delimiter, idx) = scanTopLevelHeaderDelimiter(in: css, from: cursor) else { break }
+            if delimiter == ";" {
+                cursor = css.index(after: idx)
+                continue
+            }
+
+            let selector = css[cursor..<idx].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let closeIdx = scanMatchingCloseBrace(in: css, after: idx) else { break }
+            let body = String(css[css.index(after: idx)..<closeIdx])
+            cursor = css.index(after: closeIdx)
 
             if selector.hasPrefix("@") {
                 if selector.lowercased().hasPrefix("@media") {
@@ -462,20 +466,153 @@ public enum TyporaThemeConverter {
                 continue
             }
 
-            var declarations: [String: String] = [:]
-            for decl in body.split(separator: ";") {
-                guard let colon = decl.firstIndex(of: ":") else { continue }
-                let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let value = decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !key.isEmpty && !value.isEmpty {
-                    declarations[key] = value
-                }
-            }
+            let declarations = parseDeclarations(from: body)
             if !selector.isEmpty && !declarations.isEmpty {
                 blocks.append(RuleBlock(selector: selector, declarations: declarations))
             }
         }
         return blocks
+    }
+
+    private static func scanTopLevelHeaderDelimiter(
+        in css: String,
+        from start: String.Index
+    ) -> (Character, String.Index)? {
+        var scan = start
+        var quote: Character?
+        var parenDepth = 0
+        while scan < css.endIndex {
+            let ch = css[scan]
+            if let q = quote {
+                if ch == "\\" {
+                    let next = css.index(after: scan)
+                    if next < css.endIndex { scan = css.index(after: next); continue }
+                } else if ch == q {
+                    quote = nil
+                }
+            } else if ch == "\"" || ch == "'" {
+                quote = ch
+            } else if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                parenDepth = max(0, parenDepth - 1)
+            } else if parenDepth == 0 && (ch == ";" || ch == "{") {
+                return (ch, scan)
+            }
+            scan = css.index(after: scan)
+        }
+        return nil
+    }
+
+    private static func scanMatchingCloseBrace(
+        in css: String,
+        after openIdx: String.Index
+    ) -> String.Index? {
+        var depth = 1
+        var scan = css.index(after: openIdx)
+        var quote: Character?
+        while scan < css.endIndex && depth > 0 {
+            let ch = css[scan]
+            if let q = quote {
+                if ch == "\\" {
+                    let next = css.index(after: scan)
+                    if next < css.endIndex { scan = css.index(after: next); continue }
+                } else if ch == q {
+                    quote = nil
+                }
+            } else if ch == "\"" || ch == "'" {
+                quote = ch
+            } else if ch == "{" {
+                depth += 1
+            } else if ch == "}" {
+                depth -= 1
+            }
+            if depth > 0 { scan = css.index(after: scan) }
+        }
+        return depth == 0 ? scan : nil
+    }
+
+    private static func parseDeclarations(from body: String) -> [String: String] {
+        var declarations: [String: String] = [:]
+        for decl in splitTopLevel(body, separator: ";") {
+            guard let colon = decl.firstIndex(of: ":") else { continue }
+            let key = decl[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let value = decl[decl.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty && !value.isEmpty {
+                declarations[key] = value
+            }
+        }
+        return declarations
+    }
+
+    private static func splitTopLevel(_ text: String, separator: Character) -> [String] {
+        var parts: [String] = []
+        var start = text.startIndex
+        var idx = start
+        var quote: Character?
+        var parenDepth = 0
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if let q = quote {
+                if ch == "\\" {
+                    let next = text.index(after: idx)
+                    if next < text.endIndex {
+                        idx = text.index(after: next)
+                        continue
+                    }
+                } else if ch == q {
+                    quote = nil
+                }
+            } else {
+                if ch == "\"" || ch == "'" { quote = ch }
+                else if ch == "(" { parenDepth += 1 }
+                else if ch == ")" { parenDepth = max(0, parenDepth - 1) }
+                else if ch == separator && parenDepth == 0 {
+                    parts.append(String(text[start..<idx]))
+                    start = text.index(after: idx)
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        if start <= text.endIndex {
+            parts.append(String(text[start..<text.endIndex]))
+        }
+        return parts
+    }
+
+    private static func splitWhitespaceOutsideParens(_ text: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var parenDepth = 0
+        var quote: Character?
+        for ch in text {
+            if let q = quote {
+                current.append(ch)
+                if ch == q { quote = nil }
+                continue
+            }
+            if ch == "\"" || ch == "'" {
+                quote = ch
+                current.append(ch)
+            } else if ch == "(" {
+                parenDepth += 1
+                current.append(ch)
+            } else if ch == ")" {
+                parenDepth = max(0, parenDepth - 1)
+                current.append(ch)
+            } else if ch.isWhitespace && parenDepth == 0 {
+                if !current.isEmpty {
+                    tokens.append(current)
+                    current = ""
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty {
+            tokens.append(current)
+        }
+        return tokens
     }
 
     // MARK: - Value Parsers
@@ -493,20 +630,49 @@ public enum TyporaThemeConverter {
             } else if hex.count == 6 {
                 return parseHex6(hex)
             } else if hex.count == 8 {
+                let alphaHex = String(hex.suffix(2))
+                if let alphaByte = UInt32(alphaHex, radix: 16), alphaByte == 0 {
+                    return nil
+                }
                 return parseHex6(String(hex.prefix(6)))
             }
         }
         if raw.hasPrefix("rgb(") || raw.hasPrefix("rgba("),
            let open = raw.firstIndex(of: "("),
            let close = raw.lastIndex(of: ")") {
-            let nums = raw[raw.index(after: open)..<close]
-                .split(separator: ",")
-                .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-            if nums.count >= 3 {
-                return RGB(r: nums[0] / 255.0, g: nums[1] / 255.0, b: nums[2] / 255.0)
+            let inner = String(raw[raw.index(after: open)..<close]).trimmingCharacters(in: .whitespaces)
+            if inner.contains(",") {
+                let parts = inner.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                if parts.count >= 4, let alpha = parseAlpha(parts[3]), alpha <= 0.001 {
+                    return nil
+                }
+                let nums = parts.prefix(3).compactMap { Double($0) }
+                if nums.count == 3 {
+                    return RGB(r: nums[0] / 255.0, g: nums[1] / 255.0, b: nums[2] / 255.0)
+                }
+            } else {
+                let slashParts = inner.split(separator: "/", maxSplits: 1)
+                if slashParts.count == 2,
+                   let alpha = parseAlpha(String(slashParts[1]).trimmingCharacters(in: .whitespaces)),
+                   alpha <= 0.001 {
+                    return nil
+                }
+                let nums = slashParts[0]
+                    .split(whereSeparator: { $0.isWhitespace })
+                    .compactMap { Double($0) }
+                if nums.count == 3 {
+                    return RGB(r: nums[0] / 255.0, g: nums[1] / 255.0, b: nums[2] / 255.0)
+                }
             }
         }
         return nil
+    }
+
+    private static func parseAlpha(_ raw: String) -> Double? {
+        if raw.hasSuffix("%"), let pct = Double(raw.dropLast().trimmingCharacters(in: .whitespaces)) {
+            return pct / 100.0
+        }
+        return Double(raw)
     }
 
     private static func parseHex6(_ hex: String) -> RGB? {
@@ -521,8 +687,8 @@ public enum TyporaThemeConverter {
 
     private static func parseColorFromShorthand(_ raw: String?) -> RGB? {
         guard let raw else { return nil }
-        for token in raw.split(whereSeparator: { $0.isWhitespace }) {
-            if let rgb = parseColor(String(token)) { return rgb }
+        for token in splitWhitespaceOutsideParens(raw) {
+            if let rgb = parseColor(token) { return rgb }
         }
         return nil
     }
@@ -537,8 +703,8 @@ public enum TyporaThemeConverter {
 
     private static func parsePxFromShorthand(_ raw: String?) -> Double? {
         guard let raw else { return nil }
-        for token in raw.split(whereSeparator: { $0.isWhitespace }) {
-            if let px = parsePx(String(token)) { return px }
+        for token in splitWhitespaceOutsideParens(raw) {
+            if let px = parsePx(token) { return px }
         }
         return nil
     }
@@ -697,7 +863,8 @@ public enum TyporaThemeConverter {
     }
 
     private static func sanitizeID(_ raw: String) -> String {
-        let lowered = raw.lowercased()
+        let trimmedRaw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowered = trimmedRaw.lowercased()
         let mapped = lowered.map { ch -> Character in
             if (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch == "-" {
                 return ch
@@ -707,10 +874,29 @@ public enum TyporaThemeConverter {
         var collapsed = String(mapped)
             .replacingOccurrences(of: "-+", with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let hasNonASCIIAlnum = trimmedRaw.unicodeScalars.contains {
+            !$0.isASCII && CharacterSet.alphanumerics.contains($0)
+        }
         if collapsed.isEmpty || !(collapsed.first?.isLetter == true && collapsed.first?.isASCII == true) {
-            collapsed = "typora-" + collapsed
+            collapsed = collapsed.isEmpty ? "typora" : "typora-" + collapsed
+        }
+        if hasNonASCIIAlnum || collapsed == "typora" {
+            let suffix = stableShortHash(trimmedRaw.isEmpty ? "typora" : trimmedRaw)
+            let maxPrefixLen = 40 - 1 - suffix.count
+            let prefix = String(collapsed.prefix(maxPrefixLen)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            let base = prefix.isEmpty ? "typora" : prefix
+            return "\(base)-\(suffix)"
         }
         return String(collapsed.prefix(40)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+
+    private static func stableShortHash(_ input: String) -> String {
+        var hash: UInt32 = 2_166_136_261
+        for byte in input.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 16_777_619
+        }
+        return String(format: "%08x", hash)
     }
 
     private static func clamped(_ value: Double, to range: ClosedRange<Double>) -> Double {
