@@ -65,6 +65,7 @@ struct IPadAppearancePopover: View {
                                             .fill(selected ? appearance.theme.canvas : Color.clear)
                                             .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
                                     )
+                                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(scale.displayName)
@@ -184,7 +185,7 @@ struct IPadAppearancePopover: View {
                         }
                     }
                 }
-                                Text(preset.displayName)
+                Text(preset.displayName)
                     .font(.subheadline.weight(selected ? .semibold : .medium))
                     .foregroundStyle(appearance.theme.ink)
                     .lineLimit(1)
