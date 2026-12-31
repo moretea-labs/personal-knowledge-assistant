@@ -1169,3 +1169,7 @@
 "No orphan notes" = "No orphan notes";
 "Could not locate that link to repair." = "Could not locate that link to repair.";
 "Created missing note" = "Created missing note";
+"Relinked link" = "Relinked link";
+"Updated link target" = "Updated link target";
+"Could not create missing note." = "Could not create missing note.";
+"Unlock protected notes to repair links." = "Unlock protected notes to repair links.";

@@ -427,6 +427,7 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
         XCTAssertFalse(session.isDirty)
     }
 
+    @MainActor
     func testMacVaultLinkHealthGatingAndContainedPathResolution() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("leafspan-link-health-mac-\(UUID().uuidString)", isDirectory: true)
@@ -489,5 +490,36 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
                 workspaceRoot: root
             )
         )
+
+        // Uncontained source relative path or nil root must return an explicit error instead of nil.
+        let escapedOutcome = LocalRelationshipGraphView.createMissingNoteOnDisk(
+            sourceRelativePath: "../Leak.md",
+            rawTarget: "MissingNote",
+            in: root,
+            language: .english
+        )
+        XCTAssertNil(escapedOutcome.createdURL)
+        XCTAssertNotNil(escapedOutcome.errorMessage)
+
+        let nilRootOutcome = LocalRelationshipGraphView.createMissingNoteOnDisk(
+            sourceRelativePath: "Notes/Index.md",
+            rawTarget: "MissingNote",
+            in: nil,
+            language: .english
+        )
+        XCTAssertNil(nilRootOutcome.createdURL)
+        XCTAssertNotNil(nilRootOutcome.errorMessage)
+
+        let validOutcome = LocalRelationshipGraphView.createMissingNoteOnDisk(
+            sourceRelativePath: "Notes/Index.md",
+            rawTarget: "MissingNote",
+            in: root,
+            language: .english
+        )
+        XCTAssertEqual(
+            validOutcome.createdURL?.standardizedFileURL,
+            notesDir.appendingPathComponent("MissingNote.md").resolvingSymlinksInPath().standardizedFileURL
+        )
+        XCTAssertNil(validOutcome.errorMessage)
     }
 }

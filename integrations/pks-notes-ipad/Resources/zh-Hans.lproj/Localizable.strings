@@ -1169,3 +1169,7 @@
 "No orphan notes" = "没有孤立笔记";
 "Could not locate that link to repair." = "未找到需要修复的目标链接。";
 "Created missing note" = "已新建缺失笔记";
+"Relinked link" = "已重新链接";
+"Updated link target" = "已更新链接目标";
+"Could not create missing note." = "无法新建缺失笔记。";
+"Unlock protected notes to repair links." = "请先解锁受保护的笔记再修复链接。";

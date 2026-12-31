@@ -1169,3 +1169,7 @@
 "No orphan notes" = "孤立ノートはありません";
 "Could not locate that link to repair." = "修復対象のリンクが見つかりませんでした。";
 "Created missing note" = "不足しているノートを作成しました";
+"Relinked link" = "リンクを再リンクしました";
+"Updated link target" = "リンク先を更新しました";
+"Could not create missing note." = "不足しているノートを作成できませんでした。";
+"Unlock protected notes to repair links." = "リンクを修復するには保護されたノートのロックを解除してください。";

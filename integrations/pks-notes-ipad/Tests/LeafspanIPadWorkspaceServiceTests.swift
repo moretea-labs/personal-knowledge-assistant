@@ -1177,4 +1177,56 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
             notesDir.appendingPathComponent("NewTopic.md").standardizedFileURL
         )
     }
+
+    @MainActor
+    func testIPadVaultLinkHealthCreateTriageReturnsErrorWhenUncreatableOrLocked() throws {
+        let root = try makeTempWorkspace()
+        let notesDir = root.appendingPathComponent("Folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        let sourceURL = notesDir.appendingPathComponent("Hub.md").standardizedFileURL
+        try "[[TopicA]] [[TopicB]]\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+
+        let suiteName = "leafspan.test.linkhealth.\(UUID().uuidString)"
+        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+        isolatedDefaults.set(true, forKey: IPadAppLockController.enabledKey)
+        isolatedDefaults.set([sourceURL.path], forKey: IPadAppLockController.lockedNotePathsKey)
+        let lockedController = IPadAppLockController(defaults: isolatedDefaults)
+        let unlockedController = IPadAppLockController(defaults: UserDefaults(suiteName: "\(suiteName).unlocked")!)
+        defer { UserDefaults(suiteName: "\(suiteName).unlocked")?.removePersistentDomain(forName: "\(suiteName).unlocked") }
+
+        // Uncontained path must fail explicitly (never return nil error as false-positive success).
+        let escapedOutcome = IPadVaultLinkHealthView.createMissingNoteForHealthTriage(
+            sourceRelativePath: "../Escape.md",
+            rawTarget: "TopicA",
+            workspaceRoot: root,
+            appLock: unlockedController
+        )
+        XCTAssertNil(escapedOutcome.createdURL)
+        XCTAssertNotNil(escapedOutcome.errorMessage)
+
+        // Protected source note must fail explicitly when AppLock guards it.
+        let lockedOutcome = IPadVaultLinkHealthView.createMissingNoteForHealthTriage(
+            sourceRelativePath: "Folder/Hub.md",
+            rawTarget: "TopicA",
+            workspaceRoot: root,
+            appLock: lockedController
+        )
+        XCTAssertNil(lockedOutcome.createdURL)
+        XCTAssertNotNil(lockedOutcome.errorMessage)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: notesDir.appendingPathComponent("TopicA.md").path))
+
+        // Unlocked valid target succeeds cleanly with nil errorMessage.
+        let validOutcome = IPadVaultLinkHealthView.createMissingNoteForHealthTriage(
+            sourceRelativePath: "Folder/Hub.md",
+            rawTarget: "TopicB",
+            workspaceRoot: root,
+            appLock: unlockedController
+        )
+        XCTAssertEqual(
+            validOutcome.createdURL?.standardizedFileURL,
+            notesDir.appendingPathComponent("TopicB.md").standardizedFileURL
+        )
+        XCTAssertNil(validOutcome.errorMessage)
+    }
 }

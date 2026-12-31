@@ -173,8 +173,10 @@ struct IPadVaultLinkHealthView: View {
                             defer { isRepairing = false }
                             if let err = await onRewriteLink(targetItem.sourceRelativePath, targetItem.link.rawTarget, doc.relativePath, false) {
                                 errorMessage = err
+                                feedbackMessage = nil
                             } else {
                                 relinkTarget = nil
+                                feedbackMessage = String(localized: "Relinked link")
                             }
                         }
                     } label: {
@@ -346,6 +348,9 @@ struct IPadVaultLinkHealthView: View {
                                     defer { isRepairing = false }
                                     if let err = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
                                         errorMessage = err
+                                        feedbackMessage = nil
+                                    } else {
+                                        feedbackMessage = String(localized: "Updated link target")
                                     }
                                 }
                             } label: {
@@ -444,6 +449,40 @@ struct IPadVaultLinkHealthView: View {
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 32)
             Spacer()
+        }
+    }
+
+    @MainActor
+    static func createMissingNoteForHealthTriage(
+        sourceRelativePath: String,
+        rawTarget: String,
+        workspaceRoot: URL,
+        appLock: IPadAppLockController
+    ) -> (createdURL: URL?, errorMessage: String?) {
+        guard !appLock.isLocked else {
+            return (nil, String(localized: "Unlock protected notes to repair links."))
+        }
+        guard let sourceURL = IPadLocalGraphIndexBuilder.containedDocumentURL(
+            forRelativePath: sourceRelativePath,
+            in: workspaceRoot
+        ) else {
+            return (nil, String(localized: "Could not create missing note."))
+        }
+        guard !appLock.isNoteContentProtected(sourceURL) else {
+            return (nil, String(localized: "Unlock protected notes to repair links."))
+        }
+        do {
+            guard let created = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
+                rawTarget: rawTarget,
+                sourceURL: sourceURL,
+                workspaceRoot: workspaceRoot,
+                appLock: appLock
+            ) else {
+                return (nil, String(localized: "Could not create missing note."))
+            }
+            return (created, nil)
+        } catch {
+            return (nil, error.localizedDescription)
         }
     }
 }

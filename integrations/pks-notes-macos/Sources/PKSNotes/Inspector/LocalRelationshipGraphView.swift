@@ -206,17 +206,22 @@ struct LocalRelationshipGraphView: View {
         }
     }
 
-    private func createMissingNote(
+    static func createMissingNoteOnDisk(
         sourceRelativePath: String,
         rawTarget: String,
-        openCreated: Bool
-    ) -> String? {
+        in root: URL?,
+        language: AppLanguage
+    ) -> (createdURL: URL?, errorMessage: String?) {
         guard let root,
               let sourceURL = LeafspanDocumentLinkGraphLayout.containedDocumentURL(
                   forRelativePath: sourceRelativePath,
                   in: root
               ) else {
-            return nil
+            return (nil, language.localized(
+                en: "Could not locate source note for \"\(rawTarget)\".",
+                zh: "未能在工作区中定位来源笔记以创建「\(rawTarget)」。",
+                ja: "「\(rawTarget)」を作成する元のノートが見つかりませんでした。"
+            ))
         }
         do {
             let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
@@ -224,8 +229,27 @@ struct LocalRelationshipGraphView: View {
                 relativeTo: sourceURL,
                 workspaceRoot: root
             )
+            return (created, nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    private func createMissingNote(
+        sourceRelativePath: String,
+        rawTarget: String,
+        openCreated: Bool
+    ) -> String? {
+        let outcome = Self.createMissingNoteOnDisk(
+            sourceRelativePath: sourceRelativePath,
+            rawTarget: rawTarget,
+            in: root,
+            language: language
+        )
+        if let created = outcome.createdURL {
             brokenLinkCreationError = nil
-            if let existing = workspaceIndex,
+            if let root,
+               let existing = workspaceIndex,
                let createdRel = LeafspanDocumentLinkGraphLayout.relativePath(of: created, in: root) {
                 let starter = "# \(created.deletingPathExtension().lastPathComponent)\n\n"
                 workspaceIndex = existing.overlayingMarkdownDraft(relativePath: createdRel, markdown: starter)
@@ -235,10 +259,14 @@ struct LocalRelationshipGraphView: View {
                 onOpenPath(created.path)
             }
             return nil
-        } catch {
-            brokenLinkCreationError = error.localizedDescription
-            return error.localizedDescription
         }
+        let message = outcome.errorMessage ?? language.localized(
+            en: "Could not create missing note.",
+            zh: "无法新建缺失笔记。",
+            ja: "不足しているノートを作成できませんでした。"
+        )
+        brokenLinkCreationError = message
+        return message
     }
 
     private var refreshTaskID: String {

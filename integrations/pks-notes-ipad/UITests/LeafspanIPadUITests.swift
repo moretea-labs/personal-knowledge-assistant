@@ -3213,6 +3213,22 @@ final class LeafspanIPadUITests: XCTestCase {
         let emptyState = app.staticTexts["No matching notes found."]
         XCTAssertTrue(emptyState.waitForExistence(timeout: 4))
         try saveShot("ipad_vault_link_health_relink_empty.png")
+
+        let cancelRelink = app.buttons["leafspan.linkHealth.relinkCancel"]
+        XCTAssertTrue(cancelRelink.waitForExistence(timeout: 4))
+        cancelRelink.tap()
+
+        relinkLeafnote.tap()
+        let secondSearchField = app.textFields["Search existing notes…"]
+        XCTAssertTrue(secondSearchField.waitForExistence(timeout: 4))
+        secondSearchField.tap()
+        secondSearchField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "MissingTopic")
+        let missingCandidate = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "MissingTopic")).firstMatch
+        XCTAssertTrue(missingCandidate.waitForExistence(timeout: 4))
+        missingCandidate.tap()
+        let relinkedBanner = app.staticTexts["Relinked link"]
+        XCTAssertTrue(relinkedBanner.waitForExistence(timeout: 5), "Relink in Vault Link Health should show confirmation feedback")
+        try saveShot("ipad_vault_link_health_relinked.png")
     }
 
     @MainActor

@@ -240,7 +240,7 @@ struct IPadLocalGraphPopover: View {
         let normalizedSource = LeafspanWorkspaceIndex.normalizeRelativePath(sourceRelativePath)
         guard !protectedRelativePaths.contains(normalizedSource),
               !protectedRelativePaths.contains(LeafspanWorkspaceIndex.normalizeRelativePath(targetRelativePath)) else {
-            return nil
+            return String(localized: "Unlock protected notes to repair links.")
         }
         let centerRel = Self.relativePath(of: centerURL, in: capturedRoot)
         if let centerRel,
@@ -266,6 +266,7 @@ struct IPadLocalGraphPopover: View {
                     protectedPaths: protectedPaths
                 )
             }
+            onWorkspaceMutated?()
             return nil
         }
 
@@ -295,11 +296,11 @@ struct IPadLocalGraphPopover: View {
             )
             guard let rewritten else {
                 guard let currentRoot = self.workspaceRoot,
-                      LeafspanWorkspacePathUtilities.isSamePath(currentRoot, capturedRoot),
-                      !appLock.isLocked,
-                      !appLock.isNoteContentProtected(sourceURL),
-                      !appLock.isNoteContentProtected(targetURL) else {
+                      LeafspanWorkspacePathUtilities.isSamePath(currentRoot, capturedRoot) else {
                     return nil
+                }
+                if appLock.isLocked || appLock.isNoteContentProtected(sourceURL) || appLock.isNoteContentProtected(targetURL) {
+                    return String(localized: "Unlock protected notes to repair links.")
                 }
                 return String(localized: "Could not locate that link to repair.")
             }
@@ -309,6 +310,7 @@ struct IPadLocalGraphPopover: View {
                     markdown: rewritten.markdown
                 )
             }
+            onWorkspaceMutated?()
             return nil
         } catch {
             return error.localizedDescription
@@ -475,31 +477,24 @@ struct IPadLocalGraphPopover: View {
                             onSelectPath(path)
                         },
                         onCreateMissingNote: { sourceRel, rawTarget in
-                            guard let sourceURL = IPadLocalGraphIndexBuilder.containedDocumentURL(
-                                forRelativePath: sourceRel,
-                                in: workspaceRoot
-                            ) else { return nil }
-                            do {
-                                if let created = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
-                                    rawTarget: rawTarget,
-                                    sourceURL: sourceURL,
-                                    workspaceRoot: workspaceRoot,
-                                    appLock: appLock
-                                ) {
-                                    if let createdRel = Self.relativePath(of: created, in: workspaceRoot),
-                                       let liveIndex = self.workspaceIndex {
-                                        let starter = "# \(created.deletingPathExtension().lastPathComponent)\n\n"
-                                        self.workspaceIndex = liveIndex.overlayingMarkdownDraft(
-                                            relativePath: createdRel,
-                                            markdown: starter
-                                        )
-                                    }
-                                    onWorkspaceMutated?()
+                            let outcome = IPadVaultLinkHealthView.createMissingNoteForHealthTriage(
+                                sourceRelativePath: sourceRel,
+                                rawTarget: rawTarget,
+                                workspaceRoot: workspaceRoot,
+                                appLock: appLock
+                            )
+                            if let created = outcome.createdURL {
+                                if let createdRel = Self.relativePath(of: created, in: workspaceRoot),
+                                   let liveIndex = self.workspaceIndex {
+                                    let starter = "# \(created.deletingPathExtension().lastPathComponent)\n\n"
+                                    self.workspaceIndex = liveIndex.overlayingMarkdownDraft(
+                                        relativePath: createdRel,
+                                        markdown: starter
+                                    )
                                 }
-                                return nil
-                            } catch {
-                                return error.localizedDescription
+                                onWorkspaceMutated?()
                             }
+                            return outcome.errorMessage
                         },
                         onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
                             await rewriteLink(
