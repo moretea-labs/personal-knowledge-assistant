@@ -9,6 +9,7 @@ struct IPadLiveMarkdownEditor: View {
     let fontSize: CGFloat
     let lineSpacing: CGFloat
     let useSerifFont: Bool
+    var bodyDesignOverride: Font.Design? = nil
     let onOpenTags: (() -> Void)?
     let onOpenLink: ((URL) -> Bool)?
     var workspaceRoot: URL? = nil
@@ -251,6 +252,7 @@ struct IPadLiveMarkdownEditor: View {
                     requestedScrollRange: activeNonFocusingScrollBinding,
                     hasMarkedText: $hasMarkedText,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
+                    bodyDesignOverride: bodyDesignOverride,
                     onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge,
                     centeredColumnMaxWidth: IPadMarkdownReadingColumnLayout.maxWidth,
                     minimumHorizontalPadding: horizontalPadding,
@@ -275,6 +277,7 @@ struct IPadLiveMarkdownEditor: View {
                                     selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
                                     hasMarkedText: $hasMarkedText,
                                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
+                                    bodyDesignOverride: bodyDesignOverride,
                                     onOpenLink: onOpenLink, isScrollEnabled: false, segmentOffset: range.location,
                                     resolveFullDocumentText: { text }, externalReferenceDefinitions: cachedReferenceDefinitions,
                                     currentNoteURL: currentNoteURL, undoBridge: undoBridge

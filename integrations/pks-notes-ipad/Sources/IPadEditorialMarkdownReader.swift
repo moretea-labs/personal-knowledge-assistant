@@ -494,7 +494,9 @@ struct IPadEditorialMarkdownReader: View {
             source,
             accentColor: appearance.theme.accent,
             linkColor: appearance.theme.linkColor,
-            linkUnderlinePolicy: appearance.theme.linkUnderlinePolicy
+            linkUnderlinePolicy: appearance.theme.linkUnderlinePolicy,
+            inlineCodeColor: appearance.theme.inlineCodeColor,
+            codeBackgroundColor: appearance.theme.codeBackground
         )
     }
 
@@ -502,13 +504,17 @@ struct IPadEditorialMarkdownReader: View {
         _ source: String,
         accentColor: Color? = nil,
         linkColor: Color = Color(uiColor: .link),
-        linkUnderlinePolicy: IPadLinkUnderlinePolicy = .subtle
+        linkUnderlinePolicy: IPadLinkUnderlinePolicy = .subtle,
+        inlineCodeColor: Color? = nil,
+        codeBackgroundColor: Color? = nil
     ) -> AttributedString {
         IPadEditorialInlineFormatter.buildInlineAttributed(
             source,
             accentColor: accentColor,
             linkColor: linkColor,
-            linkUnderlinePolicy: linkUnderlinePolicy
+            linkUnderlinePolicy: linkUnderlinePolicy,
+            inlineCodeColor: inlineCodeColor,
+            codeBackgroundColor: codeBackgroundColor
         )
     }
 }

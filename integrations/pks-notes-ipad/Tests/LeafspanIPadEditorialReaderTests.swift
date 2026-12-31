@@ -1,5 +1,6 @@
 import LeafspanShared
 import PDFKit
+import SwiftUI
 import XCTest
 @testable import Leafspan
 
@@ -1263,6 +1264,30 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         await staleTask?.value
         XCTAssertEqual(staleCallbacks, 0)
         XCTAssertTrue(appLock.isNoteLocked(rootA.appendingPathComponent("StaleSwitch.leafnote").standardizedFileURL))
+    }
+
+    func testEditorialReaderStylesInlineCodeChipsWithoutClobberingLinks() throws {
+        let codeTint = Color.orange
+        let codeBg = Color.gray.opacity(0.2)
+        let attributed = IPadEditorialMarkdownReader.buildInlineAttributed(
+            "Run `swift test` or visit [docs](https://example.com) and [[Local Note]].",
+            accentColor: .brown,
+            linkColor: .blue,
+            linkUnderlinePolicy: .subtle,
+            inlineCodeColor: codeTint,
+            codeBackgroundColor: codeBg
+        )
+
+        let codeRun = try XCTUnwrap(attributed.runs.first { String(attributed[$0.range].characters) == "swift test" })
+        XCTAssertEqual(codeRun.foregroundColor, codeTint)
+        XCTAssertEqual(codeRun.backgroundColor, codeBg)
+
+        let externalRun = try XCTUnwrap(attributed.runs.first { String(attributed[$0.range].characters) == "docs" })
+        XCTAssertEqual(externalRun.foregroundColor, .blue)
+        XCTAssertNil(externalRun.backgroundColor)
+
+        let internalRun = try XCTUnwrap(attributed.runs.first { String(attributed[$0.range].characters) == "Local Note" })
+        XCTAssertEqual(internalRun.foregroundColor, .brown)
     }
 
     private func appSnippetsCount(_ snippets: [String]) -> Int {

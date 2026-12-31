@@ -420,4 +420,66 @@ final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
         let webLoc = ns.range(of: "Web").location
         XCTAssertNil(storage.attribute(.underlineStyle, at: webLoc, effectiveRange: nil))
     }
+
+    @MainActor
+    func testLiveThemePropagatesBodyDesignOverrideInlineCodeColorAndNewsprintH1Rule() throws {
+        let newsprint = IPadActiveTheme.from(preset: .newsprint)
+        let roundedLive = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: newsprint,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            bodyDesignOverride: .rounded
+        )
+        XCTAssertEqual(roundedLive.bodyDesign, .rounded)
+        XCTAssertEqual(roundedLive.headingDesign, .rounded)
+        XCTAssertEqual(roundedLive.heading1RuleStyle, .underlined)
+        XCTAssertEqual(roundedLive.codeTextColor, UIColor(newsprint.inlineCodeColor))
+
+        let leafspan = IPadActiveTheme.from(preset: .leafspan)
+        let leafspanLive = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: leafspan,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(leafspanLive.heading1RuleStyle, .none)
+
+        let autoSig = IPadLiveMarkdownUITextViewRepresentable.styleSignature(
+            themeRawValue: newsprint.rawValue,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            externalReferenceDefinitions: [:]
+        )
+        let roundedSig = IPadLiveMarkdownUITextViewRepresentable.styleSignature(
+            themeRawValue: newsprint.rawValue,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            externalReferenceDefinitions: [:],
+            bodyDesignOverride: .rounded
+        )
+        XCTAssertNotEqual(autoSig, roundedSig)
+
+        let sample = "# Heading\n\nBody text\n\n- Bullet item\n\n[^1]: Footnote body\n"
+        let storage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: roundedLive,
+            isFocused: false
+        )
+        let ns = sample as NSString
+        let h1Deco = try XCTUnwrap(storage.attribute(.leafspanIPadHeadingDecoration, at: ns.range(of: "Heading").location, effectiveRange: nil) as? IPadLiveMarkdownHeadingDecoration)
+        XCTAssertEqual(h1Deco.style, .underlined)
+
+        let bodyFont = try XCTUnwrap(storage.attribute(.font, at: ns.range(of: "Body text").location, effectiveRange: nil) as? UIFont)
+        let expectedRounded = IPadLiveMarkdownFontCache.makeFont(size: 16, design: .rounded, weight: .regular, italic: false)
+        XCTAssertEqual(bodyFont.fontName, expectedRounded.fontName)
+
+        let fnFont = try XCTUnwrap(storage.attribute(.font, at: ns.range(of: "Footnote body").location, effectiveRange: nil) as? UIFont)
+        let expectedFnRounded = IPadLiveMarkdownFontCache.makeFont(size: 14.5, design: .rounded, weight: .regular, italic: false)
+        XCTAssertEqual(fnFont.fontName, expectedFnRounded.fontName)
+    }
 }

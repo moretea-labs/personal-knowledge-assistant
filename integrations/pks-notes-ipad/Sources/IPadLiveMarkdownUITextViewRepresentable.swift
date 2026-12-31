@@ -13,6 +13,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     let fontSize: CGFloat
     let lineSpacing: CGFloat
     let useSerifFont: Bool
+    var bodyDesignOverride: Font.Design? = nil
     let onOpenLink: ((URL) -> Bool)?
     var isScrollEnabled: Bool = true
     var segmentOffset: Int = 0
@@ -48,26 +49,33 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         theme: IPadActiveTheme,
         fontSize: CGFloat,
         lineSpacing: CGFloat,
-        useSerifFont: Bool
+        useSerifFont: Bool,
+        bodyDesignOverride: Font.Design? = nil
     ) -> IPadLiveMarkdownTheme {
         let ink = UIColor(theme.ink)
         let accent = UIColor(theme.accent)
         let codeBg = UIColor(theme.codeBackground)
-        let bodyDesign: UIFontDescriptor.SystemDesign = useSerifFont ? .serif : .default
-        let headingDesign = useSerifFont ? .serif : uiDesign(theme.headingDesign)
+        let resolvedSwiftBodyDesign = bodyDesignOverride ?? (useSerifFont ? .serif : theme.bodyDesign)
+        let bodyDesign = uiDesign(resolvedSwiftBodyDesign)
+        let headingDesign: UIFontDescriptor.SystemDesign = if bodyDesignOverride == .serif || useSerifFont {
+            .serif
+        } else if let bodyDesignOverride {
+            uiDesign(bodyDesignOverride)
+        } else {
+            uiDesign(theme.headingDesign)
+        }
         let resolvedLinkColor = theme.communityThemeID != nil ? UIColor(theme.linkColor) : UIColor.link
-        let resolvedH1Rule: IPadHeadingRuleStyle = theme.communityThemeID != nil ? theme.heading1RuleStyle : .none
         return IPadLiveMarkdownTheme(
             bodyFontSize: fontSize,
             lineSpacing: lineSpacing,
-            useSerifFont: useSerifFont,
+            useSerifFont: useSerifFont || resolvedSwiftBodyDesign == .serif,
             inkColor: ink,
             mutedInkColor: ink.withAlphaComponent(0.58),
             syntaxRevealColor: ink.withAlphaComponent(0.38),
             accentColor: accent,
             linkColor: resolvedLinkColor,
             codeBackgroundColor: codeBg,
-            codeTextColor: ink,
+            codeTextColor: UIColor(theme.inlineCodeColor),
             highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28),
             bodyDesign: bodyDesign,
             headingColor: UIColor(theme.headingColor),
@@ -84,7 +92,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             heading2Weight: uiWeight(theme.heading2Weight),
             heading3Weight: uiWeight(theme.heading3Weight),
             heading1Alignment: theme.heading1Alignment,
-            heading1RuleStyle: resolvedH1Rule,
+            heading1RuleStyle: theme.heading1RuleStyle,
             heading2RuleStyle: theme.heading2RuleStyle,
             blockquoteBackgroundColor: UIColor(theme.blockquoteBackground),
             blockquoteBorderColor: UIColor(theme.quoteBar),
@@ -102,7 +110,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         fontSize: CGFloat,
         lineSpacing: CGFloat,
         useSerifFont: Bool,
-        externalReferenceDefinitions: [String: String]
+        externalReferenceDefinitions: [String: String],
+        bodyDesignOverride: Font.Design? = nil
     ) -> String {
         var refsHash: UInt64 = 14695981039346656037
         if !externalReferenceDefinitions.isEmpty {
@@ -123,7 +132,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 refsHash &*= 1099511628211
             }
         }
-        return "\(themeRawValue)#\(fontSize)#\(lineSpacing)#\(useSerifFont)#\(externalReferenceDefinitions.count)#\(String(refsHash, radix: 16))"
+        let designTag = bodyDesignOverride.map { uiDesign($0).rawValue } ?? "auto"
+        return "\(themeRawValue)#\(fontSize)#\(lineSpacing)#\(useSerifFont)#\(designTag)#\(externalReferenceDefinitions.count)#\(String(refsHash, radix: 16))"
     }
 
     func makeCoordinator() -> LiveMarkdownTextViewCoordinator {
@@ -653,7 +663,10 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         private func applyTypingAttributes(to textView: LiveMarkdownUITextView, savedSelection: NSRange) {
-            let fallbackFont = IPadLiveMarkdownFontCache.makeBodyFont(size: parent.fontSize, serif: parent.useSerifFont, bold: false, italic: false)
+            let resolvedDesign = IPadLiveMarkdownUITextViewRepresentable.uiDesign(
+                parent.bodyDesignOverride ?? (parent.useSerifFont ? .serif : parent.theme.bodyDesign)
+            )
+            let fallbackFont = IPadLiveMarkdownFontCache.makeFont(size: parent.fontSize, design: resolvedDesign, weight: .regular, italic: false)
             let baseParagraph = NSMutableParagraphStyle()
             baseParagraph.lineSpacing = parent.lineSpacing
             baseParagraph.paragraphSpacing = max(4, parent.lineSpacing * 0.65)
@@ -724,7 +737,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 fontSize: parent.fontSize,
                 lineSpacing: parent.lineSpacing,
                 useSerifFont: parent.useSerifFont,
-                externalReferenceDefinitions: parent.externalReferenceDefinitions
+                externalReferenceDefinitions: parent.externalReferenceDefinitions,
+                bodyDesignOverride: parent.bodyDesignOverride
             )
         }
 
@@ -733,7 +747,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 theme: parent.theme,
                 fontSize: parent.fontSize,
                 lineSpacing: parent.lineSpacing,
-                useSerifFont: parent.useSerifFont
+                useSerifFont: parent.useSerifFont,
+                bodyDesignOverride: parent.bodyDesignOverride
             )
         }
     }

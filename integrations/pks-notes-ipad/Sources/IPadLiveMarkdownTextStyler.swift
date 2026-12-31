@@ -139,7 +139,7 @@ enum IPadLiveMarkdownStyler {
             textStorage.string,
             externalReferenceDefinitions: externalReferenceDefinitions
         )
-        let baseFont = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+        let baseFont = IPadLiveMarkdownFontCache.makeFont(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false)
         let monoFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
         let hiddenFont = IPadLiveMarkdownFontCache.cachedSystemFont(size: 0.01)
         let baseAttrs: [NSAttributedString.Key: Any] = [
@@ -267,7 +267,7 @@ enum IPadLiveMarkdownStyler {
 
         guard !changedLines.isEmpty else { return true }
 
-        let baseFont = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+        let baseFont = IPadLiveMarkdownFontCache.makeFont(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false)
         let monoFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
         let hiddenFont = IPadLiveMarkdownFontCache.cachedSystemFont(size: 0.01)
         let baseAttrs: [NSAttributedString.Key: Any] = [
@@ -392,7 +392,7 @@ enum IPadLiveMarkdownStyler {
         p.firstLineHeadIndent = (!isActive && !isOrdered) ? contentIndent : (8 + level * 18)
         p.headIndent = contentIndent
         if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
-            p.minimumLineHeight = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false).lineHeight
+            p.minimumLineHeight = IPadLiveMarkdownFontCache.makeFont(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false).lineHeight
         }
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
 
@@ -436,7 +436,7 @@ enum IPadLiveMarkdownStyler {
         p.firstLineHeadIndent = 14 * depth
         p.headIndent = 14 * depth
         if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
-            p.minimumLineHeight = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false).lineHeight
+            p.minimumLineHeight = IPadLiveMarkdownFontCache.makeFont(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false).lineHeight
         }
         let quoteFont = IPadLiveMarkdownFontCache.makeFont(
             size: theme.bodyFontSize,
@@ -655,7 +655,7 @@ enum IPadLiveMarkdownStyler {
         p.paragraphSpacing = max(3, theme.lineSpacing * 0.45)
         p.firstLineHeadIndent = 6
         p.headIndent = 20
-        let fnBodyFont = IPadLiveMarkdownFontCache.makeBodyFont(size: max(11.5, theme.bodyFontSize - 1.5), serif: theme.useSerifFont, bold: false, italic: false)
+        let fnBodyFont = IPadLiveMarkdownFontCache.makeFont(size: max(11.5, theme.bodyFontSize - 1.5), design: theme.bodyDesign, weight: .regular, italic: false)
         storage.addAttributes([
             .font: fnBodyFont,
             .foregroundColor: theme.mutedInkColor,

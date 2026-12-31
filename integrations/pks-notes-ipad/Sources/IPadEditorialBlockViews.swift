@@ -85,7 +85,9 @@ struct IPadMarkdownTableCard: View {
             source,
             accentColor: appearance.theme.accent,
             linkColor: appearance.theme.linkColor,
-            linkUnderlinePolicy: appearance.theme.linkUnderlinePolicy
+            linkUnderlinePolicy: appearance.theme.linkUnderlinePolicy,
+            inlineCodeColor: appearance.theme.inlineCodeColor,
+            codeBackgroundColor: appearance.theme.codeBackground
         )
     }
 

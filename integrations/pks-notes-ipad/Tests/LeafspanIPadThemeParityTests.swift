@@ -14,7 +14,10 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
     }
 
     func testHeadingOrnamentRulesMatchMacOSParity() {
+        XCTAssertEqual(IPadThemePreset.newsprint.heading1RuleStyle, .underlined)
+        XCTAssertEqual(IPadThemePreset.leafspan.heading1RuleStyle, .none)
         XCTAssertEqual(IPadThemePreset.lapis.heading2RuleStyle, .accentBar)
+        XCTAssertEqual(IPadThemePreset.nord.heading2RuleStyle, .accentBar)
         XCTAssertEqual(IPadThemePreset.leafspan.heading2RuleStyle, .underlined)
         XCTAssertEqual(IPadThemePreset.newsprint.heading2RuleStyle, .underlined)
         XCTAssertEqual(IPadThemePreset.matcha.heading2RuleStyle, .underlined)
@@ -32,8 +35,32 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
             XCTAssertGreaterThan(active.heading1Scale, active.heading2Scale)
             XCTAssertGreaterThan(active.heading2Scale, active.heading3Scale)
             XCTAssertGreaterThan(active.heading3Scale, 1.0)
+            XCTAssertEqual(active.heading1RuleStyle, preset.heading1RuleStyle)
             XCTAssertEqual(active.heading2RuleStyle, preset.heading2RuleStyle)
         }
+    }
+
+    func testCommunityThemePropagatesBodyDesignAndInlineCodeColor() throws {
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let roundedTheme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "rounded-inline-code-test",
+            name: "Rounded Inline Code",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(fontDesign: "rounded"),
+            blocks: LeafspanCommunityTheme.Blocks(
+                inlineCodeColor: .init(light: "#9E4F28", dark: "#F1BD99")
+            )
+        )
+        let active = IPadActiveTheme.from(community: roundedTheme, fallback: .leafspan)
+        XCTAssertEqual(active.bodyDesign, .rounded)
+        XCTAssertEqual(active.headingDesign, .rounded)
+        assertResolvedColorPair(active.inlineCodeColor, lightHex: "#9E4F28", darkHex: "#F1BD99")
+
+        let presetActive = IPadActiveTheme.from(preset: .leafspan)
+        assertResolvedColorPair(presetActive.inlineCodeColor, lightHex: "#9E4F28", darkHex: "#F1BD99")
     }
 
     func testCommunityThemeV3TokensOverrideFallbackAndDefaultRuleToNone() {

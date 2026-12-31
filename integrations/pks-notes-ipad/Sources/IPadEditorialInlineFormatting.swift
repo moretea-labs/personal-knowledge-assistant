@@ -10,7 +10,9 @@ enum IPadEditorialInlineFormatter {
         _ source: String,
         accentColor: Color? = nil,
         linkColor: Color = Color(uiColor: .link),
-        linkUnderlinePolicy: IPadLinkUnderlinePolicy = .subtle
+        linkUnderlinePolicy: IPadLinkUnderlinePolicy = .subtle,
+        inlineCodeColor: Color? = nil,
+        codeBackgroundColor: Color? = nil
     ) -> AttributedString {
         var base: AttributedString
         if let cached = IPadRenderMemoCache.inline(for: source) {
@@ -29,6 +31,13 @@ enum IPadEditorialInlineFormatter {
             IPadRenderMemoCache.storeInline(built, for: source)
             base = built
         }
+        if inlineCodeColor != nil || codeBackgroundColor != nil {
+            applyInlineCodeStyles(
+                to: &base,
+                inlineCodeColor: inlineCodeColor,
+                codeBackgroundColor: codeBackgroundColor
+            )
+        }
         if let accentColor {
             applyLinkStyles(
                 to: &base,
@@ -38,6 +47,25 @@ enum IPadEditorialInlineFormatter {
             )
         }
         return base
+    }
+
+    static func applyInlineCodeStyles(
+        to attributed: inout AttributedString,
+        inlineCodeColor: Color?,
+        codeBackgroundColor: Color?
+    ) {
+        let codeRuns = attributed.runs.compactMap { run -> (Range<AttributedString.Index>, Bool)? in
+            guard run.inlinePresentationIntent?.contains(.code) == true else { return nil }
+            return (run.range, run.link != nil)
+        }
+        for (range, hasLink) in codeRuns {
+            if !hasLink, let inlineCodeColor {
+                attributed[range].foregroundColor = inlineCodeColor
+            }
+            if let codeBackgroundColor {
+                attributed[range].backgroundColor = codeBackgroundColor
+            }
+        }
     }
 
     static func applyLinkStyles(

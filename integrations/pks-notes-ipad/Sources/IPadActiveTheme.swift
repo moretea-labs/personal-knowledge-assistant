@@ -48,6 +48,7 @@ struct IPadActiveTheme: Equatable {
     let mindMapBranchPalette: [Color]
     let headingColor: Color
     let headingRuleColor: Color
+    let bodyDesign: Font.Design
     let headingDesign: Font.Design
     let heading1Scale: CGFloat
     let heading2Scale: CGFloat
@@ -70,6 +71,7 @@ struct IPadActiveTheme: Equatable {
     let tableBorderColor: Color
     let horizontalRuleColor: Color
     let listMarkerColor: Color
+    let inlineCodeColor: Color
     let linkUnderlinePolicy: IPadLinkUnderlinePolicy
 
     static func from(preset: IPadThemePreset) -> IPadActiveTheme {
@@ -93,6 +95,7 @@ struct IPadActiveTheme: Equatable {
             mindMapBranchPalette: preset.mindMapBranchPalette,
             headingColor: preset.headingColor,
             headingRuleColor: preset.hairline,
+            bodyDesign: .default,
             headingDesign: preset.headingDesign,
             heading1Scale: preset.heading1Scale,
             heading2Scale: preset.heading2Scale,
@@ -105,7 +108,7 @@ struct IPadActiveTheme: Equatable {
             heading2Weight: preset.headingWeight,
             heading3Weight: preset.headingWeight == .bold ? .semibold : preset.headingWeight,
             heading1Alignment: .leading,
-            heading1RuleStyle: .underlined,
+            heading1RuleStyle: preset.heading1RuleStyle,
             heading2RuleStyle: preset.heading2RuleStyle,
             blockquoteBackground: preset.blockquoteBackground,
             blockquoteCornerRadius: 12,
@@ -115,6 +118,7 @@ struct IPadActiveTheme: Equatable {
             tableBorderColor: preset.hairline,
             horizontalRuleColor: preset.hairline,
             listMarkerColor: preset.accent.opacity(0.85),
+            inlineCodeColor: preset.inlineCodeColor,
             linkUnderlinePolicy: .subtle
         )
     }
@@ -151,6 +155,7 @@ struct IPadActiveTheme: Equatable {
             mindMapBranchPalette: defaultMindMapPalette(accent: accent),
             headingColor: pairColor(blocks.headingColor) ?? ink,
             headingRuleColor: pairColor(blocks.headingRuleColor) ?? hairline,
+            bodyDesign: fontDesign(typo.fontDesign),
             headingDesign: fontDesign(typo.fontDesign),
             heading1Scale: CGFloat(typo.heading1).clamped(to: 1.45...2.05),
             heading2Scale: CGFloat(typo.heading2).clamped(to: 1.24...1.62),
@@ -173,6 +178,7 @@ struct IPadActiveTheme: Equatable {
             tableBorderColor: pairColor(blocks.tableBorderColor) ?? hairline,
             horizontalRuleColor: pairColor(blocks.horizontalRuleColor) ?? hairline,
             listMarkerColor: pairColor(blocks.listMarkerColor) ?? accent.opacity(0.85),
+            inlineCodeColor: pairColor(blocks.inlineCodeColor) ?? ink,
             linkUnderlinePolicy: underlinePolicy(blocks.linkUnderlinePolicy)
         )
     }

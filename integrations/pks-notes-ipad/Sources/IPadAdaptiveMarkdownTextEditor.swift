@@ -134,7 +134,9 @@ struct IPadAdaptiveMarkdownTextEditor: View {
             IPadLiveMarkdownEditor(
                 text: $text, selectionBox: $selectionBox, theme: appearance.theme,
                 fontSize: appearance.readingScale.bodyPointSize, lineSpacing: appearance.readingScale.lineSpacing,
-                useSerifFont: appearance.fontStyle == .serif, onOpenTags: onOpenTags, onOpenLink: onOpenLink,
+                useSerifFont: appearance.fontStyle == .serif,
+                bodyDesignOverride: appearance.fontStyle == .sans ? nil : appearance.fontStyle.fontDesign,
+                onOpenTags: onOpenTags, onOpenLink: onOpenLink,
                 workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL, wikiLinkCandidates: wikiLinkCandidates,
                 headings: headings, scrollToHeadingID: scrollToHeadingID, scrollToRange: scrollToRange, undoBridge: undoBridge,
                 onCommitProgrammaticEdit: onCommitProgrammaticEdit,

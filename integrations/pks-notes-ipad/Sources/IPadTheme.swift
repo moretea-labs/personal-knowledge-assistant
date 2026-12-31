@@ -314,11 +314,28 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
         }
     }
 
+    var heading1RuleStyle: IPadHeadingRuleStyle {
+        self == .newsprint ? .underlined : .none
+    }
+
     var heading2RuleStyle: IPadHeadingRuleStyle {
         switch self {
-        case .lapis: .accentBar
+        case .lapis, .nord: .accentBar
         case .leafspan, .newsprint, .matcha: .underlined
         default: .none
+        }
+    }
+
+    var inlineCodeColor: Color {
+        switch self {
+        case .leafspan: Self.pair("#9E4F28", "#F1BD99")
+        case .lapis: Self.pair("#245085", "#93C5FD")
+        case .matcha: Self.pair("#2F5E42", "#96D1AA")
+        case .newsprint: Self.pair("#5E4230", "#E0BD99")
+        case .nord: Self.pair("#4C6B94", "#88C0D0")
+        case .tokyoNight: Self.pair("#6D40B5", "#BB9AF7")
+        case .warm: Self.pair("#7A4A24", "#E0A45A")
+        default: ink
         }
     }
 
@@ -547,7 +564,8 @@ final class IPadAppearanceStore: ObservableObject {
     }
 
     func bodyFont(weight: Font.Weight = .regular) -> Font {
-        .system(size: readingScale.bodyPointSize, weight: weight, design: fontStyle.fontDesign)
+        let design = fontStyle == .sans ? theme.bodyDesign : fontStyle.fontDesign
+        return .system(size: readingScale.bodyPointSize, weight: weight, design: design)
     }
 
     func headingFont(level: Int) -> Font {
