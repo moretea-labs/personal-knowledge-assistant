@@ -285,19 +285,58 @@ final class AccessibilityIdentifierTests: XCTestCase {
             )
         }
 
-        let ipadPopoverURL = packageRoot
-            .deletingLastPathComponent()
-            .appendingPathComponent("pks-notes-ipad/Sources/IPadAppearancePopover.swift")
-        let ipadSource = try String(contentsOf: ipadPopoverURL, encoding: .utf8)
+        let ipadFiles = [
+            "pks-notes-ipad/Sources/IPadAppearancePopover.swift",
+            "pks-notes-ipad/Sources/IPadThemeSwatchCard.swift",
+            "pks-notes-ipad/Sources/IPadSettingsView.swift",
+        ]
+        let ipadContents = try ipadFiles.reduce(into: [String: String]()) { dict, relPath in
+            let url = packageRoot.deletingLastPathComponent().appendingPathComponent(relPath)
+            dict[relPath] = try String(contentsOf: url, encoding: .utf8)
+        }
+        let ipadPopoverSource = try XCTUnwrap(ipadContents["pks-notes-ipad/Sources/IPadAppearancePopover.swift"])
+        let ipadSwatchSource = try XCTUnwrap(ipadContents["pks-notes-ipad/Sources/IPadThemeSwatchCard.swift"])
+        let ipadSettingsSource = try XCTUnwrap(ipadContents["pks-notes-ipad/Sources/IPadSettingsView.swift"])
+
         for required in [
-            ".accessibilityLabel(preset.displayName)",
-            ".accessibilityLabel(community.name)",
+            "presetIDPrefix: \"leafspan.appearance.themePreset\"",
+            "communityIDPrefix: \"leafspan.appearance.communityTheme\"",
+            ".accessibilityLabel(scale.displayName)",
             ".accessibilityAddTraits(selected ? .isSelected : [])",
             ".accessibilityRemoveTraits(selected ? [] : .isSelected)",
+            ".accessibilityIdentifier(\"leafspan.appearance.readingScale.\\(scale.rawValue)\")",
+            ".accessibilityIdentifier(\"leafspan.appearance.openSettings\")",
         ] {
             XCTAssertTrue(
-                ipadSource.contains(required),
+                ipadPopoverSource.contains(required),
                 "IPadAppearancePopover.swift missing AX contract: \(required)"
+            )
+        }
+
+        for required in [
+            "title: preset.displayName",
+            "title: community.name",
+            "accessibilityID: \"\\(presetIDPrefix).\\(preset.rawValue)\"",
+            "accessibilityID: \"\\(communityIDPrefix).\\(community.id)\"",
+            ".accessibilityLabel(title)",
+            ".accessibilityAddTraits(selected ? .isSelected : [])",
+            ".accessibilityRemoveTraits(selected ? [] : .isSelected)",
+            ".accessibilityIdentifier(accessibilityID)",
+        ] {
+            XCTAssertTrue(
+                ipadSwatchSource.contains(required),
+                "IPadThemeSwatchCard.swift missing AX contract: \(required)"
+            )
+        }
+
+        for required in [
+            "presetIDPrefix: \"leafspan.settings.themePreset\"",
+            "communityIDPrefix: \"leafspan.settings.communityTheme\"",
+            ".accessibilityIdentifier(\"leafspan.settings.readingTheme\")",
+        ] {
+            XCTAssertTrue(
+                ipadSettingsSource.contains(required),
+                "IPadSettingsView.swift missing AX contract: \(required)"
             )
         }
     }
