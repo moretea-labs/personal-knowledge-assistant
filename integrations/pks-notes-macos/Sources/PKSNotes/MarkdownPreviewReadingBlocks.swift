@@ -1,0 +1,154 @@
+import MarkdownUI
+import SwiftUI
+
+/// Document title / H1 reading block with optional centered presentation and outline tracking.
+struct LeafspanReadingHeading1View: View {
+    let configuration: BlockConfiguration
+    let theme: NotesTheme
+    let centerDocumentTitle: Bool
+    let headingSectionID: Int?
+    let isTracked: Bool
+
+    var body: some View {
+        let type = theme.typography
+        let label = configuration.label
+            .markdownHeadingLocator(
+                configuration.content,
+                level: 1,
+                sectionID: headingSectionID,
+                enabled: isTracked
+            )
+            .fontDesign(theme.headingDesign)
+            .foregroundStyle(theme.headingColor)
+            .markdownTextStyle {
+                FontWeight(type.headingWeight)
+                FontSize(.em(type.heading1))
+            }
+        Group {
+            if centerDocumentTitle {
+                label
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
+            } else {
+                label
+            }
+        }
+        .markdownMargin(
+            top: .rem(type.headingSpacing * 1.05),
+            bottom: .rem(type.paragraphSpacing * 0.9)
+        )
+    }
+}
+
+/// Section H2 reading block supporting clean, underlined, and accent-bar theme ornaments.
+struct LeafspanReadingHeading2View: View {
+    let configuration: BlockConfiguration
+    let theme: NotesTheme
+    let headingSectionID: Int?
+    let isTracked: Bool
+
+    var body: some View {
+        let type = theme.typography
+        let base = configuration.label
+            .markdownHeadingLocator(
+                configuration.content,
+                level: 2,
+                sectionID: headingSectionID,
+                enabled: isTracked
+            )
+            .fontDesign(theme.headingDesign)
+            .foregroundStyle(theme.headingColor)
+            .markdownTextStyle {
+                FontWeight(type.headingWeight)
+                FontSize(.em(type.heading2))
+            }
+        Group {
+            switch theme.heading2RuleStyle {
+            case .none:
+                base
+            case .underlined:
+                VStack(alignment: .leading, spacing: 6) {
+                    base
+                    Rectangle()
+                        .fill(theme.chromeAccent.opacity(0.22))
+                        .frame(height: 1)
+                }
+            case .accentBar:
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(theme.chromeAccent)
+                        .frame(width: 4, height: 22)
+                    base
+                }
+            }
+        }
+        .markdownMargin(
+            top: .rem(type.headingSpacing),
+            bottom: .rem(type.paragraphSpacing * 0.6)
+        )
+    }
+}
+
+/// H3–H6 reading heading block parameterized by level, scale, and vertical margins.
+struct LeafspanReadingSubheadingView: View {
+    let configuration: BlockConfiguration
+    let theme: NotesTheme
+    let level: Int
+    let scale: Double
+    let topMarginRem: Double
+    let bottomMarginRem: Double
+    let useHeadingColor: Bool
+    let headingSectionID: Int?
+    let isTracked: Bool
+
+    var body: some View {
+        let base = configuration.label
+            .markdownHeadingLocator(
+                configuration.content,
+                level: level,
+                sectionID: headingSectionID,
+                enabled: isTracked
+            )
+            .markdownTextStyle {
+                FontWeight(.semibold)
+                FontSize(.em(scale))
+            }
+            .markdownMargin(top: .rem(topMarginRem), bottom: .rem(bottomMarginRem))
+        if useHeadingColor {
+            base.foregroundStyle(theme.headingColor)
+        } else {
+            base
+        }
+    }
+}
+
+/// Theme-tinted blockquote callout with left accent bar and optional italic voice.
+struct LeafspanReadingBlockquoteView: View {
+    let configuration: BlockConfiguration
+    let theme: NotesTheme
+
+    var body: some View {
+        let type = theme.typography
+        HStack(alignment: .top, spacing: max(10, type.quoteInset)) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(theme.blockquoteBorderColor)
+                .frame(width: max(2.5, theme.quoteRuleWidth))
+            Group {
+                if theme.quoteItalic {
+                    configuration.label.italic()
+                } else {
+                    configuration.label
+                }
+            }
+            .foregroundStyle(theme.ink.opacity(theme.quoteTextOpacity))
+        }
+        .padding(.vertical, 9)
+        .padding(.horizontal, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(theme.blockquoteBackground)
+        )
+        .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))
+    }
+}

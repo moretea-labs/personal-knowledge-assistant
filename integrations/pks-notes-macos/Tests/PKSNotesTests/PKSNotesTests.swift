@@ -560,7 +560,7 @@ final class PKSNotesTests: XCTestCase {
 
     func testTypographyThemesChangeLayoutNotOnlyBackgrounds() {
         let profiles = NotesTheme.allCases.map(\.typography)
-        XCTAssertEqual(profiles.count, 11)
+        XCTAssertEqual(profiles.count, 14)
         XCTAssertGreaterThanOrEqual(Set(profiles.map(\.bodySize)).count, 4)
         XCTAssertGreaterThanOrEqual(Set(profiles.map(\.heading1)).count, 4)
         XCTAssertGreaterThanOrEqual(Set(profiles.map(\.paragraphSpacing)).count, 4)
@@ -570,6 +570,10 @@ final class PKSNotesTests: XCTestCase {
                              NotesTheme.midnight.typography.paragraphSpacing)
         XCTAssertLessThan(NotesTheme.warm.typography.pageWidth,
                           NotesTheme.midnight.typography.pageWidth)
+        XCTAssertEqual(NotesTheme.newsprint.readingFont, .serif)
+        XCTAssertTrue(NotesTheme.newsprint.quoteItalic)
+        XCTAssertEqual(NotesTheme.lapis.heading2RuleStyle, .accentBar)
+        XCTAssertEqual(NotesTheme.matcha.heading2RuleStyle, .underlined)
         XCTAssertTrue(profiles.allSatisfy { $0.heading1 > $0.heading2 && $0.heading2 > $0.heading3 })
         XCTAssertTrue(profiles.allSatisfy { $0.bodySize >= 14 && $0.pageWidth >= 600 })
     }

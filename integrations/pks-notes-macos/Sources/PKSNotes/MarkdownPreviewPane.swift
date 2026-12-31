@@ -1279,92 +1279,49 @@ extension Theme {
                 ForegroundColor(theme.linkColor)
             }
             .heading1 { configuration in
-                let label = configuration.label
-                    .markdownHeadingLocator(configuration.content, level: 1, sectionID: headingSectionID,
-                                            enabled: trackedHeadingLevels.contains(1))
-                    .fontDesign(theme.headingDesign)
-                    .foregroundStyle(theme.headingColor)
-                    .markdownTextStyle {
-                        FontWeight(type.headingWeight)
-                        FontSize(.em(type.heading1))
-                    }
-                if centerDocumentTitle {
-                    label
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .multilineTextAlignment(.center)
-                        .markdownMargin(top: .rem(type.headingSpacing * 1.05),
-                                        bottom: .rem(type.paragraphSpacing * 0.9))
-                } else {
-                    label
-                        .markdownMargin(top: .rem(type.headingSpacing * 1.05),
-                                        bottom: .rem(type.paragraphSpacing * 0.9))
-                }
+                LeafspanReadingHeading1View(
+                    configuration: configuration,
+                    theme: theme,
+                    centerDocumentTitle: centerDocumentTitle,
+                    headingSectionID: headingSectionID,
+                    isTracked: trackedHeadingLevels.contains(1)
+                )
             }
             .heading2 { configuration in
-                let base = configuration.label
-                    .markdownHeadingLocator(configuration.content, level: 2, sectionID: headingSectionID,
-                                            enabled: trackedHeadingLevels.contains(2))
-                    .fontDesign(theme.headingDesign)
-                    .foregroundStyle(theme.headingColor)
-                    .markdownTextStyle {
-                        FontWeight(type.headingWeight)
-                        FontSize(.em(type.heading2))
-                    }
-                Group {
-                    switch theme.heading2RuleStyle {
-                    case .none:
-                        base
-                    case .underlined:
-                        VStack(alignment: .leading, spacing: 6) {
-                            base
-                            Rectangle()
-                                .fill(theme.chromeAccent.opacity(0.22))
-                                .frame(height: 1)
-                        }
-                    case .accentBar:
-                        HStack(spacing: 10) {
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(theme.chromeAccent)
-                                .frame(width: 4, height: 22)
-                            base
-                        }
-                    }
-                }
-                .markdownMargin(top: .rem(type.headingSpacing),
-                                bottom: .rem(type.paragraphSpacing * 0.6))
+                LeafspanReadingHeading2View(
+                    configuration: configuration,
+                    theme: theme,
+                    headingSectionID: headingSectionID,
+                    isTracked: trackedHeadingLevels.contains(2)
+                )
             }
             .heading3 { configuration in
-                configuration.label
-                    .markdownHeadingLocator(configuration.content, level: 3, sectionID: headingSectionID,
-                                            enabled: trackedHeadingLevels.contains(3))
-                    .foregroundStyle(theme.headingColor)
-                    .markdownTextStyle {
-                        FontWeight(.semibold)
-                        FontSize(.em(type.heading3))
-                    }
-                    .markdownMargin(top: .rem(type.headingSpacing * 0.78),
-                                    bottom: .rem(type.paragraphSpacing * 0.52))
+                LeafspanReadingSubheadingView(
+                    configuration: configuration, theme: theme, level: 3, scale: type.heading3,
+                    topMarginRem: type.headingSpacing * 0.78, bottomMarginRem: type.paragraphSpacing * 0.52,
+                    useHeadingColor: true, headingSectionID: headingSectionID, isTracked: trackedHeadingLevels.contains(3)
+                )
             }
             .heading4 { configuration in
-                configuration.label
-                    .markdownHeadingLocator(configuration.content, level: 4, sectionID: headingSectionID,
-                                            enabled: trackedHeadingLevels.contains(4))
-                    .markdownMargin(top: .rem(1.5), bottom: .rem(1))
-                    .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1)) }
+                LeafspanReadingSubheadingView(
+                    configuration: configuration, theme: theme, level: 4, scale: 1,
+                    topMarginRem: 1.5, bottomMarginRem: 1,
+                    useHeadingColor: false, headingSectionID: headingSectionID, isTracked: trackedHeadingLevels.contains(4)
+                )
             }
             .heading5 { configuration in
-                configuration.label
-                    .markdownHeadingLocator(configuration.content, level: 5, sectionID: headingSectionID,
-                                            enabled: trackedHeadingLevels.contains(5))
-                    .markdownMargin(top: .rem(1.5), bottom: .rem(1))
-                    .markdownTextStyle { FontWeight(.semibold); FontSize(.em(0.83)) }
+                LeafspanReadingSubheadingView(
+                    configuration: configuration, theme: theme, level: 5, scale: 0.83,
+                    topMarginRem: 1.5, bottomMarginRem: 1,
+                    useHeadingColor: false, headingSectionID: headingSectionID, isTracked: trackedHeadingLevels.contains(5)
+                )
             }
             .heading6 { configuration in
-                configuration.label
-                    .markdownHeadingLocator(configuration.content, level: 6, sectionID: headingSectionID,
-                                            enabled: trackedHeadingLevels.contains(6))
-                    .markdownMargin(top: .rem(1.5), bottom: .rem(1))
-                    .markdownTextStyle { FontWeight(.semibold); FontSize(.em(0.67)) }
+                LeafspanReadingSubheadingView(
+                    configuration: configuration, theme: theme, level: 6, scale: 0.67,
+                    topMarginRem: 1.5, bottomMarginRem: 1,
+                    useHeadingColor: false, headingSectionID: headingSectionID, isTracked: trackedHeadingLevels.contains(6)
+                )
             }
             .paragraph { configuration in
                 MarkdownStyledLinkBlockView(configuration.content, fallback: configuration.label, theme: theme, bodySize: bodySize)
@@ -1373,27 +1330,7 @@ extension Theme {
                     .markdownMargin(top: .zero, bottom: .em(type.paragraphSpacing))
             }
             .blockquote { configuration in
-                HStack(alignment: .top, spacing: max(10, type.quoteInset)) {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(theme.blockquoteBorderColor)
-                        .frame(width: max(2.5, theme.quoteRuleWidth))
-                    if theme.quoteItalic {
-                        configuration.label
-                            .italic()
-                            .foregroundStyle(theme.ink.opacity(theme.quoteTextOpacity))
-                    } else {
-                        configuration.label
-                            .foregroundStyle(theme.ink.opacity(theme.quoteTextOpacity))
-                    }
-                }
-                .padding(.vertical, 9)
-                .padding(.horizontal, 13)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(theme.blockquoteBackground)
-                )
-                .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))
+                LeafspanReadingBlockquoteView(configuration: configuration, theme: theme)
             }
             .code {
                 FontFamilyVariant(.monospaced)
