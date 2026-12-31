@@ -341,4 +341,89 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
         XCTAssertEqual(model.root?.standardizedFileURL, rootB.standardizedFileURL)
         XCTAssertNil(model.selected)
     }
+
+    @MainActor
+    func testMacLinkRepairSessionCoordinatorFlushesDirtySecondaryAndReloadsUnmodifiedOnRewrite() async throws {
+        let rawRootA = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-link-sync-a-\(UUID().uuidString)", isDirectory: true)
+        let rawRootB = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-link-sync-b-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rawRootA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rawRootB, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: rawRootA)
+            try? FileManager.default.removeItem(at: rawRootB)
+        }
+        let rootA = rawRootA.resolvingSymlinksInPath().standardizedFileURL
+        let rootB = rawRootB.resolvingSymlinksInPath().standardizedFileURL
+
+        let sourceURL = rootA.appendingPathComponent("Source.md")
+        let targetURL = rootA.appendingPathComponent("Target.md")
+        try "Initial [[OldTarget]]\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        try "# Target\n".write(to: targetURL, atomically: true, encoding: .utf8)
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(rootA))
+
+        let session = DocumentSession(fileURL: sourceURL, draft: "Initial [[OldTarget]]\n")
+        session.updateDraft("Edited [[OldTarget]]\n")
+        XCTAssertTrue(session.isDirty)
+        model.secondarySessionRegistry.register(session, for: ObjectIdentifier(session))
+
+        let mismatchedError = await MacLinkRepairSessionCoordinator.prepareForLinkRepair(
+            at: sourceURL,
+            expectedRoot: rootB,
+            model: model,
+            language: .english
+        )
+        XCTAssertNotNil(mismatchedError)
+
+        let prepareError = await MacLinkRepairSessionCoordinator.prepareForLinkRepair(
+            at: sourceURL,
+            expectedRoot: rootA,
+            model: model,
+            language: .english
+        )
+        XCTAssertNil(prepareError)
+        XCTAssertFalse(session.isDirty)
+        XCTAssertEqual(try String(contentsOf: sourceURL, encoding: .utf8), "Edited [[OldTarget]]\n")
+
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootA)
+        let rewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+            at: sourceURL,
+            workspaceRoot: rootA,
+            matchingRawTarget: "OldTarget",
+            toRelativePath: "Target.md",
+            index: index,
+            preferFolderQualified: false
+        )
+        XCTAssertEqual(rewritten?.markdown, "Edited [[Target]]\n")
+
+        final class ObservedSaveURLBox: @unchecked Sendable {
+            var url: URL?
+        }
+        let observedBox = ObservedSaveURLBox()
+        let token = NotificationCenter.default.addObserver(
+            forName: .leafspanMacMarkdownDidSave,
+            object: nil,
+            queue: .main
+        ) { note in
+            if let url = note.object as? URL {
+                MainActor.assumeIsolated {
+                    observedBox.url = url
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        await MacLinkRepairSessionCoordinator.syncAfterLinkRewrite(
+            at: sourceURL,
+            expectedRoot: rootA,
+            model: model
+        )
+
+        XCTAssertEqual(observedBox.url?.standardizedFileURL, sourceURL.standardizedFileURL)
+        XCTAssertEqual(session.draft, "Edited [[Target]]\n")
+        XCTAssertFalse(session.isDirty)
+    }
 }

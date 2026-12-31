@@ -148,6 +148,7 @@ struct IPadLocalGraphPopover: View {
     let onSelectPath: (String) -> Void
     var onOpenSideBySide: ((String) -> Void)? = nil
     var onCommitDraftEdit: ((_ before: String, _ after: String) -> Void)? = nil
+    var onWorkspaceMutated: (() -> Void)? = nil
 
     @State private var workspaceIndex: LeafspanWorkspaceIndex?
     @State private var expandedPaths: Set<String> = []
@@ -233,14 +234,15 @@ struct IPadLocalGraphPopover: View {
         rawTarget: String,
         targetRelativePath: String,
         preferFolderQualified: Bool
-    ) -> String? {
+    ) async -> String? {
         guard let workspaceRoot else { return nil }
+        let capturedRoot = workspaceRoot.standardizedFileURL
         let normalizedSource = LeafspanWorkspaceIndex.normalizeRelativePath(sourceRelativePath)
         guard !protectedRelativePaths.contains(normalizedSource),
               !protectedRelativePaths.contains(LeafspanWorkspaceIndex.normalizeRelativePath(targetRelativePath)) else {
             return nil
         }
-        let centerRel = Self.relativePath(of: centerURL, in: workspaceRoot)
+        let centerRel = Self.relativePath(of: centerURL, in: capturedRoot)
         if let centerRel,
            centerRel == normalizedSource,
            let onCommitDraftEdit {
@@ -258,7 +260,7 @@ struct IPadLocalGraphPopover: View {
             if let existing = workspaceIndex {
                 workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
                     into: existing,
-                    workspaceRoot: workspaceRoot,
+                    workspaceRoot: capturedRoot,
                     centerURL: centerURL,
                     centerMarkdown: rewritten.markdown,
                     protectedPaths: protectedPaths
@@ -269,23 +271,40 @@ struct IPadLocalGraphPopover: View {
 
         guard let sourceURL = IPadLocalGraphIndexBuilder.containedDocumentURL(
             forRelativePath: normalizedSource,
-            in: workspaceRoot
-        ) else {
+            in: capturedRoot
+        ),
+              let targetURL = IPadLocalGraphIndexBuilder.containedDocumentURL(
+                  forRelativePath: targetRelativePath,
+                  in: capturedRoot
+              ) else {
             return String(localized: "Could not locate that link to repair.")
         }
+        let currentIndex = workspaceIndex
         do {
-            guard let rewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
-                at: sourceURL,
-                workspaceRoot: workspaceRoot,
-                matchingRawTarget: rawTarget,
-                toRelativePath: targetRelativePath,
-                index: workspaceIndex,
-                preferFolderQualified: preferFolderQualified
-            ) else {
+            let rewritten = try await IPadLinkRepairCoordinator.rewriteLinkInFile(
+                sourceURL: sourceURL,
+                targetURL: targetURL,
+                workspaceRoot: capturedRoot,
+                rawTarget: rawTarget,
+                targetRelativePath: targetRelativePath,
+                index: currentIndex,
+                preferFolderQualified: preferFolderQualified,
+                currentWorkspaceRoot: { self.workspaceRoot },
+                isAppLocked: { appLock.isLocked },
+                isNoteProtected: { appLock.isNoteContentProtected($0) }
+            )
+            guard let rewritten else {
+                guard let currentRoot = self.workspaceRoot,
+                      LeafspanWorkspacePathUtilities.isSamePath(currentRoot, capturedRoot),
+                      !appLock.isLocked,
+                      !appLock.isNoteContentProtected(sourceURL),
+                      !appLock.isNoteContentProtected(targetURL) else {
+                    return nil
+                }
                 return String(localized: "Could not locate that link to repair.")
             }
-            if let existing = workspaceIndex {
-                workspaceIndex = existing.overlayingMarkdownDraft(
+            if let existing = self.workspaceIndex {
+                self.workspaceIndex = existing.overlayingMarkdownDraft(
                     relativePath: normalizedSource,
                     markdown: rewritten.markdown
                 )
@@ -355,9 +374,10 @@ struct IPadLocalGraphPopover: View {
                                     relinkBrokenItem: $relinkBrokenItem,
                                     relinkQuery: $relinkQuery,
                                     onSelectPath: onSelectPath,
+                                    onNoteCreated: onWorkspaceMutated,
                                     onError: { brokenLinkCreationError = $0 },
                                     onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
-                                        rewriteLink(
+                                        await rewriteLink(
                                             sourceRelativePath: sourceRel,
                                             rawTarget: rawTarget,
                                             targetRelativePath: targetRel,
@@ -376,7 +396,7 @@ struct IPadLocalGraphPopover: View {
                                     onSelectPath: onSelectPath,
                                     onError: { brokenLinkCreationError = $0 },
                                     onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
-                                        rewriteLink(
+                                        await rewriteLink(
                                             sourceRelativePath: sourceRel,
                                             rawTarget: rawTarget,
                                             targetRelativePath: targetRel,
@@ -466,13 +486,15 @@ struct IPadLocalGraphPopover: View {
                                     workspaceRoot: workspaceRoot,
                                     appLock: appLock
                                 ) {
-                                    if let createdRel = Self.relativePath(of: created, in: workspaceRoot) {
+                                    if let createdRel = Self.relativePath(of: created, in: workspaceRoot),
+                                       let liveIndex = self.workspaceIndex {
                                         let starter = "# \(created.deletingPathExtension().lastPathComponent)\n\n"
-                                        self.workspaceIndex = workspaceIndex.overlayingMarkdownDraft(
+                                        self.workspaceIndex = liveIndex.overlayingMarkdownDraft(
                                             relativePath: createdRel,
                                             markdown: starter
                                         )
                                     }
+                                    onWorkspaceMutated?()
                                     onSelectPath(created.path)
                                 }
                                 return nil
@@ -481,7 +503,7 @@ struct IPadLocalGraphPopover: View {
                             }
                         },
                         onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
-                            rewriteLink(
+                            await rewriteLink(
                                 sourceRelativePath: sourceRel,
                                 rawTarget: rawTarget,
                                 targetRelativePath: targetRel,

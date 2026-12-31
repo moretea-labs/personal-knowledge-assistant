@@ -1,6 +1,87 @@
 import LeafspanShared
 import SwiftUI
 
+/// Coordinates primary and secondary macOS editor sessions around out-of-band
+/// disk link repairs so dirty panes flush before rewriting and open unmodified
+/// panes reload immediately instead of overwriting repairs on autosave.
+@MainActor
+enum MacLinkRepairSessionCoordinator {
+    static func prepareForLinkRepair(
+        at url: URL,
+        expectedRoot: URL?,
+        model: NotesModel,
+        language: AppLanguage
+    ) async -> String? {
+        guard let expectedRoot,
+              LeafspanWorkspacePathUtilities.isSamePath(model.root, expectedRoot) else {
+            return language.localized(
+                en: "The workspace changed before the link could be repaired.",
+                zh: "工作区已切换，已取消修复该链接。",
+                ja: "リンクを修復する前にワークスペースが切り替わりました。"
+            )
+        }
+        let target = url.standardizedFileURL
+        if model.selected?.standardizedFileURL == target, model.isDirty {
+            let saved = await model.saveAsync()
+            if !saved || model.isDirty {
+                return model.message ?? FileTagEditorSessionCoordinator.saveRequiredMessage(for: language)
+            }
+        }
+        for session in model.secondarySessionRegistry.activeSessions() {
+            guard session.fileURL?.standardizedFileURL == target, session.isDirty else { continue }
+            switch await DocumentSessionPersistence.flush(session) {
+            case .saved, .unavailable:
+                if session.isDirty {
+                    return FileTagEditorSessionCoordinator.saveRequiredMessage(for: language)
+                }
+            case .failed(let message):
+                return message
+            }
+        }
+        guard LeafspanWorkspacePathUtilities.isSamePath(model.root, expectedRoot) else {
+            return language.localized(
+                en: "The workspace changed before the link could be repaired.",
+                zh: "工作区已切换，已取消修复该链接。",
+                ja: "リンクを修復する前にワークスペースが切り替わりました。"
+            )
+        }
+        return nil
+    }
+
+    static func syncAfterLinkRewrite(
+        at url: URL,
+        expectedRoot: URL,
+        model: NotesModel
+    ) async {
+        let target = url.standardizedFileURL
+        let stdRoot = expectedRoot.standardizedFileURL
+        guard LeafspanWorkspacePathUtilities.isSamePath(model.root, stdRoot) else { return }
+
+        LeafspanWorkspaceSearchCache.shared.invalidate(path: target.path)
+        model.reloadUnmodifiedNoteIfOpen(at: target, forceIfDirty: false)
+
+        for session in model.secondarySessionRegistry.activeSessions() {
+            guard session.fileURL?.standardizedFileURL == target, !session.isDirty else { continue }
+            if case .success(let reloaded) = await DocumentSessionPersistence.openSession(
+                at: target,
+                readingMode: session.readingMode
+            ),
+               LeafspanWorkspacePathUtilities.isSamePath(model.root, stdRoot),
+               session.fileURL?.standardizedFileURL == target,
+               !session.isDirty {
+                session.reset(
+                    to: target,
+                    content: reloaded.draft,
+                    textEncoding: reloaded.textEncoding,
+                    lineEnding: reloaded.lineEnding
+                )
+            }
+        }
+
+        NotificationCenter.default.post(name: .leafspanMacMarkdownDidSave, object: target)
+    }
+}
+
 /// Broken and ambiguous link diagnostics + inline repair controls for `LocalRelationshipGraphView`.
 struct MacLocalGraphLinkIssuesSection: View {
     @Environment(\.notesLanguage) private var language
@@ -14,13 +95,14 @@ struct MacLocalGraphLinkIssuesSection: View {
     let onOpenPath: (String) -> Void
     let onOpenLinkTarget: (String) -> Void
     let onCreateMissingNote: (_ sourceRelativePath: String, _ rawTarget: String, _ openCreated: Bool) -> String?
-    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) -> String?
+    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) async -> String?
     let onError: (String) -> Void
 
     @State private var showAllBrokenLinks = false
     @State private var showAllAmbiguousLinks = false
     @State private var relinkBrokenItem: LeafspanResolvedLink?
     @State private var relinkQuery = ""
+    @State private var isRepairing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -168,10 +250,15 @@ struct MacLocalGraphLinkIssuesSection: View {
             }
             ForEach(docs, id: \.relativePath) { doc in
                 Button {
-                    if let error = onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
-                        onError(error)
-                    } else {
-                        relinkBrokenItem = nil
+                    guard !isRepairing else { return }
+                    isRepairing = true
+                    Task { @MainActor in
+                        defer { isRepairing = false }
+                        if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
+                            onError(error)
+                        } else {
+                            relinkBrokenItem = nil
+                        }
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -191,6 +278,7 @@ struct MacLocalGraphLinkIssuesSection: View {
                     .padding(.vertical, 2)
                     .contentShape(Rectangle())
                 }
+                .disabled(isRepairing)
                 .buttonStyle(.plain)
             }
         }
@@ -277,14 +365,20 @@ struct MacLocalGraphLinkIssuesSection: View {
             .accessibilityLabel(language.localized(en: "Open \"\(candidate)\"", zh: "打开「\(candidate)」", ja: "「\(candidate)」を開く"))
             Spacer(minLength: 4)
             Button {
-                if let error = onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
-                    onError(error)
+                guard !isRepairing else { return }
+                isRepairing = true
+                Task { @MainActor in
+                    defer { isRepairing = false }
+                    if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
+                        onError(error)
+                    }
                 }
             } label: {
                 Text(language.localized(en: "Use", zh: "采用", ja: "使用"))
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(theme.brandAccent)
             }
+            .disabled(isRepairing)
             .buttonStyle(.plain)
             .help(language.localized(
                 en: "Disambiguate link to \"\(candidate)\"",

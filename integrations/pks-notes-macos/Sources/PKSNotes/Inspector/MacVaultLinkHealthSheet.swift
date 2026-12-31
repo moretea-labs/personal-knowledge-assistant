@@ -24,7 +24,7 @@ struct MacVaultLinkHealthSheet: View {
     let theme: NotesTheme
     let onOpenPath: (String) -> Void
     let onCreateMissingNote: (_ sourceRelativePath: String, _ rawTarget: String) -> String?
-    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) -> String?
+    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) async -> String?
 
     @State private var selectedTab: Tab = .broken
     @State private var filterQuery = ""
@@ -32,6 +32,7 @@ struct MacVaultLinkHealthSheet: View {
     @State private var relinkSearchQuery = ""
     @State private var actionFeedback: String?
     @State private var actionIsError = false
+    @State private var isRepairing = false
 
     private var filteredBroken: [LeafspanResolvedLink] {
         let q = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -326,18 +327,24 @@ struct MacVaultLinkHealthSheet: View {
                         .truncationMode(.middle)
                     Spacer()
                     Button(language.localized(en: "Use", zh: "采用此路径", ja: "このパスを使用")) {
-                        if let error = onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
-                            actionFeedback = error
-                            actionIsError = true
-                        } else {
-                            actionFeedback = language.localized(
-                                en: "Updated link to \"\(candidate)\"",
-                                zh: "已将链接指向「\(candidate)」",
-                                ja: "リンク先を「\(candidate)」に更新しました"
-                            )
-                            actionIsError = false
+                        guard !isRepairing else { return }
+                        isRepairing = true
+                        Task { @MainActor in
+                            defer { isRepairing = false }
+                            if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
+                                actionFeedback = error
+                                actionIsError = true
+                            } else {
+                                actionFeedback = language.localized(
+                                    en: "Updated link to \"\(candidate)\"",
+                                    zh: "已将链接指向「\(candidate)」",
+                                    ja: "リンク先を「\(candidate)」に更新しました"
+                                )
+                                actionIsError = false
+                            }
                         }
                     }
+                    .disabled(isRepairing)
                     .controlSize(.small)
                     Button(language.localized(en: "Open", zh: "打开", ja: "開く")) {
                         onOpenPath(root.standardizedFileURL.appendingPathComponent(candidate).path)
@@ -403,17 +410,22 @@ struct MacVaultLinkHealthSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(relinkCandidates, id: \.relativePath) { doc in
                         Button {
-                            if let error = onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
-                                actionFeedback = error
-                                actionIsError = true
-                            } else {
-                                actionFeedback = language.localized(
-                                    en: "Relinked \"\(item.link.rawTarget)\" → \"\(doc.title)\"",
-                                    zh: "已将「\(item.link.rawTarget)」重新链接至「\(doc.title)」",
-                                    ja: "「\(item.link.rawTarget)」を「\(doc.title)」に再リンクしました"
-                                )
-                                actionIsError = false
-                                relinkTarget = nil
+                            guard !isRepairing else { return }
+                            isRepairing = true
+                            Task { @MainActor in
+                                defer { isRepairing = false }
+                                if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
+                                    actionFeedback = error
+                                    actionIsError = true
+                                } else {
+                                    actionFeedback = language.localized(
+                                        en: "Relinked \"\(item.link.rawTarget)\" → \"\(doc.title)\"",
+                                        zh: "已将「\(item.link.rawTarget)」重新链接至「\(doc.title)」",
+                                        ja: "「\(item.link.rawTarget)」を「\(doc.title)」に再リンクしました"
+                                    )
+                                    actionIsError = false
+                                    relinkTarget = nil
+                                }
                             }
                         } label: {
                             HStack(spacing: 6) {
@@ -434,6 +446,7 @@ struct MacVaultLinkHealthSheet: View {
                             .padding(.vertical, 4)
                             .contentShape(Rectangle())
                         }
+                        .disabled(isRepairing)
                         .buttonStyle(.plain)
                     }
                 }

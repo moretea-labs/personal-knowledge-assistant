@@ -1,6 +1,79 @@
 import LeafspanShared
 import SwiftUI
 
+/// Coordinates out-of-band disk link repairs on iPadOS so dirty companion
+/// panes flush before rewriting, writes serialize through
+/// `IPadMarkdownSaveCoordinator`, memory/search caches invalidate, and any open
+/// editors/split panes reload immediately via `.leafspanDocumentDidRestore`.
+@MainActor
+enum IPadLinkRepairCoordinator {
+    static func rewriteLinkInFile(
+        sourceURL: URL,
+        targetURL: URL,
+        workspaceRoot: URL,
+        rawTarget: String,
+        targetRelativePath: String,
+        index: LeafspanWorkspaceIndex?,
+        preferFolderQualified: Bool,
+        currentWorkspaceRoot: @escaping @MainActor () -> URL?,
+        isAppLocked: @escaping @MainActor () -> Bool,
+        isNoteProtected: @escaping @MainActor (URL) -> Bool,
+        flushPendingEdits: @MainActor (URL) async -> Void = { url in
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(forURL: url, kind: .markdown)
+        },
+        serializedMutate: @MainActor (
+            URL,
+            @escaping @MainActor () -> Bool,
+            @escaping @Sendable (URL) throws -> LeafspanLinkRewriteResult?
+        ) async throws -> LeafspanLinkRewriteResult? = { url, shouldExecute, operation in
+            try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
+                at: url,
+                shouldExecute: shouldExecute,
+                operation: operation
+            )
+        },
+        postDidRestore: @MainActor (URL) -> Void = { url in
+            NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: url)
+        }
+    ) async throws -> LeafspanLinkRewriteResult? {
+        let stdSource = sourceURL.standardizedFileURL
+        let stdTarget = targetURL.standardizedFileURL
+        let expectedRoot = workspaceRoot.standardizedFileURL
+        let isAllowed: @MainActor () -> Bool = {
+            !Task.isCancelled
+                && LeafspanWorkspacePathUtilities.isSamePath(currentWorkspaceRoot(), expectedRoot)
+                && !isAppLocked()
+                && !isNoteProtected(stdSource)
+                && !isNoteProtected(stdTarget)
+        }
+        guard isAllowed() else { return nil }
+
+        await flushPendingEdits(stdSource)
+        guard isAllowed() else { return nil }
+
+        let rewritten: LeafspanLinkRewriteResult?
+        do {
+            rewritten = try await serializedMutate(stdSource, isAllowed) { fileURL in
+                try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+                    at: fileURL,
+                    workspaceRoot: expectedRoot,
+                    matchingRawTarget: rawTarget,
+                    toRelativePath: targetRelativePath,
+                    index: index,
+                    preferFolderQualified: preferFolderQualified
+                )
+            }
+        } catch is CancellationError {
+            return nil
+        }
+
+        if rewritten != nil, isAllowed() {
+            postDidRestore(stdSource)
+        }
+        return rewritten
+    }
+}
+
 struct IPadLocalGraphCanvasView: View {
     let graph: LeafspanDocumentLinkGraph
     let accentColor: Color
@@ -109,8 +182,9 @@ struct IPadLocalGraphBrokenLinksSection: View {
     @Binding var relinkBrokenItem: LeafspanResolvedLink?
     @Binding var relinkQuery: String
     let onSelectPath: (String) -> Void
+    var onNoteCreated: (() -> Void)? = nil
     let onError: (String) -> Void
-    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) -> String?
+    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) async -> String?
 
     var body: some View {
         let visible = showAllBrokenLinks ? broken : Array(broken.prefix(5))
@@ -133,7 +207,7 @@ struct IPadLocalGraphBrokenLinksSection: View {
                     relinkQuery: $relinkQuery,
                     onDismiss: { relinkBrokenItem = nil },
                     onSelectTarget: { doc in
-                        if let error = onRewriteLink(
+                        if let error = await onRewriteLink(
                             relinkItem.sourceRelativePath,
                             relinkItem.link.rawTarget,
                             doc.relativePath,
@@ -209,6 +283,7 @@ struct IPadLocalGraphBrokenLinksSection: View {
                             workspaceRoot: workspaceRoot,
                             appLock: appLock
                         ) {
+                            onNoteCreated?()
                             onSelectPath(created.path)
                         }
                     } catch {
@@ -247,7 +322,8 @@ struct IPadLocalGraphRelinkPicker: View {
     let accentColor: Color
     @Binding var relinkQuery: String
     let onDismiss: () -> Void
-    let onSelectTarget: (LeafspanIndexedDocument) -> Void
+    let onSelectTarget: (LeafspanIndexedDocument) async -> Void
+    @State private var isRepairing = false
 
     private var candidateDocuments: [LeafspanIndexedDocument] {
         let q = relinkQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -289,7 +365,12 @@ struct IPadLocalGraphRelinkPicker: View {
             }
             ForEach(candidateDocuments, id: \.relativePath) { doc in
                 Button {
-                    onSelectTarget(doc)
+                    guard !isRepairing else { return }
+                    isRepairing = true
+                    Task { @MainActor in
+                        defer { isRepairing = false }
+                        await onSelectTarget(doc)
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: doc.kind == .leafnote ? "scribble.variable" : "doc.text")
@@ -309,6 +390,7 @@ struct IPadLocalGraphRelinkPicker: View {
                     .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
                     .contentShape(Rectangle())
                 }
+                .disabled(isRepairing)
                 .buttonStyle(.plain)
             }
         }
@@ -324,7 +406,8 @@ struct IPadLocalGraphAmbiguousLinksSection: View {
     @Binding var showAllAmbiguousLinks: Bool
     let onSelectPath: (String) -> Void
     let onError: (String) -> Void
-    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) -> String?
+    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) async -> String?
+    @State private var isRepairing = false
 
     var body: some View {
         let visible = showAllAmbiguousLinks ? ambiguous : Array(ambiguous.prefix(5))
@@ -401,13 +484,18 @@ struct IPadLocalGraphAmbiguousLinksSection: View {
                         .accessibilityIdentifier("leafspan.localGraph.ambiguous.\(item.link.rawTarget).\(candidate)")
 
                         Button {
-                            if let error = onRewriteLink(
-                                item.sourceRelativePath,
-                                item.link.rawTarget,
-                                candidate,
-                                true
-                            ) {
-                                onError(error)
+                            guard !isRepairing else { return }
+                            isRepairing = true
+                            Task { @MainActor in
+                                defer { isRepairing = false }
+                                if let error = await onRewriteLink(
+                                    item.sourceRelativePath,
+                                    item.link.rawTarget,
+                                    candidate,
+                                    true
+                                ) {
+                                    onError(error)
+                                }
                             }
                         } label: {
                             Text(String(localized: "Use"))
@@ -420,6 +508,7 @@ struct IPadLocalGraphAmbiguousLinksSection: View {
                                 )
                                 .contentShape(Rectangle())
                         }
+                        .disabled(isRepairing)
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("leafspan.localGraph.disambiguate.\(candidate)")
                     }

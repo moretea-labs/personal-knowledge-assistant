@@ -23,6 +23,9 @@ struct LocalRelationshipGraphView: View {
     var centerMarkdown: String? = nil
     var onBeginLinkRepair: ((String) -> Void)? = nil
     var onApplyActiveDraftEdit: ((String) -> Void)? = nil
+    var onPrepareDiskLinkRepair: ((_ targetURL: URL, _ expectedRoot: URL) async -> String?)? = nil
+    var onSyncAfterDiskLinkRepair: ((_ targetURL: URL, _ expectedRoot: URL) async -> Void)? = nil
+    var onWorkspaceMutated: (() -> Void)? = nil
 
     @State private var workspaceIndex: LeafspanWorkspaceIndex?
     @State private var expandedPaths: Set<String> = []
@@ -113,10 +116,11 @@ struct LocalRelationshipGraphView: View {
         rawTarget: String,
         targetRelativePath: String,
         preferFolderQualified: Bool
-    ) -> String? {
+    ) async -> String? {
         guard let root else { return nil }
+        let capturedRoot = root.standardizedFileURL
         let normalizedSource = LeafspanWorkspaceIndex.normalizeRelativePath(sourceRelativePath)
-        let centerRel = centerURL.flatMap { LeafspanDocumentLinkGraphLayout.relativePath(of: $0, in: root) }
+        let centerRel = centerURL.flatMap { LeafspanDocumentLinkGraphLayout.relativePath(of: $0, in: capturedRoot) }
         if let centerRel,
            centerRel == normalizedSource,
            let centerMarkdown,
@@ -139,7 +143,7 @@ struct LocalRelationshipGraphView: View {
             if let existing = workspaceIndex, let centerURL {
                 workspaceIndex = LeafspanDocumentLinkGraphBuilder.overlayingMarkdownDraft(
                     into: existing,
-                    workspaceRoot: root,
+                    workspaceRoot: capturedRoot,
                     fileURL: centerURL,
                     markdown: rewritten.markdown
                 )
@@ -148,14 +152,27 @@ struct LocalRelationshipGraphView: View {
             return nil
         }
 
-        let sourceURL = root.standardizedFileURL.appendingPathComponent(normalizedSource)
+        let sourceURL = capturedRoot.appendingPathComponent(normalizedSource)
+        if let onPrepareDiskLinkRepair,
+           let error = await onPrepareDiskLinkRepair(sourceURL, capturedRoot) {
+            return error
+        }
+        guard let currentRoot = self.root,
+              LeafspanWorkspacePathUtilities.isSamePath(currentRoot, capturedRoot) else {
+            return language.localized(
+                en: "The workspace changed before the link could be repaired.",
+                zh: "工作区已切换，已取消修复该链接。",
+                ja: "リンクを修復する前にワークスペースが切り替わりました。"
+            )
+        }
+        let currentIndex = workspaceIndex
         do {
             guard let rewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
                 at: sourceURL,
-                workspaceRoot: root,
+                workspaceRoot: capturedRoot,
                 matchingRawTarget: rawTarget,
                 toRelativePath: targetRelativePath,
-                index: workspaceIndex,
+                index: currentIndex,
                 preferFolderQualified: preferFolderQualified
             ) else {
                 return language.localized(
@@ -164,8 +181,11 @@ struct LocalRelationshipGraphView: View {
                     ja: "\(normalizedSource) 内にリンク「\(rawTarget)」が見つかりませんでした。"
                 )
             }
-            if let existing = workspaceIndex {
-                workspaceIndex = existing.overlayingMarkdownDraft(
+            if let onSyncAfterDiskLinkRepair {
+                await onSyncAfterDiskLinkRepair(sourceURL, capturedRoot)
+            }
+            if let existing = self.workspaceIndex {
+                self.workspaceIndex = existing.overlayingMarkdownDraft(
                     relativePath: normalizedSource,
                     markdown: rewritten.markdown
                 )
@@ -196,6 +216,7 @@ struct LocalRelationshipGraphView: View {
                 let starter = "# \(created.deletingPathExtension().lastPathComponent)\n\n"
                 workspaceIndex = existing.overlayingMarkdownDraft(relativePath: createdRel, markdown: starter)
             }
+            onWorkspaceMutated?()
             if openCreated {
                 onOpenPath(created.path)
             }
@@ -260,7 +281,7 @@ struct LocalRelationshipGraphView: View {
                         onOpenPath: onOpenPath,
                         onOpenLinkTarget: onOpenLinkTarget,
                         onCreateMissingNote: { src, raw, open in createMissingNote(sourceRelativePath: src, rawTarget: raw, openCreated: open) },
-                        onRewriteLink: { src, raw, target, prefer in rewriteLink(sourceRelativePath: src, rawTarget: raw, targetRelativePath: target, preferFolderQualified: prefer) },
+                        onRewriteLink: { src, raw, target, prefer in await rewriteLink(sourceRelativePath: src, rawTarget: raw, targetRelativePath: target, preferFolderQualified: prefer) },
                         onError: { brokenLinkCreationError = $0 }
                     )
                 }
@@ -328,7 +349,7 @@ struct LocalRelationshipGraphView: View {
                         createMissingNote(sourceRelativePath: sourceRel, rawTarget: rawTarget, openCreated: false)
                     },
                     onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
-                        rewriteLink(
+                        await rewriteLink(
                             sourceRelativePath: sourceRel,
                             rawTarget: rawTarget,
                             targetRelativePath: targetRel,

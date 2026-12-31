@@ -203,6 +203,14 @@ struct InspectorPanelView: View {
     }
 
 
+    private var inspectedSecondarySession: DocumentSession? {
+        guard inspectedPane == .secondary,
+              let url = inspectedDocumentURL?.standardizedFileURL else { return nil }
+        return model.secondarySessionRegistry.activeSessions().first {
+            $0.fileURL?.standardizedFileURL == url
+        }
+    }
+
     private var relationshipsPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             if inspectedIsEmptyPicker {
@@ -223,6 +231,7 @@ struct InspectorPanelView: View {
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
 
+                    let activeSecondary = inspectedSecondarySession
                     LocalRelationshipGraphView(
                         centerURL: LocalRelationshipGraphView.resolvedCenterURL(inspectedDocumentURL: inspectedDocumentURL, inspectedPDFURL: inspectedPDFURL, selectedURL: model.selected),
                         centerTitle: inspectedDocumentTitle ?? model.title,
@@ -232,9 +241,34 @@ struct InspectorPanelView: View {
                         theme: theme,
                         onOpenPath: { model.openFile(URL(fileURLWithPath: $0)) },
                         onOpenLinkTarget: { target in _ = model.openKnowledgeLink(target, onUnresolved: { onBeginLinkRepair(target) }) },
-                        centerMarkdown: (inspectedIsMarkdown && inspectedPane == .primary) ? model.draft : nil,
+                        centerMarkdown: inspectedIsMarkdown ? (inspectedPane == .primary ? model.draft : activeSecondary?.draft) : nil,
                         onBeginLinkRepair: { onBeginLinkRepair($0) },
-                        onApplyActiveDraftEdit: (inspectedIsMarkdown && inspectedPane == .primary) ? { model.draft = $0 } : nil
+                        onApplyActiveDraftEdit: inspectedIsMarkdown ? (
+                            inspectedPane == .primary
+                                ? { model.draft = $0 }
+                                : activeSecondary.map { session in
+                                    { newDraft in
+                                        session.updateDraft(newDraft)
+                                        Task { @MainActor in _ = await DocumentSessionPersistence.flush(session) }
+                                    }
+                                }
+                        ) : nil,
+                        onPrepareDiskLinkRepair: { targetURL, expectedRoot in
+                            await MacLinkRepairSessionCoordinator.prepareForLinkRepair(
+                                at: targetURL,
+                                expectedRoot: expectedRoot,
+                                model: model,
+                                language: language
+                            )
+                        },
+                        onSyncAfterDiskLinkRepair: { targetURL, expectedRoot in
+                            await MacLinkRepairSessionCoordinator.syncAfterLinkRewrite(
+                                at: targetURL,
+                                expectedRoot: expectedRoot,
+                                model: model
+                            )
+                        },
+                        onWorkspaceMutated: { model.refresh() }
                     )
 
                 if inspectedIsMarkdown {

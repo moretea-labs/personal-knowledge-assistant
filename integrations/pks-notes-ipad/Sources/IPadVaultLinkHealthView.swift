@@ -19,12 +19,13 @@ struct IPadVaultLinkHealthView: View {
     let accentColor: Color
     let onSelectPath: (String) -> Void
     let onCreateMissingNote: (_ sourceRelativePath: String, _ rawTarget: String) -> String?
-    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) -> String?
+    let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) async -> String?
 
     @State private var selectedTab: Tab = .broken
     @State private var relinkTarget: LeafspanResolvedLink?
     @State private var relinkQuery = ""
     @State private var errorMessage: String?
+    @State private var isRepairing = false
 
     private var relinkCandidates: [LeafspanIndexedDocument] {
         let q = relinkQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,10 +126,15 @@ struct IPadVaultLinkHealthView: View {
                 .autocorrectionDisabled()
             ForEach(relinkCandidates, id: \.relativePath) { doc in
                 Button {
-                    if let err = onRewriteLink(targetItem.sourceRelativePath, targetItem.link.rawTarget, doc.relativePath, false) {
-                        errorMessage = err
-                    } else {
-                        relinkTarget = nil
+                    guard !isRepairing else { return }
+                    isRepairing = true
+                    Task { @MainActor in
+                        defer { isRepairing = false }
+                        if let err = await onRewriteLink(targetItem.sourceRelativePath, targetItem.link.rawTarget, doc.relativePath, false) {
+                            errorMessage = err
+                        } else {
+                            relinkTarget = nil
+                        }
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -149,6 +155,7 @@ struct IPadVaultLinkHealthView: View {
                     .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
                     .contentShape(Rectangle())
                 }
+                .disabled(isRepairing)
                 .buttonStyle(.plain)
             }
         }
@@ -279,8 +286,13 @@ struct IPadVaultLinkHealthView: View {
                                 Spacer()
                             }
                             Button {
-                                if let err = onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
-                                    errorMessage = err
+                                guard !isRepairing else { return }
+                                isRepairing = true
+                                Task { @MainActor in
+                                    defer { isRepairing = false }
+                                    if let err = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
+                                        errorMessage = err
+                                    }
                                 }
                             } label: {
                                 Text(String(localized: "Use"))
@@ -293,6 +305,7 @@ struct IPadVaultLinkHealthView: View {
                                     )
                                     .contentShape(Rectangle())
                             }
+                            .disabled(isRepairing)
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("leafspan.linkHealth.disambiguate.\(candidate)")
                         }

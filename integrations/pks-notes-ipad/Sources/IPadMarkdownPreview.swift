@@ -608,7 +608,8 @@ struct MarkdownFilePreview: View {
             accentColor: appearance.theme.accent,
             onSelectPath: { requestLocalGraphFollowUp(.selectGraphDocument(path: $0)) },
             onOpenSideBySide: { requestLocalGraphFollowUp(.openGraphSideBySide(path: $0)) },
-            onCommitDraftEdit: { before, after in commitProgrammaticDraftEdit(before: before, after: after) }
+            onCommitDraftEdit: { before, after in commitProgrammaticDraftEdit(before: before, after: after) },
+            onWorkspaceMutated: { workspace.refresh() }
         )
         .environmentObject(appLock)
     }

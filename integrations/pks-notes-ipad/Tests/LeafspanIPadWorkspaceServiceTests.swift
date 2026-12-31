@@ -1026,4 +1026,99 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertTrue(restoredURLs.isEmpty)
         XCTAssertTrue(try String(contentsOf: openNoteURL, encoding: .utf8).contains("studio/ios"))
     }
+
+    @MainActor
+    func testIPadLinkRepairCoordinatorFlushesDirtyBufferInvalidatesMemoryCacheAndEmitsRestore() async throws {
+        let fm = FileManager.default
+        let rootA = fm.temporaryDirectory.appendingPathComponent("leafspan-ipad-link-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory.appendingPathComponent("leafspan-ipad-link-b-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        let sourceURL = rootA.appendingPathComponent("Source.md").standardizedFileURL
+        let targetURL = rootA.appendingPathComponent("Target.md").standardizedFileURL
+        try "Initial [[OldTarget]]\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        try "# Target\n".write(to: targetURL, atomically: true, encoding: .utf8)
+
+        let staleState = LeafspanMarkdownDocumentState(
+            fileURL: sourceURL,
+            draft: "Stale [[OldTarget]]\n",
+            baseline: "Stale [[OldTarget]]\n"
+        )
+        IPadMarkdownMemoryCache.shared.store(staleState, for: sourceURL)
+        XCTAssertNotNil(IPadMarkdownMemoryCache.shared.cachedFast(for: sourceURL))
+
+        var activeRoot: URL? = rootA
+        var appLocked = false
+        var protectedPaths: Set<String> = []
+        var restoredURLs: [URL] = []
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootA)
+
+        let rewritten = try await IPadLinkRepairCoordinator.rewriteLinkInFile(
+            sourceURL: sourceURL,
+            targetURL: targetURL,
+            workspaceRoot: rootA,
+            rawTarget: "OldTarget",
+            targetRelativePath: "Target.md",
+            index: index,
+            preferFolderQualified: false,
+            currentWorkspaceRoot: { activeRoot },
+            isAppLocked: { appLocked },
+            isNoteProtected: { protectedPaths.contains($0.standardizedFileURL.path) },
+            flushPendingEdits: { url in
+                try? "Flushed [[OldTarget]]\n".write(to: url, atomically: true, encoding: .utf8)
+            },
+            postDidRestore: { restoredURLs.append($0) }
+        )
+
+        XCTAssertEqual(rewritten?.markdown, "Flushed [[Target]]\n")
+        XCTAssertEqual(try String(contentsOf: sourceURL, encoding: .utf8), "Flushed [[Target]]\n")
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: sourceURL))
+        XCTAssertEqual(restoredURLs, [sourceURL])
+
+        // Workspace switch during flush must abort without rewriting disk or emitting restore.
+        restoredURLs.removeAll()
+        try "BeforeAbort [[OldTarget]]\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        let abortedWorkspace = try await IPadLinkRepairCoordinator.rewriteLinkInFile(
+            sourceURL: sourceURL,
+            targetURL: targetURL,
+            workspaceRoot: rootA,
+            rawTarget: "OldTarget",
+            targetRelativePath: "Target.md",
+            index: index,
+            preferFolderQualified: false,
+            currentWorkspaceRoot: { activeRoot },
+            isAppLocked: { appLocked },
+            isNoteProtected: { protectedPaths.contains($0.standardizedFileURL.path) },
+            flushPendingEdits: { _ in activeRoot = rootB },
+            postDidRestore: { restoredURLs.append($0) }
+        )
+        XCTAssertNil(abortedWorkspace)
+        XCTAssertTrue(restoredURLs.isEmpty)
+        XCTAssertEqual(try String(contentsOf: sourceURL, encoding: .utf8), "BeforeAbort [[OldTarget]]\n")
+
+        // AppLock activation during flush must abort without rewriting disk or emitting restore.
+        activeRoot = rootA
+        let abortedLock = try await IPadLinkRepairCoordinator.rewriteLinkInFile(
+            sourceURL: sourceURL,
+            targetURL: targetURL,
+            workspaceRoot: rootA,
+            rawTarget: "OldTarget",
+            targetRelativePath: "Target.md",
+            index: index,
+            preferFolderQualified: false,
+            currentWorkspaceRoot: { activeRoot },
+            isAppLocked: { appLocked },
+            isNoteProtected: { protectedPaths.contains($0.standardizedFileURL.path) },
+            flushPendingEdits: { _ in appLocked = true },
+            postDidRestore: { restoredURLs.append($0) }
+        )
+        XCTAssertNil(abortedLock)
+        XCTAssertTrue(restoredURLs.isEmpty)
+        XCTAssertEqual(try String(contentsOf: sourceURL, encoding: .utf8), "BeforeAbort [[OldTarget]]\n")
+    }
 }
