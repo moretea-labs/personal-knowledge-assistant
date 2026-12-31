@@ -155,7 +155,7 @@ struct IPadSettingsView: View {
             .navigationTitle(String(localized: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .sensoryFeedback(.selection, trigger: appearance.colorSchemePreference)
-            .sensoryFeedback(.selection, trigger: appearance.themePreset)
+            .sensoryFeedback(.selection, trigger: appearance.themeSelection)
             .sensoryFeedback(.selection, trigger: editorEngineModeRaw)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -380,10 +380,17 @@ struct IPadSettingsView: View {
 
             Picker(
                 String(localized: "Reading Theme"),
-                selection: Binding(get: { appearance.themePreset }, set: { appearance.selectPreset($0) })
+                selection: Binding(get: { appearance.themeSelection }, set: { appearance.themeSelection = $0 })
             ) {
                 ForEach(IPadThemePreset.allCases) { preset in
-                    Text(preset.displayName).tag(preset)
+                    Text(preset.displayName).tag(IPadThemeSelection.preset(preset))
+                }
+                let communityThemes = appearance.pickerCommunityThemes
+                if !communityThemes.isEmpty {
+                    Divider()
+                    ForEach(communityThemes) { community in
+                        Text(community.name).tag(IPadThemeSelection.community(community.id))
+                    }
                 }
             }
             .accessibilityIdentifier("leafspan.settings.readingTheme")

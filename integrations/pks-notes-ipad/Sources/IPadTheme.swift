@@ -447,6 +447,11 @@ enum IPadColorSchemePreference: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
+enum IPadThemeSelection: Hashable {
+    case preset(IPadThemePreset)
+    case community(String)
+}
+
 @MainActor
 final class IPadAppearanceStore: ObservableObject {
     @AppStorage("leafspan.ipad.themePreset") private var storedTheme = IPadThemePreset.leafspan.rawValue {
@@ -466,15 +471,27 @@ final class IPadAppearanceStore: ObservableObject {
     }
 
     @Published private(set) var installedCommunityThemes: [LeafspanCommunityTheme] = []
-    private let communityStore = LeafspanCommunityThemeStore.applicationDefault
+    private let communityStore: LeafspanCommunityThemeStore
 
-    init() {
-        let store = communityStore
-        Task { @MainActor [weak self] in
-            let loaded = await Task.detached(priority: .utility) {
-                store.installed()
-            }.value
-            self?.installedCommunityThemes = loaded
+    init(
+        userDefaults: UserDefaults = .standard,
+        communityStore: LeafspanCommunityThemeStore = .applicationDefault,
+        loadInstalledAsync: Bool = true
+    ) {
+        self.communityStore = communityStore
+        _storedTheme = AppStorage(wrappedValue: IPadThemePreset.leafspan.rawValue, "leafspan.ipad.themePreset", store: userDefaults)
+        _storedCommunityThemeID = AppStorage(wrappedValue: "", "leafspan.ipad.communityThemeID", store: userDefaults)
+        _storedColorScheme = AppStorage(wrappedValue: IPadColorSchemePreference.system.rawValue, "leafspan.ipad.colorSchemePreference", store: userDefaults)
+        _storedFontStyle = AppStorage(wrappedValue: IPadReadingFontStyle.sans.rawValue, "leafspan.ipad.fontStyle", store: userDefaults)
+        _storedReadingScale = AppStorage(wrappedValue: IPadReadingScale.comfortable.rawValue, "leafspan.ipad.readingScale", store: userDefaults)
+
+        if loadInstalledAsync {
+            Task { @MainActor [weak self] in
+                let loaded = await Task.detached(priority: .utility) {
+                    communityStore.installed()
+                }.value
+                self?.installedCommunityThemes = loaded
+            }
         }
     }
 
@@ -497,6 +514,37 @@ final class IPadAppearanceStore: ObservableObject {
         guard !storedCommunityThemeID.isEmpty else { return nil }
         return installedCommunityThemes.first(where: { $0.id == storedCommunityThemeID })
             ?? communityStore.load(id: storedCommunityThemeID)
+    }
+
+    var themeSelection: IPadThemeSelection {
+        get {
+            if let community = activeCommunityTheme {
+                return .community(community.id)
+            }
+            return .preset(themePreset)
+        }
+        set {
+            switch newValue {
+            case .preset(let preset):
+                selectPreset(preset)
+            case .community(let id):
+                if let match = installedCommunityThemes.first(where: { $0.id == id })
+                    ?? communityStore.load(id: id) {
+                    selectCommunityTheme(match)
+                }
+            }
+        }
+    }
+
+    /// Installed community themes plus the currently active community theme (even before async reload completes)
+    /// so SwiftUI Pickers always have a matching tag for `themeSelection`.
+    var pickerCommunityThemes: [LeafspanCommunityTheme] {
+        var items = installedCommunityThemes
+        if let active = activeCommunityTheme,
+           !items.contains(where: { $0.id == active.id }) {
+            items.append(active)
+        }
+        return items
     }
 
     var theme: IPadActiveTheme {

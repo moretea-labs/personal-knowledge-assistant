@@ -147,6 +147,100 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testAppearanceStoreThemeSelectionSupportsCommunityRevertToSamePresetAndDeletion() throws {
+        let suiteName = "leafspan.test.appearance.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-theme-store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let communityStore = LeafspanCommunityThemeStore(directoryURL: tempDir)
+        let appearance = IPadAppearanceStore(
+            userDefaults: defaults,
+            communityStore: communityStore,
+            loadInstalledAsync: false
+        )
+
+        XCTAssertEqual(appearance.themeSelection, .preset(.leafspan))
+
+        let starter = LeafspanCommunityTheme.starterTemplate()
+        let customTheme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "custom-settings-revert",
+            name: "Custom Revert Test",
+            colors: starter.colors,
+            chrome: starter.chrome,
+            syntax: nil,
+            typography: starter.typography,
+            blocks: starter.blocks
+        )
+        let tempFile = tempDir.appendingPathComponent("\(customTheme.id).\(LeafspanCommunityTheme.fileExtension)")
+        try communityStore.export(customTheme, to: tempFile)
+
+        let imported = try appearance.importCommunityTheme(from: tempFile)
+        XCTAssertEqual(appearance.themeSelection, .community(imported.id))
+        XCTAssertEqual(appearance.activeCommunityTheme?.id, imported.id)
+        XCTAssertTrue(appearance.pickerCommunityThemes.contains(where: { $0.id == imported.id }))
+
+        // Selecting the underlying default preset (.leafspan) via themeSelection must clear community override.
+        appearance.themeSelection = .preset(.leafspan)
+        XCTAssertEqual(appearance.themeSelection, .preset(.leafspan))
+        XCTAssertNil(appearance.activeCommunityTheme)
+        XCTAssertEqual(appearance.theme.preset, .leafspan)
+
+        // Switching back to the community theme via themeSelection works, and deleting it falls back to preset.
+        appearance.themeSelection = .community(imported.id)
+        XCTAssertEqual(appearance.themeSelection, .community(imported.id))
+        try appearance.deleteCommunityTheme(id: imported.id)
+        XCTAssertEqual(appearance.themeSelection, .preset(.leafspan))
+        XCTAssertNil(appearance.activeCommunityTheme)
+    }
+
+    @MainActor
+    func testPickerCommunityThemesIncludesActiveCommunityThemeBeforeAsyncLoadCompletes() throws {
+        let suiteName = "leafspan.test.appearance.preload.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-theme-preload-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let communityStore = LeafspanCommunityThemeStore(directoryURL: tempDir)
+        let starter = LeafspanCommunityTheme.starterTemplate()
+        let customTheme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "preloaded-community",
+            name: "Preloaded Community",
+            colors: starter.colors,
+            chrome: starter.chrome,
+            syntax: nil,
+            typography: starter.typography,
+            blocks: starter.blocks
+        )
+        let tempFile = tempDir.appendingPathComponent("\(customTheme.id).\(LeafspanCommunityTheme.fileExtension)")
+        try communityStore.export(customTheme, to: tempFile)
+        _ = try communityStore.importFile(tempFile)
+        defaults.set(customTheme.id, forKey: "leafspan.ipad.communityThemeID")
+
+        // Simulate store creation before async `installed()` finishes loading `installedCommunityThemes`.
+        let appearance = IPadAppearanceStore(
+            userDefaults: defaults,
+            communityStore: communityStore,
+            loadInstalledAsync: false
+        )
+        XCTAssertTrue(appearance.installedCommunityThemes.isEmpty)
+        XCTAssertEqual(appearance.themeSelection, .community(customTheme.id))
+        XCTAssertEqual(appearance.pickerCommunityThemes.map(\.id), [customTheme.id])
+    }
+
     private func assertResolvedColorPair(
         _ color: Color,
         lightHex: String,
