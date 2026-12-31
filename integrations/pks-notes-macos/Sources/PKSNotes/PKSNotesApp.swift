@@ -1565,8 +1565,8 @@ struct NotesWindow: View {
                 }
             }
             // Keep the title slot flexible up to 220pt so long filenames truncate
-            // cleanly inside .navigation so the parent breadcrumb, title, and hover copy buttons never collapse or overlap.
-            .frame(minWidth: 0, maxWidth: 360, alignment: .leading)
+            // cleanly inside .navigation and narrow windows (920-960pt) keep core actions and copy buttons inside bounds.
+            .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
         }
         .accessibilityHidden(!hasActiveDocumentTitle)
     }
