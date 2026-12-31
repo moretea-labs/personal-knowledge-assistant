@@ -6,13 +6,27 @@ import UIKit
 enum IPadEditorialInlineFormatter {
     private static let inlineSyntaxChars = CharacterSet(charactersIn: "*_`[~\\<")
 
+    static func resolvedInlineCodeFont(
+        codeFontName: String?,
+        size: CGFloat,
+        weight: Font.Weight = .regular
+    ) -> Font {
+        if let codeFontName, !codeFontName.isEmpty {
+            return .custom(codeFontName, size: size).weight(weight)
+        }
+        return .system(size: size, weight: weight, design: .monospaced)
+    }
+
     static func buildInlineAttributed(
         _ source: String,
         accentColor: Color? = nil,
         linkColor: Color = Color(uiColor: .link),
         linkUnderlinePolicy: IPadLinkUnderlinePolicy = .subtle,
         inlineCodeColor: Color? = nil,
-        codeBackgroundColor: Color? = nil
+        codeBackgroundColor: Color? = nil,
+        codeFontName: String? = nil,
+        codeFontSize: CGFloat? = nil,
+        isHeading: Bool = false
     ) -> AttributedString {
         var base: AttributedString
         if let cached = IPadRenderMemoCache.inline(for: source) {
@@ -31,11 +45,14 @@ enum IPadEditorialInlineFormatter {
             IPadRenderMemoCache.storeInline(built, for: source)
             base = built
         }
-        if inlineCodeColor != nil || codeBackgroundColor != nil {
+        if inlineCodeColor != nil || codeBackgroundColor != nil || codeFontName != nil || codeFontSize != nil {
             applyInlineCodeStyles(
                 to: &base,
                 inlineCodeColor: inlineCodeColor,
-                codeBackgroundColor: codeBackgroundColor
+                codeBackgroundColor: codeBackgroundColor,
+                codeFontName: codeFontName,
+                codeFontSize: codeFontSize,
+                isHeading: isHeading
             )
         }
         if let accentColor {
@@ -52,13 +69,24 @@ enum IPadEditorialInlineFormatter {
     static func applyInlineCodeStyles(
         to attributed: inout AttributedString,
         inlineCodeColor: Color?,
-        codeBackgroundColor: Color?
+        codeBackgroundColor: Color?,
+        codeFontName: String? = nil,
+        codeFontSize: CGFloat? = nil,
+        isHeading: Bool = false
     ) {
         let codeRuns = attributed.runs.compactMap { run -> (Range<AttributedString.Index>, Bool)? in
             guard run.inlinePresentationIntent?.contains(.code) == true else { return nil }
             return (run.range, run.link != nil)
         }
+        let resolvedFontSize = codeFontSize ?? (codeFontName != nil ? 15 : nil)
         for (range, hasLink) in codeRuns {
+            if let resolvedFontSize {
+                attributed[range].font = resolvedInlineCodeFont(
+                    codeFontName: codeFontName,
+                    size: resolvedFontSize,
+                    weight: isHeading ? .semibold : .regular
+                )
+            }
             if !hasLink, let inlineCodeColor {
                 attributed[range].foregroundColor = inlineCodeColor
             }

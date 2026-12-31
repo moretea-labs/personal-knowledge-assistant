@@ -396,16 +396,13 @@ struct IPadEditorialMarkdownReader: View {
                         .frame(width: 3.5)
                         .padding(.vertical, 2)
                 }
-                let headingScale: CGFloat = switch level {
-                case 1: appearance.theme.heading1Scale
-                case 2: appearance.theme.heading2Scale
-                case 3: appearance.theme.heading3Scale
-                default: 1.0
-                }
-                let headingTracking = level <= 3
-                    ? appearance.theme.headingLetterSpacing * appearance.readingScale.bodyPointSize * headingScale
-                    : 0
-                Text(inlineAttributed(text))
+                let headingScale = Self.headingScale(for: level, theme: appearance.theme)
+                let headingTracking = Self.headingTracking(
+                    for: level,
+                    theme: appearance.theme,
+                    bodyPointSize: appearance.readingScale.bodyPointSize
+                )
+                Text(inlineAttributed(text, headingScale: headingScale, isHeading: true))
                     .font(appearance.headingFont(level: level))
                     .tracking(headingTracking)
                     .foregroundStyle(appearance.theme.headingColor)
@@ -434,6 +431,7 @@ struct IPadEditorialMarkdownReader: View {
 
             Text(inlineAttributed(text))
                 .font(appearance.theme.blockquoteItalic ? appearance.bodyFont().italic() : appearance.bodyFont())
+                .tracking(appearance.theme.bodyLetterSpacing * appearance.readingScale.bodyPointSize)
                 .foregroundStyle(appearance.theme.secondaryInk)
                 .lineSpacing(appearance.readingScale.lineSpacing)
                 .textSelection(.enabled)
@@ -487,6 +485,7 @@ struct IPadEditorialMarkdownReader: View {
 
             Text(inlineAttributed(text))
                 .font(appearance.bodyFont())
+                .tracking(appearance.theme.bodyLetterSpacing * appearance.readingScale.bodyPointSize)
                 .foregroundStyle(
                     taskChecked == true
                         ? appearance.theme.mutedInk
@@ -500,14 +499,47 @@ struct IPadEditorialMarkdownReader: View {
         .padding(.leading, CGFloat(min(indentLevel, 4)) * 20)
     }
 
-    private func inlineAttributed(_ source: String) -> AttributedString {
+    static func headingScale(for level: Int, theme: IPadActiveTheme) -> CGFloat {
+        switch level {
+        case 1: theme.heading1Scale
+        case 2: theme.heading2Scale
+        case 3: theme.heading3Scale
+        case 4: theme.heading4Scale
+        case 5: theme.heading5Scale
+        default: theme.heading6Scale
+        }
+    }
+
+    static func headingTracking(for level: Int, theme: IPadActiveTheme, bodyPointSize: CGFloat) -> CGFloat {
+        guard level <= 3 else { return 0 }
+        return theme.headingLetterSpacing * bodyPointSize * headingScale(for: level, theme: theme)
+    }
+
+    static func inlineCodeFontSize(bodyPointSize: CGFloat, headingScale: CGFloat? = nil) -> CGFloat {
+        if let headingScale {
+            return max(12, (bodyPointSize * headingScale).rounded() * 0.88)
+        }
+        return max(11, bodyPointSize * 0.9)
+    }
+
+    private func inlineAttributed(
+        _ source: String,
+        headingScale: CGFloat? = nil,
+        isHeading: Bool = false
+    ) -> AttributedString {
         Self.buildInlineAttributed(
             source,
             accentColor: appearance.theme.accent,
             linkColor: appearance.theme.linkColor,
             linkUnderlinePolicy: appearance.theme.linkUnderlinePolicy,
             inlineCodeColor: appearance.theme.inlineCodeColor,
-            codeBackgroundColor: appearance.theme.codeBackground
+            codeBackgroundColor: appearance.theme.codeBackground,
+            codeFontName: appearance.theme.codeFontName,
+            codeFontSize: Self.inlineCodeFontSize(
+                bodyPointSize: appearance.readingScale.bodyPointSize,
+                headingScale: headingScale
+            ),
+            isHeading: isHeading
         )
     }
 
@@ -517,7 +549,10 @@ struct IPadEditorialMarkdownReader: View {
         linkColor: Color = Color(uiColor: .link),
         linkUnderlinePolicy: IPadLinkUnderlinePolicy = .subtle,
         inlineCodeColor: Color? = nil,
-        codeBackgroundColor: Color? = nil
+        codeBackgroundColor: Color? = nil,
+        codeFontName: String? = nil,
+        codeFontSize: CGFloat? = nil,
+        isHeading: Bool = false
     ) -> AttributedString {
         IPadEditorialInlineFormatter.buildInlineAttributed(
             source,
@@ -525,7 +560,10 @@ struct IPadEditorialMarkdownReader: View {
             linkColor: linkColor,
             linkUnderlinePolicy: linkUnderlinePolicy,
             inlineCodeColor: inlineCodeColor,
-            codeBackgroundColor: codeBackgroundColor
+            codeBackgroundColor: codeBackgroundColor,
+            codeFontName: codeFontName,
+            codeFontSize: codeFontSize,
+            isHeading: isHeading
         )
     }
 }

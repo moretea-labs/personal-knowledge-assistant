@@ -84,24 +84,31 @@ struct IPadMarkdownTableCard: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
-    private func inlineCell(_ source: String) -> AttributedString {
+    private func inlineCell(_ source: String, isHeader: Bool) -> AttributedString {
         IPadEditorialMarkdownReader.buildInlineAttributed(
             source,
             accentColor: appearance.theme.accent,
             linkColor: appearance.theme.linkColor,
             linkUnderlinePolicy: appearance.theme.linkUnderlinePolicy,
             inlineCodeColor: appearance.theme.inlineCodeColor,
-            codeBackgroundColor: appearance.theme.codeBackground
+            codeBackgroundColor: appearance.theme.codeBackground,
+            codeFontName: appearance.theme.codeFontName,
+            codeFontSize: IPadEditorialMarkdownReader.inlineCodeFontSize(
+                bodyPointSize: max(13, appearance.readingScale.bodyPointSize - 2)
+            ),
+            isHeading: isHeader
         )
     }
 
     var body: some View {
+        let cellTracking = appearance.theme.bodyLetterSpacing * appearance.readingScale.bodyPointSize
         ScrollView(.horizontal, showsIndicators: false) {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                        Text(inlineCell(header))
+                        Text(inlineCell(header, isHeader: true))
                             .font(.subheadline.weight(.semibold))
+                            .tracking(cellTracking)
                             .foregroundStyle(appearance.theme.ink)
                             .textSelection(.enabled)
                             .frame(minWidth: 96, maxWidth: 260, alignment: .leading)
@@ -119,8 +126,9 @@ struct IPadMarkdownTableCard: View {
                     GridRow {
                         ForEach(0..<headers.count, id: \.self) { colIndex in
                             let value = colIndex < row.count ? row[colIndex] : ""
-                            Text(inlineCell(value))
+                            Text(inlineCell(value, isHeader: false))
                                 .font(.subheadline)
+                                .tracking(cellTracking)
                                 .foregroundStyle(appearance.theme.ink)
                                 .textSelection(.enabled)
                                 .frame(minWidth: 96, maxWidth: 260, alignment: .leading)
@@ -160,6 +168,7 @@ struct IPadCalloutCard: View {
             if !bodyText.isEmpty {
                 Text(attributed)
                     .font(appearance.bodyFont())
+                    .tracking(appearance.theme.bodyLetterSpacing * appearance.readingScale.bodyPointSize)
                     .foregroundStyle(appearance.theme.ink)
                     .lineSpacing(appearance.readingScale.lineSpacing - 1)
                     .textSelection(.enabled)

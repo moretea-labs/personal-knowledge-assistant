@@ -1360,6 +1360,92 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertFalse(IPadMarkdownFocusModePolicy.resolvedFocusModeOnLoadFailure(current: true, loadFailed: true))
     }
 
+    func testEditorialReaderAppliesCodeFontNameMonospacedFallbackAndHeadingWeightsAcrossCacheHits() throws {
+        let sample = "See `config.json` and [`api()`](https://example.com) in [Docs](https://example.com)."
+        let bodyCodeSize = IPadEditorialMarkdownReader.inlineCodeFontSize(bodyPointSize: 16)
+        XCTAssertEqual(bodyCodeSize, 14.4, accuracy: 0.01)
+
+        // First render warms the inline parse cache with Menlo and heading=false.
+        let menloBody = IPadEditorialMarkdownReader.buildInlineAttributed(
+            sample,
+            accentColor: .brown,
+            linkColor: .blue,
+            linkUnderlinePolicy: .subtle,
+            inlineCodeColor: .orange,
+            codeBackgroundColor: .gray.opacity(0.15),
+            codeFontName: "Menlo",
+            codeFontSize: bodyCodeSize,
+            isHeading: false
+        )
+        let menloRun = try XCTUnwrap(menloBody.runs.first { String(menloBody[$0.range].characters) == "config.json" })
+        XCTAssertEqual(menloRun.font, IPadEditorialInlineFormatter.resolvedInlineCodeFont(codeFontName: "Menlo", size: bodyCodeSize, weight: .regular))
+        XCTAssertEqual(menloRun.foregroundColor, .orange)
+
+        let codeLinkRun = try XCTUnwrap(menloBody.runs.first { String(menloBody[$0.range].characters) == "api()" })
+        XCTAssertEqual(codeLinkRun.foregroundColor, .blue)
+        XCTAssertNotNil(codeLinkRun.underlineStyle)
+
+        // Subsequent render of the identical markdown with monospaced fallback + heading weight must not reuse Menlo styling.
+        let headingCodeSize = IPadEditorialMarkdownReader.inlineCodeFontSize(bodyPointSize: 16, headingScale: 1.5)
+        let monospacedHeading = IPadEditorialMarkdownReader.buildInlineAttributed(
+            sample,
+            accentColor: .brown,
+            linkColor: .teal,
+            linkUnderlinePolicy: .always,
+            inlineCodeColor: .indigo,
+            codeBackgroundColor: .gray.opacity(0.2),
+            codeFontName: nil,
+            codeFontSize: headingCodeSize,
+            isHeading: true
+        )
+        let fallbackRun = try XCTUnwrap(monospacedHeading.runs.first { String(monospacedHeading[$0.range].characters) == "config.json" })
+        XCTAssertEqual(fallbackRun.font, IPadEditorialInlineFormatter.resolvedInlineCodeFont(codeFontName: nil, size: headingCodeSize, weight: .semibold))
+        XCTAssertEqual(fallbackRun.foregroundColor, .indigo)
+    }
+
+    func testEditorialReaderHeadingScalesAndTrackingRespectV3Tokens() throws {
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let v3Theme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "editorial-h4-h6-test",
+            name: "Editorial H4-H6 Test",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                fontDesign: "default",
+                heading1: 1.85,
+                heading2: 1.45,
+                heading3: 1.24,
+                headingLetterSpacing: 0.03,
+                bodyLetterSpacing: 0.02,
+                heading4: 1.14,
+                heading5: 1.07,
+                heading6: 0.99
+            ),
+            blocks: base.blocks
+        )
+        let active = IPadActiveTheme.from(community: v3Theme)
+
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingScale(for: 1, theme: active), 1.85, accuracy: 0.001)
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingScale(for: 2, theme: active), 1.45, accuracy: 0.001)
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingScale(for: 3, theme: active), 1.24, accuracy: 0.001)
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingScale(for: 4, theme: active), 1.14, accuracy: 0.001)
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingScale(for: 5, theme: active), 1.07, accuracy: 0.001)
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingScale(for: 6, theme: active), 0.99, accuracy: 0.001)
+
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.headingTracking(for: 2, theme: active, bodyPointSize: 16),
+            0.03 * 16 * 1.45,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.headingTracking(for: 4, theme: active, bodyPointSize: 16),
+            0,
+            accuracy: 0.001
+        )
+    }
+
     private func appSnippetsCount(_ snippets: [String]) -> Int {
         snippets.count
     }
