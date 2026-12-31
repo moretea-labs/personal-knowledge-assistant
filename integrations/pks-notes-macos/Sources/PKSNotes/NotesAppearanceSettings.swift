@@ -114,6 +114,10 @@ struct NotesAppearanceSettings: View {
                 HStack(spacing: 8) {
                     Button(language.text("Import Theme…")) { importCommunityTheme() }
                         .accessibilityIdentifier("pks-community-theme-import")
+                    Button(language.localized(en: "Import Typora CSS…", zh: "导入 Typora CSS…", ja: "Typora CSS を読み込む…")) {
+                        importTyporaCSSTheme()
+                    }
+                    .accessibilityIdentifier("pks-community-theme-import-typora-css")
                     Button(language.text("Export Theme Template…")) {
                         exportCommunityTheme(theme.exportStarterPackage())
                     }
@@ -238,6 +242,34 @@ struct NotesAppearanceSettings: View {
             installedThemes = CommunityThemeStore.application.installed()
             themeMessage = nil
             previewTheme = .community(imported)
+        } catch {
+            themeMessage = language.text(error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func importTyporaCSSTheme() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = language.localized(
+            en: "Choose a Typora .css theme file.",
+            zh: "选择一个 Typora .css 主题文件。",
+            ja: "Typora の .css テーマファイルを選択してください。"
+        )
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let result = try CommunityThemeStore.application.importTyporaCSS(url)
+            installedThemes = CommunityThemeStore.application.installed()
+            themeMessage = language.localized(
+                en: "Imported \(result.theme.name) (\(result.mappedCount) rules mapped, \(result.skippedCount) skipped).",
+                zh: "已导入「\(result.theme.name)」（映射 \(result.mappedCount) 条规则，跳过 \(result.skippedCount) 条不支持规则）。",
+                ja: "「\(result.theme.name)」を読み込みました（\(result.mappedCount) 件変換、\(result.skippedCount) 件スキップ）。"
+            )
+            previewTheme = .community(result.theme)
         } catch {
             themeMessage = language.text(error.localizedDescription)
         }

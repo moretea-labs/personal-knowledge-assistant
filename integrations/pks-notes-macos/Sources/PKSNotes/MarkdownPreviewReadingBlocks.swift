@@ -11,6 +11,7 @@ struct LeafspanReadingHeading1View: View {
 
     var body: some View {
         let type = theme.typography
+        let isCentered = centerDocumentTitle || theme.heading1Alignment == .center
         let label = configuration.label
             .markdownHeadingLocator(
                 configuration.content,
@@ -21,16 +22,28 @@ struct LeafspanReadingHeading1View: View {
             .fontDesign(theme.headingDesign)
             .foregroundStyle(theme.headingColor)
             .markdownTextStyle {
-                FontWeight(type.headingWeight)
+                FontWeight(theme.heading1Weight)
                 FontSize(.em(type.heading1))
             }
-        Group {
-            if centerDocumentTitle {
+        let aligned: some View = Group {
+            if isCentered {
                 label
                     .frame(maxWidth: .infinity, alignment: .center)
                     .multilineTextAlignment(.center)
             } else {
                 label
+            }
+        }
+        Group {
+            if theme.heading1RuleStyle == .underlined {
+                VStack(alignment: isCentered ? .center : .leading, spacing: 8) {
+                    aligned
+                    Rectangle()
+                        .fill(theme.headingRuleColor)
+                        .frame(height: 1.5)
+                }
+            } else {
+                aligned
             }
         }
         .markdownMargin(
@@ -59,7 +72,7 @@ struct LeafspanReadingHeading2View: View {
             .fontDesign(theme.headingDesign)
             .foregroundStyle(theme.headingColor)
             .markdownTextStyle {
-                FontWeight(type.headingWeight)
+                FontWeight(theme.heading2Weight)
                 FontSize(.em(type.heading2))
             }
         Group {
@@ -70,7 +83,7 @@ struct LeafspanReadingHeading2View: View {
                 VStack(alignment: .leading, spacing: 6) {
                     base
                     Rectangle()
-                        .fill(theme.chromeAccent.opacity(0.22))
+                        .fill(theme.headingRuleColor)
                         .frame(height: 1)
                 }
             case .accentBar:
@@ -102,6 +115,7 @@ struct LeafspanReadingSubheadingView: View {
     let isTracked: Bool
 
     var body: some View {
+        let weight = level == 3 ? theme.heading3Weight : .semibold
         let base = configuration.label
             .markdownHeadingLocator(
                 configuration.content,
@@ -110,7 +124,7 @@ struct LeafspanReadingSubheadingView: View {
                 enabled: isTracked
             )
             .markdownTextStyle {
-                FontWeight(.semibold)
+                FontWeight(weight)
                 FontSize(.em(scale))
             }
             .markdownMargin(top: .rem(topMarginRem), bottom: .rem(bottomMarginRem))
@@ -132,7 +146,7 @@ struct LeafspanReadingBlockquoteView: View {
         HStack(alignment: .top, spacing: max(10, type.quoteInset)) {
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(theme.blockquoteBorderColor)
-                .frame(width: max(2.5, theme.quoteRuleWidth))
+                .frame(width: max(1.5, theme.quoteRuleWidth))
             Group {
                 if theme.quoteItalic {
                     configuration.label.italic()
@@ -146,7 +160,7 @@ struct LeafspanReadingBlockquoteView: View {
         .padding(.horizontal, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: theme.quoteCornerRadius, style: .continuous)
                 .fill(theme.blockquoteBackground)
         )
         .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))

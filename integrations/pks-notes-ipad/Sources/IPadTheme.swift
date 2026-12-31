@@ -3,8 +3,17 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+enum IPadHeadingRuleStyle: Equatable {
+    case none
+    case underlined
+    case accentBar
+}
+
 enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     case leafspan
+    case lapis
+    case newsprint
+    case matcha
     case paper
     case warm
     case system
@@ -21,6 +30,9 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     var displayName: String {
         switch self {
         case .leafspan: String(localized: "Leafspan")
+        case .lapis: String(localized: "Lapis")
+        case .newsprint: String(localized: "Newsprint")
+        case .matcha: String(localized: "Matcha")
         case .paper: String(localized: "Paper")
         case .warm: String(localized: "Warm")
         case .system: String(localized: "System")
@@ -37,6 +49,9 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     var symbolName: String {
         switch self {
         case .leafspan: "leaf"
+        case .lapis: "book.pages"
+        case .newsprint: "newspaper"
+        case .matcha: "cup.and.heat.waves"
         case .paper: "doc.text"
         case .warm: "sun.max"
         case .system: "ipad"
@@ -122,6 +137,30 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
             codeBackground: pair("#EFE7DF", "#2A241F"),
             ink: pair("#2E2620", "#EFE7DF"),
             accent: pair("#A65E33", "#E8B18C")
+        ),
+        .lapis: makePalette(
+            canvas: pair("#FAFBFD", "#151A22"),
+            sidebarCanvas: pair("#F1F4F9", "#10141B"),
+            surface: pair("#EDF1F7", "#1D2430"),
+            codeBackground: pair("#EEF2F7", "#1F2633"),
+            ink: pair("#263242", "#DFE6F0"),
+            accent: pair("#2F5F98", "#7FB2F0")
+        ),
+        .newsprint: makePalette(
+            canvas: pair("#F4F0E6", "#1D1B18"),
+            sidebarCanvas: pair("#ECE6D9", "#171513"),
+            surface: pair("#E9E2D4", "#272420"),
+            codeBackground: pair("#EAE3D6", "#292521"),
+            ink: pair("#2B2723", "#EAE3D5"),
+            accent: pair("#6E4F3A", "#D9B48F")
+        ),
+        .matcha: makePalette(
+            canvas: pair("#F5F7F0", "#181F1A"),
+            sidebarCanvas: pair("#ECEFE5", "#131815"),
+            surface: pair("#E7ECE0", "#222B24"),
+            codeBackground: pair("#E8EDE2", "#242D26"),
+            ink: pair("#273329", "#E1ECE2"),
+            accent: pair("#3A6B4C", "#8BC49E")
         ),
         .system: makePalette(
             canvas: Color(uiColor: .systemBackground),
@@ -221,6 +260,87 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     var selectionFill: Color { palette.selectionFill }
     var quoteBar: Color { palette.quoteBar }
     var mindMapBranchPalette: [Color] { palette.mindMapBranchPalette }
+
+    var headingColor: Color {
+        switch self {
+        case .lapis: Self.pair("#214A7B", "#9AC2F5")
+        case .matcha: Self.pair("#2B5239", "#9ED1AF")
+        case .newsprint: Self.pair("#221E1A", "#F0E8D8")
+        case .leafspan: Self.pair("#2E2219", "#F5EBDF")
+        case .nord: Self.pair("#3B526E", "#88C0D0")
+        case .catppuccin: Self.pair("#4C4F69", "#CBA6F7")
+        case .tokyoNight: Self.pair("#24283B", "#7AA2F7")
+        case .obsidian: Self.pair("#2D235A", "#C4B5FD")
+        case .solarized: Self.pair("#073642", "#93A1A1")
+        default: ink
+        }
+    }
+
+    var headingDesign: Font.Design {
+        switch self {
+        case .leafspan, .system, .newsprint, .warm, .solarized: .serif
+        case .paper: .rounded
+        case .midnight: .monospaced
+        default: .default
+        }
+    }
+
+    var heading1Scale: CGFloat {
+        switch self {
+        case .paper: 1.88
+        case .leafspan, .lapis, .matcha, .newsprint: 1.80
+        case .midnight: 1.56
+        default: 1.72
+        }
+    }
+
+    var heading2Scale: CGFloat {
+        switch self {
+        case .paper: 1.48
+        case .leafspan, .lapis, .matcha, .newsprint: 1.44
+        case .midnight: 1.30
+        default: 1.38
+        }
+    }
+
+    var heading3Scale: CGFloat {
+        switch self {
+        case .paper: 1.22
+        case .leafspan, .lapis, .matcha, .newsprint: 1.18
+        case .midnight: 1.12
+        default: 1.16
+        }
+    }
+
+    var headingWeight: Font.Weight {
+        switch self {
+        case .paper: .bold
+        case .system, .warm, .solarized: .medium
+        default: .semibold
+        }
+    }
+
+    var heading2RuleStyle: IPadHeadingRuleStyle {
+        switch self {
+        case .lapis: .accentBar
+        case .leafspan, .newsprint, .matcha: .underlined
+        default: .none
+        }
+    }
+
+    var blockquoteBackground: Color {
+        switch self {
+        case .lapis: accent.opacity(0.065)
+        case .matcha: accent.opacity(0.070)
+        case .newsprint: ink.opacity(0.042)
+        case .leafspan: accent.opacity(0.055)
+        default: surface
+        }
+    }
+
+    var blockquoteItalic: Bool {
+        self == .warm || self == .newsprint
+    }
 }
 
 enum IPadReadingFontStyle: String, CaseIterable, Identifiable {
@@ -333,6 +453,15 @@ struct IPadActiveTheme: Equatable {
     let selectionFill: Color
     let quoteBar: Color
     let mindMapBranchPalette: [Color]
+    let headingColor: Color
+    let headingDesign: Font.Design
+    let heading1Scale: CGFloat
+    let heading2Scale: CGFloat
+    let heading3Scale: CGFloat
+    let headingWeight: Font.Weight
+    let heading2RuleStyle: IPadHeadingRuleStyle
+    let blockquoteBackground: Color
+    let blockquoteItalic: Bool
 
     static func from(preset: IPadThemePreset) -> IPadActiveTheme {
         IPadActiveTheme(
@@ -351,7 +480,16 @@ struct IPadActiveTheme: Equatable {
             hairline: preset.hairline,
             selectionFill: preset.selectionFill,
             quoteBar: preset.quoteBar,
-            mindMapBranchPalette: preset.mindMapBranchPalette
+            mindMapBranchPalette: preset.mindMapBranchPalette,
+            headingColor: preset.headingColor,
+            headingDesign: preset.headingDesign,
+            heading1Scale: preset.heading1Scale,
+            heading2Scale: preset.heading2Scale,
+            heading3Scale: preset.heading3Scale,
+            headingWeight: preset.headingWeight,
+            heading2RuleStyle: preset.heading2RuleStyle,
+            blockquoteBackground: preset.blockquoteBackground,
+            blockquoteItalic: preset.blockquoteItalic
         )
     }
 
@@ -363,6 +501,19 @@ struct IPadActiveTheme: Equatable {
         let accent = IPadThemePreset.pair(accentPair.light, accentPair.dark)
         let sidebarCanvas = community.chrome.map { IPadThemePreset.pair($0.toolbarSurface.light, $0.toolbarSurface.dark) } ?? codeBackground
         let surface = community.chrome.map { IPadThemePreset.pair($0.glassTint.light, $0.glassTint.dark) } ?? codeBackground
+        let typo = community.typography
+        let design: Font.Design = switch typo.fontDesign {
+        case "serif": .serif
+        case "rounded": .rounded
+        case "monospaced": .monospaced
+        default: fallback.headingDesign
+        }
+        let weight: Font.Weight = switch typo.headingWeight {
+        case "bold": .bold
+        case "medium": .medium
+        case "regular": .regular
+        default: .semibold
+        }
         return IPadActiveTheme(
             rawValue: "community:\(community.id)",
             displayName: community.name,
@@ -386,8 +537,23 @@ struct IPadActiveTheme: Equatable {
                 IPadThemePreset.pair("#6853A6", "#A994EA"),
                 IPadThemePreset.pair("#B14B5C", "#E88B9A"),
                 IPadThemePreset.pair("#3A748A", "#7ABFD6"),
-            ]
+            ],
+            headingColor: ink,
+            headingDesign: design,
+            heading1Scale: CGFloat(typo.heading1).clamped(to: 1.45...2.05),
+            heading2Scale: CGFloat(typo.heading2).clamped(to: 1.24...1.62),
+            heading3Scale: CGFloat(typo.heading3).clamped(to: 1.10...1.36),
+            headingWeight: weight,
+            heading2RuleStyle: fallback.heading2RuleStyle,
+            blockquoteBackground: surface,
+            blockquoteItalic: community.blocks.quoteItalic
         )
+    }
+}
+
+private extension CGFloat {
+    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat {
+        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
     }
 }
 
@@ -505,15 +671,24 @@ final class IPadAppearanceStore: ObservableObject {
 
     func headingFont(level: Int) -> Font {
         let base = readingScale.bodyPointSize
-        let size: CGFloat
+        let scale: CGFloat
         let weight: Font.Weight
         switch level {
-        case 1: size = base + 12; weight = .bold
-        case 2: size = base + 6.5; weight = .semibold
-        case 3: size = base + 3; weight = .semibold
-        default: size = base + 1; weight = .medium
+        case 1:
+            scale = theme.heading1Scale
+            weight = theme.headingWeight == .regular ? .semibold : theme.headingWeight
+        case 2:
+            scale = theme.heading2Scale
+            weight = theme.headingWeight
+        case 3:
+            scale = theme.heading3Scale
+            weight = theme.headingWeight == .bold ? .semibold : theme.headingWeight
+        default:
+            scale = 1.08
+            weight = .medium
         }
-        return .system(size: size, weight: weight, design: fontStyle.fontDesign)
+        let design = fontStyle == .sans ? theme.headingDesign : fontStyle.fontDesign
+        return .system(size: (base * scale).rounded(), weight: weight, design: design)
     }
 }
 
@@ -543,203 +718,6 @@ struct IPadFloatingGlassPill<Content: View>: View {
                     )
             }
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.08), radius: colorScheme == .dark ? 10 : 12, y: 4)
-    }
-}
-
-struct IPadAppearancePopover: View {
-    @EnvironmentObject private var appearance: IPadAppearanceStore
-    @EnvironmentObject private var platform: IPadPlatformServices
-    @Environment(\.dismiss) private var dismiss
-
-    private let columns = [
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10),
-    ]
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(String(localized: "Appearance Mode"))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                    Picker(
-                        String(localized: "Appearance Mode"),
-                        selection: Binding(get: { appearance.colorSchemePreference }, set: { appearance.colorSchemePreference = $0 })
-                    ) {
-                        ForEach(IPadColorSchemePreference.allCases) { option in
-                            Text(option.displayName).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(String(localized: "Typography"))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                    Picker(
-                        String(localized: "Font Style"),
-                        selection: Binding(get: { appearance.fontStyle }, set: { appearance.fontStyle = $0 })
-                    ) {
-                        ForEach(IPadReadingFontStyle.allCases) { style in
-                            Text(style.displayName).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    HStack(spacing: 4) {
-                        ForEach(IPadReadingScale.allCases) { scale in
-                            let selected = appearance.readingScale == scale
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.16)) {
-                                    appearance.readingScale = scale
-                                }
-                            } label: {
-                                Text(scale.displayName)
-                                    .font(.caption.weight(selected ? .semibold : .medium))
-                                    .foregroundStyle(selected ? appearance.theme.ink : appearance.theme.secondaryInk)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 7)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .fill(selected ? appearance.theme.canvas : Color.clear)
-                                            .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(scale.displayName)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                            .accessibilityRemoveTraits(selected ? [] : .isSelected)
-                            .accessibilityIdentifier("leafspan.appearance.readingScale.\(scale.rawValue)")
-                        }
-                    }
-                    .padding(3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(appearance.theme.surface)
-                    )
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(String(localized: "Text Size"))
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(String(localized: "Reading Theme"))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                    LazyVGrid(columns: columns, spacing: 10) {
-                        ForEach(IPadThemePreset.allCases) { preset in
-                            themeSwatchCard(preset)
-                        }
-                    }
-                }
-
-                if !appearance.installedCommunityThemes.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(String(localized: "Community Themes"))
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(appearance.theme.secondaryInk)
-                        ForEach(appearance.installedCommunityThemes) { community in
-                            let selected = appearance.activeCommunityTheme?.id == community.id
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    appearance.selectCommunityTheme(community)
-                                }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Circle()
-                                        .fill(IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark))
-                                        .frame(width: 22, height: 22)
-                                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 1))
-                                    Text(community.name)
-                                        .font(.subheadline.weight(selected ? .semibold : .medium))
-                                        .foregroundStyle(appearance.theme.ink)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    if selected {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.subheadline)
-                                            .foregroundStyle(appearance.theme.accent)
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? appearance.theme.selectionFill : appearance.theme.surface))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("leafspan.appearance.communityTheme.\(community.id)")
-                        }
-                    }
-                }
-
-                Button {
-                    dismiss()
-                    Task { @MainActor in platform.requestSettings() }
-                } label: {
-                    HStack {
-                        Label(String(localized: "All Settings…"), systemImage: "gearshape")
-                            .font(.subheadline.weight(.medium))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(appearance.theme.mutedInk)
-                    }
-                    .foregroundStyle(appearance.theme.ink)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("leafspan.appearance.openSettings")
-            }
-            .padding(18)
-        }
-        .adaptivePopoverFrame(width: 340, height: 520)
-        .background(appearance.theme.canvas)
-    }
-
-    private func themeSwatchCard(_ preset: IPadThemePreset) -> some View {
-        let selected = appearance.activeCommunityTheme == nil && appearance.themePreset == preset
-        return Button {
-            withAnimation(.easeInOut(duration: 0.18)) { appearance.selectPreset(preset) }
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(preset.canvas)
-                        .frame(width: 32, height: 32)
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(preset.hairline, lineWidth: 1))
-                    VStack(spacing: 3) {
-                        RoundedRectangle(cornerRadius: 1.5).fill(preset.ink).frame(width: 16, height: 2.5)
-                        HStack(spacing: 3) {
-                            Circle().fill(preset.accent).frame(width: 5, height: 5)
-                            RoundedRectangle(cornerRadius: 1.5).fill(preset.ink.opacity(0.45)).frame(width: 9, height: 2)
-                        }
-                    }
-                }
-                Text(preset.displayName)
-                    .font(.subheadline.weight(selected ? .semibold : .medium))
-                    .foregroundStyle(appearance.theme.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(appearance.theme.accent)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(selected ? appearance.theme.selectionFill : appearance.theme.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(selected ? appearance.theme.accent.opacity(0.55) : Color.clear, lineWidth: 1.2))
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("leafspan.appearance.themePreset.\(preset.rawValue)")
     }
 }
 

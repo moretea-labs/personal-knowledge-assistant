@@ -48,12 +48,14 @@ final class LiveMarkdownBlockquoteBar: NSObject {
     let color: NSColor
     let backgroundColor: NSColor?
     let width: CGFloat
+    let cornerRadius: CGFloat
 
-    init(depth: Int, color: NSColor, backgroundColor: NSColor? = nil, width: CGFloat = 3) {
+    init(depth: Int, color: NSColor, backgroundColor: NSColor? = nil, width: CGFloat = 3, cornerRadius: CGFloat = 7) {
         self.depth = depth
         self.color = color
         self.backgroundColor = backgroundColor
         self.width = width
+        self.cornerRadius = cornerRadius
     }
 }
 
@@ -79,14 +81,21 @@ struct LeafspanLiveMarkdownTheme {
     let heading4Scale: CGFloat
     let heading5Scale: CGFloat
     let headingWeight: NSFont.Weight
+    let heading1Weight: NSFont.Weight
+    let heading2Weight: NSFont.Weight
+    let heading3Weight: NSFont.Weight
     let headingColor: NSColor?
+    let headingRuleColor: NSColor?
     let headingSpacingBeforeH1: CGFloat
     let headingSpacingBeforeH2: CGFloat
     let headingSpacingAfter: CGFloat
+    let heading1Alignment: ReadingHeadingAlignment
+    let heading1RuleStyle: ReadingHeadingStyle
     let heading2RuleStyle: ReadingHeadingStyle
     let blockquoteBackgroundColor: NSColor?
     let blockquoteBorderColor: NSColor?
     let blockquoteRuleWidth: CGFloat
+    let blockquoteCornerRadius: CGFloat
     let blockquoteItalic: Bool
     let listMarkerColor: NSColor?
     let calmInternalLinks: Bool
@@ -112,14 +121,21 @@ struct LeafspanLiveMarkdownTheme {
         heading4Scale: CGFloat = 1.10,
         heading5Scale: CGFloat = 1.03,
         headingWeight: NSFont.Weight = .bold,
+        heading1Weight: NSFont.Weight? = nil,
+        heading2Weight: NSFont.Weight? = nil,
+        heading3Weight: NSFont.Weight? = nil,
         headingColor: NSColor? = nil,
+        headingRuleColor: NSColor? = nil,
         headingSpacingBeforeH1: CGFloat = 10,
         headingSpacingBeforeH2: CGFloat = 8,
         headingSpacingAfter: CGFloat = 6,
+        heading1Alignment: ReadingHeadingAlignment = .leading,
+        heading1RuleStyle: ReadingHeadingStyle = .none,
         heading2RuleStyle: ReadingHeadingStyle = .none,
         blockquoteBackgroundColor: NSColor? = nil,
         blockquoteBorderColor: NSColor? = nil,
         blockquoteRuleWidth: CGFloat = 3,
+        blockquoteCornerRadius: CGFloat = 7,
         blockquoteItalic: Bool = false,
         listMarkerColor: NSColor? = nil,
         calmInternalLinks: Bool = false
@@ -146,14 +162,21 @@ struct LeafspanLiveMarkdownTheme {
         self.heading4Scale = heading4Scale
         self.heading5Scale = heading5Scale
         self.headingWeight = headingWeight
+        self.heading1Weight = heading1Weight ?? headingWeight
+        self.heading2Weight = heading2Weight ?? headingWeight
+        self.heading3Weight = heading3Weight ?? .semibold
         self.headingColor = headingColor
+        self.headingRuleColor = headingRuleColor
         self.headingSpacingBeforeH1 = headingSpacingBeforeH1
         self.headingSpacingBeforeH2 = headingSpacingBeforeH2
         self.headingSpacingAfter = headingSpacingAfter
+        self.heading1Alignment = heading1Alignment
+        self.heading1RuleStyle = heading1RuleStyle
         self.heading2RuleStyle = heading2RuleStyle
         self.blockquoteBackgroundColor = blockquoteBackgroundColor
         self.blockquoteBorderColor = blockquoteBorderColor
         self.blockquoteRuleWidth = blockquoteRuleWidth
+        self.blockquoteCornerRadius = blockquoteCornerRadius
         self.blockquoteItalic = blockquoteItalic
         self.listMarkerColor = listMarkerColor
         self.calmInternalLinks = calmInternalLinks
@@ -488,6 +511,83 @@ enum MacLiveMarkdownBlockStyler {
         if let prefix = line.syntaxPrefixRange {
             if isActive {
                 storage.addAttribute(.foregroundColor, value: theme.syntaxRevealColor, range: prefix)
+            } else {
+                storage.addAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear], range: prefix)
+            }
+        }
+    }
+
+    static func headingWeight(for level: Int, theme: LeafspanLiveMarkdownTheme) -> NSFont.Weight {
+        switch level {
+        case 1: theme.heading1Weight
+        case 2: theme.heading2Weight
+        case 3: theme.heading3Weight
+        default: .semibold
+        }
+    }
+
+    static func applyHeading(
+        _ line: LeafspanLiveMarkdownLine,
+        level: Int,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: LeafspanLiveMarkdownTheme,
+        hiddenFont: NSFont
+    ) {
+        let scale: CGFloat = switch level {
+        case 1: theme.heading1Scale
+        case 2: theme.heading2Scale
+        case 3: theme.heading3Scale
+        case 4: theme.heading4Scale
+        default: theme.heading5Scale
+        }
+        let resolvedWeight = headingWeight(for: level, theme: theme)
+        let font = LiveMarkdownFontCache.font(
+            size: (theme.bodyFontSize * scale).rounded(),
+            design: theme.headingDesign,
+            weight: resolvedWeight,
+            italic: false
+        )
+        let before = level == 1 ? theme.headingSpacingBeforeH1 : theme.headingSpacingBeforeH2
+        let after = theme.headingSpacingAfter
+        let isCentered = level == 1 && theme.heading1Alignment == .center
+        let ruleStyle: ReadingHeadingStyle = switch level {
+        case 1: theme.heading1RuleStyle
+        case 2: theme.heading2RuleStyle
+        default: .none
+        }
+        let hasAccentBar = ruleStyle == .accentBar
+        let extraIndent: CGFloat = hasAccentBar ? 10 : 0
+        let p = MacLiveMarkdownStyler.cachedParagraph(key: "heading:\(level):\(theme.lineSpacing):\(Int(before)):\(Int(after)):\(hasAccentBar):\(isCentered):\(ruleStyle)") {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = max(2, theme.lineSpacing * 0.6)
+            p.paragraphSpacingBefore = before
+            p.paragraphSpacing = hasAccentBar ? max(after, 7) : (ruleStyle == .underlined ? max(after, 9) : after)
+            p.firstLineHeadIndent = extraIndent
+            p.headIndent = extraIndent
+            if isCentered {
+                p.alignment = .center
+            }
+            return p
+        }
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: theme.headingColor ?? theme.inkColor,
+            .paragraphStyle: p
+        ]
+        if ruleStyle != .none {
+            let decoColor = ruleStyle == .accentBar
+                ? (theme.listMarkerColor ?? theme.accentColor)
+                : (theme.headingRuleColor ?? (theme.headingColor ?? theme.inkColor).withAlphaComponent(0.18))
+            attrs[.leafspanHeadingDecoration] = LiveMarkdownHeadingDecoration(
+                style: ruleStyle,
+                color: decoColor
+            )
+        }
+        storage.addAttributes(attrs, range: line.lineRange)
+        if let prefix = line.syntaxPrefixRange {
+            if isActive {
+                storage.addAttributes([.font: font, .foregroundColor: theme.syntaxRevealColor], range: prefix)
             } else {
                 storage.addAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear], range: prefix)
             }

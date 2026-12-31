@@ -155,12 +155,12 @@ enum LiveMarkdownDecorationDrawer {
                 )
                 if cardRect.intersects(rect) {
                     cardColor.setFill()
-                    NSBezierPath(roundedRect: cardRect, xRadius: 7, yRadius: 7).fill()
+                    NSBezierPath(roundedRect: cardRect, xRadius: bar.cornerRadius, yRadius: bar.cornerRadius).fill()
                 }
             }
             let yMin = origin.y + span.minY + 1
             let height = max(10, (span.maxY - span.minY) - 2)
-            let barWidth = max(2, bar.width)
+            let barWidth = max(1.5, bar.width)
             bar.color.setFill()
             for level in 0..<max(1, bar.depth) {
                 let barRect = NSRect(

@@ -6,6 +6,7 @@ import SwiftUI
 /// A community reading theme is data, not executable code or a second Markdown renderer.
 struct CommunityReadingTheme: Codable, Hashable, Identifiable {
     static let currentFormatVersion = 2
+    static let supportedFormatVersions: Set<Int> = [2, 3]
 
     let formatVersion: Int
     let id: String
@@ -117,6 +118,10 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
     }
 
     struct Typography: Codable, Hashable {
+        static let allowedDesigns: Set<String> = ["default", "serif", "rounded", "monospaced"]
+        static let allowedWeights: Set<String> = ["regular", "medium", "semibold", "bold"]
+        static let allowedAlignments: Set<String> = ["leading", "center"]
+
         let fontDesign: String
         let bodySize: Double
         let heading1: Double
@@ -131,23 +136,61 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
         let codePadding: Double
         let codeCorner: Double
         let listSpacing: Double
+        // Optional v3 Typora-parity typography tokens.
+        var headingFontName: String? = nil
+        var bodyFontName: String? = nil
+        var codeFontName: String? = nil
+        var headingLetterSpacing: Double? = nil
+        var bodyLetterSpacing: Double? = nil
+        var heading1Alignment: String? = nil
+        var heading1Weight: String? = nil
+        var heading2Weight: String? = nil
+        var heading3Weight: String? = nil
+        var heading4: Double? = nil
+        var heading5: Double? = nil
+        var heading6: Double? = nil
+
+        private static func isValidOptionalFontName(_ value: String?) -> Bool {
+            guard let value else { return true }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty
+                && value.count <= 80
+                && value.rangeOfCharacter(from: .controlCharacters) == nil
+        }
 
         var isValid: Bool {
-            ["default", "serif", "rounded", "monospaced"].contains(fontDesign)
-                && ["regular", "medium", "semibold", "bold"].contains(headingWeight)
-                && (14...24).contains(bodySize)
-                && (1.5...3.0).contains(heading1)
-                && (1.2...2.3).contains(heading2)
-                && (1.05...1.8).contains(heading3)
-                && heading1 > heading2 && heading2 > heading3
-                && (0.08...0.8).contains(lineSpacing)
-                && (0.6...2.5).contains(paragraphSpacing)
-                && (0.6...3.0).contains(headingSpacing)
-                && (560...1100).contains(pageWidth)
-                && (4...28).contains(quoteInset)
-                && (6...30).contains(codePadding)
-                && (0...16).contains(codeCorner)
-                && (0.08...0.8).contains(listSpacing)
+            guard Self.allowedDesigns.contains(fontDesign),
+                  Self.allowedWeights.contains(headingWeight),
+                  (14...24).contains(bodySize),
+                  (1.5...3.0).contains(heading1),
+                  (1.2...2.3).contains(heading2),
+                  (1.05...1.8).contains(heading3),
+                  heading1 > heading2 && heading2 > heading3,
+                  (0.08...0.8).contains(lineSpacing),
+                  (0.6...2.5).contains(paragraphSpacing),
+                  (0.6...3.0).contains(headingSpacing),
+                  (560...1100).contains(pageWidth),
+                  (4...28).contains(quoteInset),
+                  (6...30).contains(codePadding),
+                  (0...16).contains(codeCorner),
+                  (0.08...0.8).contains(listSpacing) else {
+                return false
+            }
+            guard Self.isValidOptionalFontName(headingFontName),
+                  Self.isValidOptionalFontName(bodyFontName),
+                  Self.isValidOptionalFontName(codeFontName) else {
+                return false
+            }
+            if let headingLetterSpacing, !(-0.08...0.20).contains(headingLetterSpacing) { return false }
+            if let bodyLetterSpacing, !(-0.05...0.15).contains(bodyLetterSpacing) { return false }
+            if let heading1Alignment, !Self.allowedAlignments.contains(heading1Alignment) { return false }
+            if let heading1Weight, !Self.allowedWeights.contains(heading1Weight) { return false }
+            if let heading2Weight, !Self.allowedWeights.contains(heading2Weight) { return false }
+            if let heading3Weight, !Self.allowedWeights.contains(heading3Weight) { return false }
+            if let heading4, !(1.0...1.6).contains(heading4) { return false }
+            if let heading5, !(0.95...1.4).contains(heading5) { return false }
+            if let heading6, !(0.9...1.3).contains(heading6) { return false }
+            return true
         }
 
         var design: Font.Design {
@@ -159,13 +202,17 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
             }
         }
 
-        var weight: Font.Weight {
-            switch headingWeight {
+        static func resolvedWeight(_ value: String) -> Font.Weight {
+            switch value {
             case "bold": .bold
             case "semibold": .semibold
             case "regular": .regular
             default: .medium
             }
+        }
+
+        var weight: Font.Weight {
+            Self.resolvedWeight(headingWeight)
         }
 
         var reading: ReadingTypography {
@@ -182,17 +229,60 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
     }
 
     struct Blocks: Codable, Hashable {
+        static let allowedHeading1Rules: Set<String> = ["none", "underlined"]
+        static let allowedHeading2Rules: Set<String> = ["none", "underlined", "accentBar"]
+        static let allowedLinkUnderlinePolicies: Set<String> = ["none", "hoverOnly", "subtle", "always"]
+
         let quoteRuleWidth: Double
         let quoteOpacity: Double
         let quoteItalic: Bool
         let inlineCodeScale: Double
         let codeBlockScale: Double
+        // Optional v3 Typora-parity surface & ornament tokens.
+        var headingColor: ColorPair? = nil
+        var heading1RuleStyle: String? = nil
+        var heading2RuleStyle: String? = nil
+        var headingRuleColor: ColorPair? = nil
+        var blockquoteBackground: ColorPair? = nil
+        var blockquoteBorderColor: ColorPair? = nil
+        var blockquoteCornerRadius: Double? = nil
+        var inlineCodeColor: ColorPair? = nil
+        var inlineCodeBorder: ColorPair? = nil
+        var tableHeaderBackground: ColorPair? = nil
+        var tableStripeBackground: ColorPair? = nil
+        var tableBorderColor: ColorPair? = nil
+        var horizontalRuleColor: ColorPair? = nil
+        var listMarkerColor: ColorPair? = nil
+        var linkUnderlinePolicy: String? = nil
 
         var isValid: Bool {
-            (1...5).contains(quoteRuleWidth)
-                && (0.55...1).contains(quoteOpacity)
-                && (0.75...1.1).contains(inlineCodeScale)
-                && (0.75...1.1).contains(codeBlockScale)
+            guard (1...5).contains(quoteRuleWidth),
+                  (0.55...1).contains(quoteOpacity),
+                  (0.75...1.1).contains(inlineCodeScale),
+                  (0.75...1.1).contains(codeBlockScale) else {
+                return false
+            }
+            if let heading1RuleStyle, !Self.allowedHeading1Rules.contains(heading1RuleStyle) { return false }
+            if let heading2RuleStyle, !Self.allowedHeading2Rules.contains(heading2RuleStyle) { return false }
+            if let linkUnderlinePolicy, !Self.allowedLinkUnderlinePolicies.contains(linkUnderlinePolicy) { return false }
+            if let blockquoteCornerRadius, !(0...24).contains(blockquoteCornerRadius) { return false }
+            let optionalPairs = [
+                headingColor,
+                headingRuleColor,
+                blockquoteBackground,
+                blockquoteBorderColor,
+                inlineCodeColor,
+                inlineCodeBorder,
+                tableHeaderBackground,
+                tableStripeBackground,
+                tableBorderColor,
+                horizontalRuleColor,
+                listMarkerColor
+            ]
+            for pair in optionalPairs {
+                if let pair, !pair.isValid { return false }
+            }
+            return true
         }
     }
 
@@ -201,8 +291,8 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
     }
 
     func validationError() -> String? {
-        guard formatVersion == Self.currentFormatVersion else {
-            return "Unsupported formatVersion \(formatVersion). Expected formatVersion: \(Self.currentFormatVersion)."
+        guard Self.supportedFormatVersions.contains(formatVersion) else {
+            return "Unsupported formatVersion \(formatVersion). Expected formatVersion: 2 or 3."
         }
         guard id.range(of: "^[a-z][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
             return "Invalid id '\(id)'. Use lowercase letters, digits, and hyphens (1-40 chars, starting with a-z)."
@@ -224,7 +314,16 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
             return "Invalid typography: check fontDesign, headingWeight, heading1 > heading2 > heading3, and numeric bounds."
         }
         if !blocks.isValid {
-            return "Invalid blocks: check quoteRuleWidth (1..5), quoteOpacity (0.55..1), and code scales (0.75..1.1)."
+            return "Invalid blocks: check quoteRuleWidth (1..5), quoteOpacity (0.55..1), code scales (0.75..1.1), and optional v3 tokens."
+        }
+        if let headingColor = blocks.headingColor {
+            for dark in [false, true] {
+                let canvasColor = dark ? colors.canvas.dark : colors.canvas.light
+                let heading = dark ? headingColor.dark : headingColor.light
+                guard ColorPair.contrast(canvasColor, heading) >= 3.0 else {
+                    return "Invalid headingColor: must maintain at least 3.0:1 contrast against canvas."
+                }
+            }
         }
         return nil
     }
@@ -347,6 +446,33 @@ struct CommunityThemeStore {
         guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: target) else { throw CommunityThemeError.duplicate }
         try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: target)
         return theme
+    }
+
+    @discardableResult
+    func importTyporaCSS(_ url: URL) throws -> (theme: CommunityReadingTheme, mappedCount: Int, skippedCount: Int) {
+        guard url.pathExtension.lowercased() == "css",
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              values.isSymbolicLink != true,
+              !WorkspaceFiles.isDataless(url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
+              let size = values.fileSize, size > 0, size <= TyporaThemeConverter.maxCSSBytes
+        else { throw CommunityThemeError.invalidFile }
+        let cssData = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
+        guard let css = String(data: cssData, encoding: .utf8) else {
+            throw CommunityThemeError.invalidTheme
+        }
+        let stem = url.deletingPathExtension().lastPathComponent
+        let displayName = "Typora " + stem.replacingOccurrences(of: "-", with: " ").capitalized
+        let converted = try TyporaThemeConverter.convert(css: css, id: "typora-" + stem.lowercased(), name: displayName)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let jsonData = try encoder.encode(converted.theme)
+        let decoded = try Self.decode(jsonData)
+        guard let target = file(for: decoded.id) else { throw CommunityThemeError.invalidTheme }
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: directory, withIntermediateDirectories: true)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(jsonData, to: target)
+        return (decoded, converted.mappedRules.count, converted.skippedRules.count)
     }
 
     func export(_ theme: CommunityReadingTheme, to url: URL) throws {

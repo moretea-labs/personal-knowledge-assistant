@@ -36,15 +36,32 @@ Elevate Leafspan from a clean engineering-oriented note tool to a **promotion-re
    - **Vue / Mint Clean**: Bright modern documentation feel with emerald accents, sharp code cards, and airy tables.
    - **Nord Frost / Catppuccin / Tokyo Night (Upgraded)**: Upgrade existing developer themes from flat 4-color swaps to full sidebar/toolbar/blockquote/table/code-card harmony.
 
-3. **Typora `.css` Theme Compatibility Layer (Two-Layer Native Strategy)**
-   - Leafspan renders natively with SwiftUI + `MarkdownUI` + AppKit `NSTextView` (not Electron/WebView), so arbitrary CSS selectors/animations/`@font-face` rules cannot run directly without sacrificing native performance and Apple Pencil parity.
-   - Instead, adopt a clean two-layer compatibility architecture:
-     1. **Declarative Theme Token Extension (`.leafspan-theme`)**: Extend `NotesTheme` / `IPadTheme` / `LeafspanCommunityTheme` with Typora-equivalent semantic controls (heading color, H2 underline/accent-bar style, tinted blockquotes, table header/stripe styling, calm link underline policies, sidebar/toolbar chrome harmony).
-     2. **Typora `.css` → `.leafspan-theme` Converter/Importer**: Parse standard CSS custom properties (`:root { --bg-color, --text-color, --primary-color, --code-bg, --side-bar-bg-color, ... }`) and common selectors (`body`, `h1`, `h2`, `blockquote`, `a`, `code`, `pre`, `table th`) from community Typora `.css` themes into validated, WCAG-checked `.leafspan-theme` JSON packages usable across both macOS and iPadOS.
+3. **Typora-Parity Theme Engine & `.leafspan-theme` v3 Spec (Backward-Compatible with v2)**
+   Leafspan renders natively with SwiftUI + `MarkdownUI` + AppKit `NSTextView` (not Electron/WebView), so arbitrary CSS selectors/animations/`@font-face` rules cannot run directly without sacrificing native performance and Apple Pencil parity. Instead, deliver full Typora-caliber typographic control through a clean four-stage native architecture:
 
-4. **Visual Theme Gallery Picker**
-   - Replace plain text/menu theme selection with visual mini-preview cards showing each theme's canvas, heading accent, quote bar, code chip, and color swatches.
-   - Keep 1-click `.leafspan-theme` import/export and starter template export directly accessible for future community theme sharing.
+   - **Stage A1 — Unhardcode Default Live Editor (`LiveMarkdownTextStyler.swift`) [P0]**
+     - Remove hardcoded heading scales (`1.65 / 1.38 / 1.20 / 1.10 / 1.03`), hardcoded heading vertical margins (`10 / 8 / 6`), and uniform heading font family/color in `MacLiveMarkdownStyler`.
+     - Drive Live Editor directly from `NotesTheme` / `LeafspanCommunityTheme`: `heading1/2/3` ratios, `headingSpacing`, `headingDesign`, `headingColor`, `heading2RuleStyle` (`.none`, `.underlined`, `.accentBar`), `blockquoteBackground`, `blockquoteBorderColor`, `letterSpacing` (`kern`), and calm internal-link styling.
+     - Keep `LiveMarkdownNSTextView` rendering crisp without layout jitter on selection reveal.
+
+   - **Stage A2 — Extend `.leafspan-theme` v3 Schema (`CommunityTheme.swift` + `leafspan-theme.schema.json`) [P0]**
+     - Keep existing v2 `.leafspan-theme` files 100% readable via optional fields with sane defaults:
+       - **Typography (extended)**: `headingFontName?`, `bodyFontName?`, `codeFontName?` (optional local font family names with graceful fallback to system `fontDesign`), `headingLetterSpacing?` (`kern`, e.g., `-0.02...0.12 em`), `bodyLetterSpacing?`, `heading1Alignment?` (`leading` / `center`), `headingWeights?` (`h1`, `h2`, `h3` independent weights), `heading4/5/6?` ratios.
+       - **Headings & Ornaments**: `headingColor?` (`ColorPair`), `heading1RuleStyle?` (`none` / `underlined`), `heading2RuleStyle?` (`none` / `underlined` / `accentBar`), `headingRuleColor?` (`ColorPair`).
+       - **Block Surfaces**: `blockquoteBackground?`, `blockquoteBorderColor?`, `blockquoteCornerRadius?`, `inlineCodeColor?`, `inlineCodeBorder?`, `tableHeaderBackground?`, `tableStripeBackground?`, `tableBorderColor?`, `horizontalRuleColor?`, `listMarkerColor?`, `linkUnderlinePolicy?` (`none` / `hoverOnly` / `subtle` / `always`).
+     - Update WCAG validation rules so every optional text/surface color pair remains readable in both Light & Dark modes.
+
+   - **Stage A3 — Full iPadOS Theme Parity (`IPadTheme.swift`) [P1]**
+     - Stop ignoring typography/block tokens on iPadOS: replace hardcoded `headingFont(level:)` offsets (`+12 / +6.5 / +3 / +1`) with the active theme's `heading1/2/3` ratios, `headingWeight`, `headingDesign` / optional font names, `headingColor`, `heading2RuleStyle`, `lineSpacing`, `paragraphSpacing`, `headingSpacing`, and `blockquoteBackground`.
+     - Add the 3 new flagship built-in presets (`Lapis`, `Newsprint`, `Matcha`) to `IPadThemePreset` to match macOS.
+
+   - **Stage A4 — Typora `.css` → `.leafspan-theme` Converter / Importer [P2]**
+     - Parse standard Typora CSS custom properties (`:root { --bg-color, --text-color, --primary-color, --code-bg, --side-bar-bg-color, --active-file-bg-color, ... }`) and core selectors (`body`, `h1`, `h2`, `h3`, `blockquote`, `a`, `code`, `pre`, `table th`, `hr`).
+     - Extract font family fallbacks, heading sizes/margins/borders, quote background/border, and link colors into a validated `.leafspan-theme` v3 JSON package with an import preview report showing which rules mapped and which CSS-only rules were skipped.
+
+4. **Visual Theme Gallery Picker [P1]**
+   - Upgrade theme cards in `NotesAppearanceSettings.swift` and `IPadAppearancePopover` to show authentic mini-previews reflecting each theme's real heading style (serif/sans, underline/accent bar), quote tint, code chip, and palette swatches.
+   - Keep 1-click `.leafspan-theme` import/export, Typora `.css` import, and starter template export directly accessible.
 
 ---
 
@@ -75,6 +92,6 @@ Grounded in the 2026-12-30 live macOS workspace screenshot audit:
 
 ## Verification Gate (Mandatory Per Slice)
 
-- Launch real `Leafspan.app` (or iPad Simulator when touching iPadOS) and capture before/after screenshots across at least 3 built-in themes (e.g., `Leafspan Studio`, `Lapis`, `Tokyo Night` / Dark Mode).
+- Launch real `Leafspan.app` (or iPad Simulator when touching iPadOS) and capture before/after screenshots across at least 3 built-in themes (e.g., `Leafspan`, `Lapis`, `Newsprint`, `Matcha`, `Tokyo Night` / Dark Mode).
 - Verify zero clipped controls, zero orphan wrapped pills, WCAG contrast compliance (`>= 4.5:1` body ink), and intact click/hover targets.
 - Keep commits scoped to small vertical slices and follow the 24GB M4 build/Simulator throttling policy in `AGENTS.md`.

@@ -128,20 +128,9 @@ enum LiveMarkdownCoordinatorSupport {
     static func makeLiveTheme(_ theme: NotesTheme, fontSize: CGFloat, lineSpacing: CGFloat) -> LeafspanLiveMarkdownTheme {
         let ink = NSColor(theme.ink)
         let link = NSColor(theme.linkColor)
-        let chromeAccent = NSColor(theme.chromeAccent)
+        let markerColor = NSColor(theme.listMarkerColor)
         let typo = theme.typography
-        let headingNSWeight: NSFont.Weight = switch typo.headingWeight {
-        case .ultraLight: .ultraLight
-        case .thin: .thin
-        case .light: .light
-        case .regular: .regular
-        case .medium: .medium
-        case .semibold: .semibold
-        case .bold: .bold
-        case .heavy: .heavy
-        case .black: .black
-        default: .semibold
-        }
+        let headingNSWeight: NSFont.Weight = nsWeight(typo.headingWeight)
         return LeafspanLiveMarkdownTheme(
             bodyFontSize: fontSize,
             lineSpacing: lineSpacing,
@@ -163,16 +152,23 @@ enum LiveMarkdownCoordinatorSupport {
             heading4Scale: 1.09,
             heading5Scale: 1.03,
             headingWeight: headingNSWeight,
+            heading1Weight: nsWeight(theme.heading1Weight),
+            heading2Weight: nsWeight(theme.heading2Weight),
+            heading3Weight: nsWeight(theme.heading3Weight),
             headingColor: NSColor(theme.headingColor),
+            headingRuleColor: NSColor(theme.headingRuleColor),
             headingSpacingBeforeH1: max(12, fontSize * CGFloat(typo.headingSpacing) * 0.62),
             headingSpacingBeforeH2: max(10, fontSize * CGFloat(typo.headingSpacing) * 0.50),
             headingSpacingAfter: max(5, fontSize * CGFloat(typo.paragraphSpacing) * 0.28),
+            heading1Alignment: theme.heading1Alignment,
+            heading1RuleStyle: theme.heading1RuleStyle,
             heading2RuleStyle: theme.heading2RuleStyle,
             blockquoteBackgroundColor: NSColor(theme.blockquoteBackground),
             blockquoteBorderColor: NSColor(theme.blockquoteBorderColor),
-            blockquoteRuleWidth: max(2, theme.quoteRuleWidth),
+            blockquoteRuleWidth: max(1.5, theme.quoteRuleWidth),
+            blockquoteCornerRadius: theme.quoteCornerRadius,
             blockquoteItalic: theme.quoteItalic,
-            listMarkerColor: chromeAccent,
+            listMarkerColor: markerColor,
             calmInternalLinks: true
         )
     }

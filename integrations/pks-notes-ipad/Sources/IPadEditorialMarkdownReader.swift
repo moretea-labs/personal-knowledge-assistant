@@ -315,21 +315,34 @@ struct IPadEditorialMarkdownReader: View {
     private func blockView(_ block: IPadMarkdownBlock) -> some View {
         switch block.kind {
         case .heading(let level, let text, let headingIndex):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(inlineAttributed(text))
-                    .font(appearance.headingFont(level: level))
-                    .foregroundStyle(appearance.theme.ink)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            let hasAccentBar = level == 2 && appearance.theme.heading2RuleStyle == .accentBar
+            VStack(alignment: .leading, spacing: level == 2 ? 6 : 8) {
+                HStack(alignment: .center, spacing: hasAccentBar ? 10 : 0) {
+                    if hasAccentBar {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(appearance.theme.accent)
+                            .frame(width: 3.5)
+                            .padding(.vertical, 2)
+                    }
+                    Text(inlineAttributed(text))
+                        .font(appearance.headingFont(level: level))
+                        .foregroundStyle(appearance.theme.headingColor)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
                 if level == 1 {
                     Rectangle()
                         .fill(appearance.theme.hairline)
                         .frame(height: 1)
                         .padding(.top, 2)
+                } else if level == 2 && appearance.theme.heading2RuleStyle == .underlined {
+                    Rectangle()
+                        .fill(appearance.theme.headingColor.opacity(0.18))
+                        .frame(height: 1)
                 }
             }
-            .padding(.top, level == 1 ? 6 : (level == 2 ? 12 : 6))
+            .padding(.top, level == 1 ? 8 : (level == 2 ? 14 : 8))
             .id("heading-anchor-\(headingIndex)")
 
         case .paragraph(let text):
@@ -403,7 +416,7 @@ struct IPadEditorialMarkdownReader: View {
                 .frame(width: 3)
 
             Text(inlineAttributed(text))
-                .font(appearance.bodyFont())
+                .font(appearance.theme.blockquoteItalic ? appearance.bodyFont().italic() : appearance.bodyFont())
                 .foregroundStyle(appearance.theme.secondaryInk)
                 .lineSpacing(appearance.readingScale.lineSpacing)
                 .textSelection(.enabled)
@@ -413,7 +426,7 @@ struct IPadEditorialMarkdownReader: View {
         .padding(.horizontal, 16)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(appearance.theme.surface)
+                .fill(appearance.theme.blockquoteBackground)
         )
     }
 

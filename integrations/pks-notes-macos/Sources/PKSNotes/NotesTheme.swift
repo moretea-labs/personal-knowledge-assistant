@@ -644,44 +644,123 @@ extension NotesTheme {
         }
     }
 
-    var headingDesign: Font.Design { self == .system || self == .leafspan ? .serif : typography.design }
-    var headingColor: Color {
-        switch self {
-        case .lapis: Self.pair("#214A7B", "#9AC2F5")
-        case .matcha: Self.pair("#2B5239", "#9ED1AF")
-        case .newsprint: Self.pair("#221E1A", "#F0E8D8")
-        case .leafspan: Self.pair("#2E2219", "#F5EBDF")
-        case .nord: Self.pair("#3B526E", "#88C0D0")
-        case .catppuccin: Self.pair("#4C4F69", "#CBA6F7")
-        case .tokyoNight: Self.pair("#24283B", "#7AA2F7")
-        case .obsidian: Self.pair("#2D235A", "#C4B5FD")
-        case .solarized: Self.pair("#073642", "#93A1A1")
-        default: ink
+    var headingDesign: Font.Design {
+        if case .community(let package) = self { return package.typography.design }
+        return self == .system || self == .leafspan ? .serif : typography.design
+    }
+    var heading1Alignment: ReadingHeadingAlignment {
+        if case .community(let package) = self,
+           package.typography.heading1Alignment == "center" {
+            return .center
         }
+        return .leading
+    }
+    var heading1Weight: Font.Weight {
+        if case .community(let package) = self,
+           let raw = package.typography.heading1Weight {
+            return CommunityReadingTheme.Typography.resolvedWeight(raw)
+        }
+        return typography.headingWeight
+    }
+    var heading2Weight: Font.Weight {
+        if case .community(let package) = self,
+           let raw = package.typography.heading2Weight {
+            return CommunityReadingTheme.Typography.resolvedWeight(raw)
+        }
+        return typography.headingWeight
+    }
+    var heading3Weight: Font.Weight {
+        if case .community(let package) = self,
+           let raw = package.typography.heading3Weight {
+            return CommunityReadingTheme.Typography.resolvedWeight(raw)
+        }
+        return .semibold
+    }
+    var headingColor: Color {
+        if case .community(let package) = self,
+           let headingColor = package.blocks.headingColor {
+            return headingColor.color()
+        }
+        switch self {
+        case .lapis: return Self.pair("#214A7B", "#9AC2F5")
+        case .matcha: return Self.pair("#2B5239", "#9ED1AF")
+        case .newsprint: return Self.pair("#221E1A", "#F0E8D8")
+        case .leafspan: return Self.pair("#2E2219", "#F5EBDF")
+        case .nord: return Self.pair("#3B526E", "#88C0D0")
+        case .catppuccin: return Self.pair("#4C4F69", "#CBA6F7")
+        case .tokyoNight: return Self.pair("#24283B", "#7AA2F7")
+        case .obsidian: return Self.pair("#2D235A", "#C4B5FD")
+        case .solarized: return Self.pair("#073642", "#93A1A1")
+        default: return ink
+        }
+    }
+    var heading1RuleStyle: ReadingHeadingStyle {
+        if case .community(let package) = self,
+           package.blocks.heading1RuleStyle == "underlined" {
+            return .underlined
+        }
+        return .none
     }
     var heading2RuleStyle: ReadingHeadingStyle {
+        if case .community(let package) = self,
+           let rule = package.blocks.heading2RuleStyle {
+            switch rule {
+            case "underlined": return .underlined
+            case "accentBar": return .accentBar
+            default: return .none
+            }
+        }
         switch self {
-        case .lapis: .accentBar
-        case .newsprint, .leafspan, .matcha: .underlined
-        default: .none
+        case .lapis: return .accentBar
+        case .newsprint, .leafspan, .matcha: return .underlined
+        default: return .none
         }
     }
+    var headingRuleColor: Color {
+        if case .community(let package) = self,
+           let ruleColor = package.blocks.headingRuleColor {
+            return ruleColor.color()
+        }
+        return chromeAccent.opacity(0.22)
+    }
     var blockquoteBackground: Color {
+        if case .community(let package) = self,
+           let bg = package.blocks.blockquoteBackground {
+            return bg.color()
+        }
         switch self {
-        case .lapis: chromeAccent.opacity(0.065)
-        case .matcha: chromeAccent.opacity(0.070)
-        case .newsprint: ink.opacity(0.038)
-        case .leafspan: chromeAccent.opacity(0.055)
-        default: ink.opacity(0.032)
+        case .lapis: return chromeAccent.opacity(0.065)
+        case .matcha: return chromeAccent.opacity(0.070)
+        case .newsprint: return ink.opacity(0.038)
+        case .leafspan: return chromeAccent.opacity(0.055)
+        default: return ink.opacity(0.032)
         }
     }
     var blockquoteBorderColor: Color {
+        if case .community(let package) = self,
+           let border = package.blocks.blockquoteBorderColor {
+            return border.color()
+        }
         switch self {
         case .lapis, .matcha, .leafspan, .newsprint, .nord, .catppuccin, .tokyoNight, .obsidian, .solarized:
-            chromeAccent.opacity(0.62)
+            return chromeAccent.opacity(0.62)
         default:
-            chromeAccent.opacity(0.48)
+            return chromeAccent.opacity(0.48)
         }
+    }
+    var quoteCornerRadius: CGFloat {
+        if case .community(let package) = self,
+           let radius = package.blocks.blockquoteCornerRadius {
+            return CGFloat(radius)
+        }
+        return 8
+    }
+    var listMarkerColor: Color {
+        if case .community(let package) = self,
+           let color = package.blocks.listMarkerColor {
+            return color.color()
+        }
+        return chromeAccent
     }
     var quoteRuleWidth: CGFloat {
         if case .community(let package) = self { return CGFloat(package.blocks.quoteRuleWidth) }
@@ -713,4 +792,9 @@ enum ReadingHeadingStyle: Equatable {
     case none
     case underlined
     case accentBar
+}
+
+enum ReadingHeadingAlignment: Equatable {
+    case leading
+    case center
 }

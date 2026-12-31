@@ -56,7 +56,7 @@ enum MacLiveMarkdownStyler {
                 presentDecorations.insert(.bulletMarkers)
             case .taskItem:
                 presentDecorations.insert(.taskCheckboxes)
-            case .heading(let level) where level == 2 && theme.heading2RuleStyle != .none:
+            case .heading(let level) where (level == 1 && theme.heading1RuleStyle != .none) || (level == 2 && theme.heading2RuleStyle != .none):
                 presentDecorations.insert(.headingDecorations)
             default:
                 break
@@ -178,7 +178,7 @@ enum MacLiveMarkdownStyler {
     private nonisolated(unsafe) static var paragraphStyleCache: [String: NSParagraphStyle] = [:]
     private nonisolated(unsafe) static var monoFontCache: [String: NSFont] = [:]
 
-    private static func cachedParagraph(key: String, builder: () -> NSParagraphStyle) -> NSParagraphStyle {
+    static func cachedParagraph(key: String, builder: () -> NSParagraphStyle) -> NSParagraphStyle {
         styleCacheLock.lock()
         if let existing = paragraphStyleCache[key] {
             styleCacheLock.unlock()
@@ -236,7 +236,7 @@ enum MacLiveMarkdownStyler {
         let spanDesign: NSFontDescriptor.SystemDesign = isHeadingLine ? theme.headingDesign : theme.bodyDesign
         let spanBaseWeight: NSFont.Weight = {
             if case .heading(let level) = line.kind {
-                return level <= 3 ? theme.headingWeight : .semibold
+                return MacLiveMarkdownBlockStyler.headingWeight(for: level, theme: theme)
             }
             return .regular
         }()
@@ -399,7 +399,8 @@ enum MacLiveMarkdownStyler {
                 depth: depthInt,
                 color: theme.blockquoteBorderColor ?? theme.accentColor.withAlphaComponent(0.52),
                 backgroundColor: theme.blockquoteBackgroundColor,
-                width: theme.blockquoteRuleWidth
+                width: theme.blockquoteRuleWidth,
+                cornerRadius: theme.blockquoteCornerRadius
             )
         ]
         if theme.blockquoteItalic {
@@ -672,54 +673,14 @@ enum MacLiveMarkdownStyler {
         theme: LeafspanLiveMarkdownTheme,
         hiddenFont: NSFont
     ) {
-        let scale: CGFloat = switch level {
-        case 1: theme.heading1Scale
-        case 2: theme.heading2Scale
-        case 3: theme.heading3Scale
-        case 4: theme.heading4Scale
-        default: theme.heading5Scale
-        }
-        let font = LiveMarkdownFontCache.font(
-            size: (theme.bodyFontSize * scale).rounded(),
-            design: theme.headingDesign,
-            weight: level <= 3 ? theme.headingWeight : .semibold,
-            italic: false
+        MacLiveMarkdownBlockStyler.applyHeading(
+            line,
+            level: level,
+            to: storage,
+            isActive: isActive,
+            theme: theme,
+            hiddenFont: hiddenFont
         )
-        let before = level == 1 ? theme.headingSpacingBeforeH1 : theme.headingSpacingBeforeH2
-        let after = theme.headingSpacingAfter
-        let hasAccentBar = level == 2 && theme.heading2RuleStyle == .accentBar
-        let extraIndent: CGFloat = hasAccentBar ? 10 : 0
-        let p = cachedParagraph(key: "heading:\(level == 1 ? 1 : 2):\(theme.lineSpacing):\(Int(before)):\(Int(after)):\(hasAccentBar)") {
-            let p = NSMutableParagraphStyle()
-            p.lineSpacing = max(2, theme.lineSpacing * 0.6)
-            p.paragraphSpacingBefore = before
-            p.paragraphSpacing = hasAccentBar ? max(after, 7) : (level == 2 && theme.heading2RuleStyle == .underlined ? max(after, 9) : after)
-            p.firstLineHeadIndent = extraIndent
-            p.headIndent = extraIndent
-            return p
-        }
-        var attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: theme.headingColor ?? theme.inkColor,
-            .paragraphStyle: p
-        ]
-        if level == 2 && theme.heading2RuleStyle != .none {
-            let decoColor = theme.heading2RuleStyle == .accentBar
-                ? (theme.listMarkerColor ?? theme.accentColor)
-                : (theme.headingColor ?? theme.inkColor).withAlphaComponent(0.18)
-            attrs[.leafspanHeadingDecoration] = LiveMarkdownHeadingDecoration(
-                style: theme.heading2RuleStyle,
-                color: decoColor
-            )
-        }
-        storage.addAttributes(attrs, range: line.lineRange)
-        if let prefix = line.syntaxPrefixRange {
-            if isActive {
-                storage.addAttributes([.font: font, .foregroundColor: theme.syntaxRevealColor], range: prefix)
-            } else {
-                storage.addAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear], range: prefix)
-            }
-        }
     }
 
     private static func applyTaskItem(
