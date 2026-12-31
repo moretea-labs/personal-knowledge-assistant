@@ -19,7 +19,7 @@ enum MacLiveMarkdownStyler {
             source,
             externalReferenceDefinitions: externalReferenceDefinitions
         )
-        let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+        let baseFont = LiveMarkdownFontCache.font(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false)
         let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
         let hiddenFont = Self.cachedHiddenFont
         let baseParagraph = makeBaseParagraph(lineSpacing: theme.lineSpacing)
@@ -56,6 +56,8 @@ enum MacLiveMarkdownStyler {
                 presentDecorations.insert(.bulletMarkers)
             case .taskItem:
                 presentDecorations.insert(.taskCheckboxes)
+            case .heading(let level) where level == 2 && theme.heading2RuleStyle != .none:
+                presentDecorations.insert(.headingDecorations)
             default:
                 break
             }
@@ -134,7 +136,7 @@ enum MacLiveMarkdownStyler {
 
         guard !changedLines.isEmpty else { return true }
 
-        let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+        let baseFont = LiveMarkdownFontCache.font(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false)
         let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
         let hiddenFont = Self.cachedHiddenFont
         let baseAttrs: [NSAttributedString.Key: Any] = [
@@ -231,6 +233,17 @@ enum MacLiveMarkdownStyler {
         )
         let lineFontSize = fontSize(for: line.kind, theme: theme)
         let isHeadingLine: Bool = if case .heading = line.kind { true } else { false }
+        let spanDesign: NSFontDescriptor.SystemDesign = isHeadingLine ? theme.headingDesign : theme.bodyDesign
+        let spanBaseWeight: NSFont.Weight = {
+            if case .heading(let level) = line.kind {
+                return level <= 3 ? theme.headingWeight : .semibold
+            }
+            return .regular
+        }()
+        let spanBaseItalic: Bool = {
+            if case .blockquote = line.kind { return theme.blockquoteItalic }
+            return false
+        }()
         for span in line.inlineSpans {
             applyInlineSpan(
                 span,
@@ -238,6 +251,9 @@ enum MacLiveMarkdownStyler {
                 isActiveLine: isActive,
                 baseFontSize: lineFontSize,
                 preserveBold: isHeadingLine,
+                fontDesign: spanDesign,
+                baseWeight: spanBaseWeight,
+                baseItalic: spanBaseItalic,
                 theme: theme,
                 hiddenFont: hiddenFont,
                 monoFont: monoFont
@@ -291,11 +307,11 @@ enum MacLiveMarkdownStyler {
     private static func fontSize(for kind: LeafspanLiveMarkdownLineKind, theme: LeafspanLiveMarkdownTheme) -> CGFloat {
         if case .heading(let level) = kind {
             let scale: CGFloat = switch level {
-            case 1: 1.65
-            case 2: 1.38
-            case 3: 1.20
-            case 4: 1.10
-            default: 1.03
+            case 1: theme.heading1Scale
+            case 2: theme.heading2Scale
+            case 3: theme.heading3Scale
+            case 4: theme.heading4Scale
+            default: theme.heading5Scale
             }
             return (theme.bodyFontSize * scale).rounded()
         }
@@ -342,16 +358,18 @@ enum MacLiveMarkdownStyler {
         if isActive {
             storage.addAttribute(.foregroundColor, value: theme.syntaxRevealColor, range: prefix)
         } else if isOrdered {
+            let markerColor = theme.listMarkerColor ?? theme.accentColor
             let numFont = cachedMonoFont(size: theme.bodyFontSize, weight: .semibold, digits: true)
             storage.addAttributes([
                 .font: numFont,
-                .foregroundColor: theme.accentColor
+                .foregroundColor: markerColor
             ], range: prefix)
         } else {
+            let markerColor = theme.listMarkerColor ?? theme.accentColor
             storage.addAttributes([
                 .font: hiddenFont,
                 .foregroundColor: NSColor.clear,
-                .leafspanBulletMarker: LiveMarkdownBulletMarker(level: levelInt, color: theme.accentColor)
+                .leafspanBulletMarker: LiveMarkdownBulletMarker(level: levelInt, color: markerColor)
             ], range: prefix)
         }
     }
@@ -374,11 +392,25 @@ enum MacLiveMarkdownStyler {
             p.headIndent = 14 * depth
             return p
         }
-        storage.addAttributes([
+        var bqAttrs: [NSAttributedString.Key: Any] = [
             .paragraphStyle: p,
             .foregroundColor: theme.mutedInkColor,
-            .leafspanBlockquoteBar: LiveMarkdownBlockquoteBar(depth: depthInt, color: theme.accentColor.withAlphaComponent(0.52))
-        ], range: line.lineRange)
+            .leafspanBlockquoteBar: LiveMarkdownBlockquoteBar(
+                depth: depthInt,
+                color: theme.blockquoteBorderColor ?? theme.accentColor.withAlphaComponent(0.52),
+                backgroundColor: theme.blockquoteBackgroundColor,
+                width: theme.blockquoteRuleWidth
+            )
+        ]
+        if theme.blockquoteItalic {
+            bqAttrs[.font] = LiveMarkdownFontCache.font(
+                size: theme.bodyFontSize,
+                design: theme.bodyDesign,
+                weight: .regular,
+                italic: true
+            )
+        }
+        storage.addAttributes(bqAttrs, range: line.lineRange)
         hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
     }
 
@@ -641,21 +673,46 @@ enum MacLiveMarkdownStyler {
         hiddenFont: NSFont
     ) {
         let scale: CGFloat = switch level {
-        case 1: 1.65
-        case 2: 1.38
-        case 3: 1.20
-        case 4: 1.10
-        default: 1.03
+        case 1: theme.heading1Scale
+        case 2: theme.heading2Scale
+        case 3: theme.heading3Scale
+        case 4: theme.heading4Scale
+        default: theme.heading5Scale
         }
-        let font = makeBodyFont(size: (theme.bodyFontSize * scale).rounded(), serif: theme.useSerifFont, bold: true, italic: false)
-        let p = cachedParagraph(key: "heading:\(level == 1 ? 1 : 2):\(theme.lineSpacing)") {
+        let font = LiveMarkdownFontCache.font(
+            size: (theme.bodyFontSize * scale).rounded(),
+            design: theme.headingDesign,
+            weight: level <= 3 ? theme.headingWeight : .semibold,
+            italic: false
+        )
+        let before = level == 1 ? theme.headingSpacingBeforeH1 : theme.headingSpacingBeforeH2
+        let after = theme.headingSpacingAfter
+        let hasAccentBar = level == 2 && theme.heading2RuleStyle == .accentBar
+        let extraIndent: CGFloat = hasAccentBar ? 10 : 0
+        let p = cachedParagraph(key: "heading:\(level == 1 ? 1 : 2):\(theme.lineSpacing):\(Int(before)):\(Int(after)):\(hasAccentBar)") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = max(2, theme.lineSpacing * 0.6)
-            p.paragraphSpacingBefore = level == 1 ? 10 : 8
-            p.paragraphSpacing = 6
+            p.paragraphSpacingBefore = before
+            p.paragraphSpacing = hasAccentBar ? max(after, 7) : (level == 2 && theme.heading2RuleStyle == .underlined ? max(after, 9) : after)
+            p.firstLineHeadIndent = extraIndent
+            p.headIndent = extraIndent
             return p
         }
-        storage.addAttributes([.font: font, .paragraphStyle: p], range: line.lineRange)
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: theme.headingColor ?? theme.inkColor,
+            .paragraphStyle: p
+        ]
+        if level == 2 && theme.heading2RuleStyle != .none {
+            let decoColor = theme.heading2RuleStyle == .accentBar
+                ? (theme.listMarkerColor ?? theme.accentColor)
+                : (theme.headingColor ?? theme.inkColor).withAlphaComponent(0.18)
+            attrs[.leafspanHeadingDecoration] = LiveMarkdownHeadingDecoration(
+                style: theme.heading2RuleStyle,
+                color: decoColor
+            )
+        }
+        storage.addAttributes(attrs, range: line.lineRange)
         if let prefix = line.syntaxPrefixRange {
             if isActive {
                 storage.addAttributes([.font: font, .foregroundColor: theme.syntaxRevealColor], range: prefix)
@@ -744,6 +801,9 @@ enum MacLiveMarkdownStyler {
         isActiveLine: Bool,
         baseFontSize: CGFloat,
         preserveBold: Bool,
+        fontDesign: NSFontDescriptor.SystemDesign,
+        baseWeight: NSFont.Weight,
+        baseItalic: Bool,
         theme: LeafspanLiveMarkdownTheme,
         hiddenFont: NSFont,
         monoFont: NSFont
@@ -754,6 +814,9 @@ enum MacLiveMarkdownStyler {
             isActiveLine: isActiveLine,
             baseFontSize: baseFontSize,
             preserveBold: preserveBold,
+            fontDesign: fontDesign,
+            baseWeight: baseWeight,
+            baseItalic: baseItalic,
             theme: theme,
             hiddenFont: hiddenFont,
             monoFont: monoFont

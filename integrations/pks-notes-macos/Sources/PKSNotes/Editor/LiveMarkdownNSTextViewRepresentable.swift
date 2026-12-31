@@ -159,16 +159,37 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     }
 
     private func applyPlaceholderStyle(to textView: LiveMarkdownNSTextView) {
-        let useSerif = theme.typography.design == .serif
+        let type = theme.typography
+        let bodyDesign = LiveMarkdownCoordinatorSupport.nsDesign(type.design)
+        let headingDesign = LiveMarkdownCoordinatorSupport.nsDesign(theme.headingDesign)
+        let headingScale = CGFloat(type.heading1)
+        let headingWeight = LiveMarkdownCoordinatorSupport.nsWeight(type.headingWeight)
+        let useSerif = type.design == .serif
         let targetColor = NSColor(theme.ink).withAlphaComponent(0.36)
+        let targetHeadingColor = NSColor(theme.headingColor).withAlphaComponent(0.40)
         if textView.placeholderFontSize != fontSize {
             textView.placeholderFontSize = fontSize
         }
         if textView.placeholderUseSerifFont != useSerif {
             textView.placeholderUseSerifFont = useSerif
         }
+        if textView.placeholderBodyDesign != bodyDesign {
+            textView.placeholderBodyDesign = bodyDesign
+        }
+        if textView.placeholderHeadingDesign != headingDesign {
+            textView.placeholderHeadingDesign = headingDesign
+        }
+        if textView.placeholderHeadingScale != headingScale {
+            textView.placeholderHeadingScale = headingScale
+        }
+        if textView.placeholderHeadingWeight != headingWeight {
+            textView.placeholderHeadingWeight = headingWeight
+        }
         if textView.placeholderColor != targetColor {
             textView.placeholderColor = targetColor
+        }
+        if textView.placeholderHeadingColor != targetHeadingColor {
+            textView.placeholderHeadingColor = targetHeadingColor
         }
     }
 

@@ -106,21 +106,74 @@ final class LiveMarkdownScrollJumpGuard {
 }
 
 enum LiveMarkdownCoordinatorSupport {
+    static func nsDesign(_ design: Font.Design) -> NSFontDescriptor.SystemDesign {
+        switch design {
+        case .serif: .serif
+        case .rounded: .rounded
+        case .monospaced: .monospaced
+        default: .default
+        }
+    }
+
+    static func nsWeight(_ weight: Font.Weight) -> NSFont.Weight {
+        switch weight {
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        default: .semibold
+        }
+    }
+
     static func makeLiveTheme(_ theme: NotesTheme, fontSize: CGFloat, lineSpacing: CGFloat) -> LeafspanLiveMarkdownTheme {
         let ink = NSColor(theme.ink)
         let link = NSColor(theme.linkColor)
+        let chromeAccent = NSColor(theme.chromeAccent)
+        let typo = theme.typography
+        let headingNSWeight: NSFont.Weight = switch typo.headingWeight {
+        case .ultraLight: .ultraLight
+        case .thin: .thin
+        case .light: .light
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        case .heavy: .heavy
+        case .black: .black
+        default: .semibold
+        }
         return LeafspanLiveMarkdownTheme(
             bodyFontSize: fontSize,
             lineSpacing: lineSpacing,
-            useSerifFont: theme.typography.design == .serif,
+            useSerifFont: typo.design == .serif,
             inkColor: ink,
-            mutedInkColor: ink.withAlphaComponent(0.58),
+            mutedInkColor: ink.withAlphaComponent(0.60),
             syntaxRevealColor: ink.withAlphaComponent(0.38),
             accentColor: link,
             linkColor: link,
             codeBackgroundColor: NSColor(theme.codeBackground),
             codeTextColor: ink,
-            highlightBackgroundColor: NSColor.systemYellow.withAlphaComponent(0.28)
+            highlightBackgroundColor: NSColor.systemYellow.withAlphaComponent(0.28),
+            bodyDesign: nsDesign(typo.design),
+            headingDesign: nsDesign(theme.headingDesign),
+            headingUseSerifFont: theme.headingDesign == .serif,
+            heading1Scale: min(1.94, max(1.45, CGFloat(typo.heading1) * 0.86)),
+            heading2Scale: min(1.58, max(1.24, CGFloat(typo.heading2) * 0.96)),
+            heading3Scale: min(1.32, max(1.10, CGFloat(typo.heading3))),
+            heading4Scale: 1.09,
+            heading5Scale: 1.03,
+            headingWeight: headingNSWeight,
+            headingColor: NSColor(theme.headingColor),
+            headingSpacingBeforeH1: max(12, fontSize * CGFloat(typo.headingSpacing) * 0.62),
+            headingSpacingBeforeH2: max(10, fontSize * CGFloat(typo.headingSpacing) * 0.50),
+            headingSpacingAfter: max(5, fontSize * CGFloat(typo.paragraphSpacing) * 0.28),
+            heading2RuleStyle: theme.heading2RuleStyle,
+            blockquoteBackgroundColor: NSColor(theme.blockquoteBackground),
+            blockquoteBorderColor: NSColor(theme.blockquoteBorderColor),
+            blockquoteRuleWidth: max(2, theme.quoteRuleWidth),
+            blockquoteItalic: theme.quoteItalic,
+            listMarkerColor: chromeAccent,
+            calmInternalLinks: true
         )
     }
 
@@ -132,14 +185,12 @@ enum LiveMarkdownCoordinatorSupport {
         fontSize: CGFloat,
         lineSpacing: CGFloat
     ) {
-        let fallbackFont: NSFont
-        if theme.typography.design == .serif,
-           let descriptor = NSFont.systemFont(ofSize: fontSize).fontDescriptor.withDesign(.serif),
-           let serifFont = NSFont(descriptor: descriptor, size: fontSize) {
-            fallbackFont = serifFont
-        } else {
-            fallbackFont = NSFont.systemFont(ofSize: fontSize)
-        }
+        let fallbackFont = LiveMarkdownFontCache.font(
+            size: fontSize,
+            design: nsDesign(theme.typography.design),
+            weight: .regular,
+            italic: false
+        )
         let baseParagraph = NSMutableParagraphStyle()
         baseParagraph.lineSpacing = lineSpacing
         baseParagraph.paragraphSpacing = max(4, lineSpacing * 0.65)

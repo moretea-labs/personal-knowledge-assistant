@@ -14,20 +14,20 @@ enum LiveMarkdownLinkStyleHelper {
             attrs = [
                 .foregroundColor: theme.linkColor,
                 .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .underlineColor: theme.linkColor.withAlphaComponent(0.42)
+                .underlineColor: theme.linkColor.withAlphaComponent(0.32)
             ]
         case .sameDocumentAnchor:
-            attrs = [
-                .foregroundColor: theme.accentColor.withAlphaComponent(0.88),
-                .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .underlineColor: theme.accentColor.withAlphaComponent(0.24)
-            ]
+            attrs = [.foregroundColor: theme.accentColor.withAlphaComponent(0.88)]
+            if !theme.calmInternalLinks {
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.underlineColor] = theme.accentColor.withAlphaComponent(0.24)
+            }
         case .internalWorkspace:
-            attrs = [
-                .foregroundColor: theme.accentColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .underlineColor: theme.accentColor.withAlphaComponent(0.26)
-            ]
+            attrs = [.foregroundColor: theme.accentColor]
+            if !theme.calmInternalLinks {
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.underlineColor] = theme.accentColor.withAlphaComponent(0.26)
+            }
         }
         if let url = LeafspanWikiLinkCodec.linkURL(for: urlString) {
             attrs[.link] = url
@@ -40,10 +40,12 @@ enum LiveMarkdownLinkStyleHelper {
         theme: LeafspanLiveMarkdownTheme
     ) -> [NSAttributedString.Key: Any] {
         var attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: theme.accentColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue,
-            .underlineColor: theme.accentColor.withAlphaComponent(0.26)
+            .foregroundColor: theme.accentColor
         ]
+        if !theme.calmInternalLinks {
+            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            attrs[.underlineColor] = theme.accentColor.withAlphaComponent(0.26)
+        }
         if let url = LeafspanWikiLinkCodec.wikiLinkURL(for: target) {
             attrs[.link] = url
         }

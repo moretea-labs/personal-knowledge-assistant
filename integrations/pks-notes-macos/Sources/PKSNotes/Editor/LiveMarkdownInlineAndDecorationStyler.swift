@@ -8,6 +8,17 @@ extension NSAttributedString.Key {
     static let leafspanTaskCheckbox = NSAttributedString.Key("leafspan.liveMarkdown.taskCheckbox")
     static let leafspanBlockquoteBar = NSAttributedString.Key("leafspan.liveMarkdown.blockquoteBar")
     static let leafspanHorizontalRule = NSAttributedString.Key("leafspan.liveMarkdown.horizontalRule")
+    static let leafspanHeadingDecoration = NSAttributedString.Key("leafspan.liveMarkdown.headingDecoration")
+}
+
+final class LiveMarkdownHeadingDecoration: NSObject {
+    let style: ReadingHeadingStyle
+    let color: NSColor
+
+    init(style: ReadingHeadingStyle, color: NSColor) {
+        self.style = style
+        self.color = color
+    }
 }
 
 final class LiveMarkdownBulletMarker: NSObject {
@@ -35,10 +46,14 @@ final class LiveMarkdownTaskCheckbox: NSObject {
 final class LiveMarkdownBlockquoteBar: NSObject {
     let depth: Int
     let color: NSColor
+    let backgroundColor: NSColor?
+    let width: CGFloat
 
-    init(depth: Int, color: NSColor) {
+    init(depth: Int, color: NSColor, backgroundColor: NSColor? = nil, width: CGFloat = 3) {
         self.depth = depth
         self.color = color
+        self.backgroundColor = backgroundColor
+        self.width = width
     }
 }
 
@@ -46,6 +61,8 @@ struct LeafspanLiveMarkdownTheme {
     let bodyFontSize: CGFloat
     let lineSpacing: CGFloat
     let useSerifFont: Bool
+    let bodyDesign: NSFontDescriptor.SystemDesign
+    let headingDesign: NSFontDescriptor.SystemDesign
     let inkColor: NSColor
     let mutedInkColor: NSColor
     let syntaxRevealColor: NSColor
@@ -54,6 +71,93 @@ struct LeafspanLiveMarkdownTheme {
     let codeBackgroundColor: NSColor
     let codeTextColor: NSColor
     let highlightBackgroundColor: NSColor
+
+    let headingUseSerifFont: Bool
+    let heading1Scale: CGFloat
+    let heading2Scale: CGFloat
+    let heading3Scale: CGFloat
+    let heading4Scale: CGFloat
+    let heading5Scale: CGFloat
+    let headingWeight: NSFont.Weight
+    let headingColor: NSColor?
+    let headingSpacingBeforeH1: CGFloat
+    let headingSpacingBeforeH2: CGFloat
+    let headingSpacingAfter: CGFloat
+    let heading2RuleStyle: ReadingHeadingStyle
+    let blockquoteBackgroundColor: NSColor?
+    let blockquoteBorderColor: NSColor?
+    let blockquoteRuleWidth: CGFloat
+    let blockquoteItalic: Bool
+    let listMarkerColor: NSColor?
+    let calmInternalLinks: Bool
+
+    init(
+        bodyFontSize: CGFloat,
+        lineSpacing: CGFloat,
+        useSerifFont: Bool,
+        inkColor: NSColor,
+        mutedInkColor: NSColor,
+        syntaxRevealColor: NSColor,
+        accentColor: NSColor,
+        linkColor: NSColor,
+        codeBackgroundColor: NSColor,
+        codeTextColor: NSColor,
+        highlightBackgroundColor: NSColor,
+        bodyDesign: NSFontDescriptor.SystemDesign? = nil,
+        headingDesign: NSFontDescriptor.SystemDesign? = nil,
+        headingUseSerifFont: Bool? = nil,
+        heading1Scale: CGFloat = 1.65,
+        heading2Scale: CGFloat = 1.38,
+        heading3Scale: CGFloat = 1.20,
+        heading4Scale: CGFloat = 1.10,
+        heading5Scale: CGFloat = 1.03,
+        headingWeight: NSFont.Weight = .bold,
+        headingColor: NSColor? = nil,
+        headingSpacingBeforeH1: CGFloat = 10,
+        headingSpacingBeforeH2: CGFloat = 8,
+        headingSpacingAfter: CGFloat = 6,
+        heading2RuleStyle: ReadingHeadingStyle = .none,
+        blockquoteBackgroundColor: NSColor? = nil,
+        blockquoteBorderColor: NSColor? = nil,
+        blockquoteRuleWidth: CGFloat = 3,
+        blockquoteItalic: Bool = false,
+        listMarkerColor: NSColor? = nil,
+        calmInternalLinks: Bool = false
+    ) {
+        let resolvedBodyDesign = bodyDesign ?? (useSerifFont ? .serif : .default)
+        let resolvedHeadingUseSerif = headingUseSerifFont ?? useSerifFont
+        self.bodyFontSize = bodyFontSize
+        self.lineSpacing = lineSpacing
+        self.useSerifFont = useSerifFont || resolvedBodyDesign == .serif
+        self.bodyDesign = resolvedBodyDesign
+        self.headingDesign = headingDesign ?? (resolvedHeadingUseSerif ? .serif : resolvedBodyDesign)
+        self.inkColor = inkColor
+        self.mutedInkColor = mutedInkColor
+        self.syntaxRevealColor = syntaxRevealColor
+        self.accentColor = accentColor
+        self.linkColor = linkColor
+        self.codeBackgroundColor = codeBackgroundColor
+        self.codeTextColor = codeTextColor
+        self.highlightBackgroundColor = highlightBackgroundColor
+        self.headingUseSerifFont = resolvedHeadingUseSerif || self.headingDesign == .serif
+        self.heading1Scale = heading1Scale
+        self.heading2Scale = heading2Scale
+        self.heading3Scale = heading3Scale
+        self.heading4Scale = heading4Scale
+        self.heading5Scale = heading5Scale
+        self.headingWeight = headingWeight
+        self.headingColor = headingColor
+        self.headingSpacingBeforeH1 = headingSpacingBeforeH1
+        self.headingSpacingBeforeH2 = headingSpacingBeforeH2
+        self.headingSpacingAfter = headingSpacingAfter
+        self.heading2RuleStyle = heading2RuleStyle
+        self.blockquoteBackgroundColor = blockquoteBackgroundColor
+        self.blockquoteBorderColor = blockquoteBorderColor
+        self.blockquoteRuleWidth = blockquoteRuleWidth
+        self.blockquoteItalic = blockquoteItalic
+        self.listMarkerColor = listMarkerColor
+        self.calmInternalLinks = calmInternalLinks
+    }
 }
 
 struct LiveMarkdownFencedCodeBlock: Equatable {
@@ -70,11 +174,12 @@ struct LiveMarkdownDecorationFlags: OptionSet {
     static let blockquoteBars   = LiveMarkdownDecorationFlags(rawValue: 1 << 2)
     static let horizontalRules  = LiveMarkdownDecorationFlags(rawValue: 1 << 3)
     static let bulletMarkers    = LiveMarkdownDecorationFlags(rawValue: 1 << 4)
-    static let taskCheckboxes   = LiveMarkdownDecorationFlags(rawValue: 1 << 5)
+    static let taskCheckboxes     = LiveMarkdownDecorationFlags(rawValue: 1 << 5)
+    static let headingDecorations = LiveMarkdownDecorationFlags(rawValue: 1 << 6)
 
     static let all: LiveMarkdownDecorationFlags = [
         .codeBlockCards, .inlineCodePills, .blockquoteBars,
-        .horizontalRules, .bulletMarkers, .taskCheckboxes
+        .horizontalRules, .bulletMarkers, .taskCheckboxes, .headingDecorations
     ]
 }
 
@@ -144,10 +249,14 @@ enum MacLiveMarkdownInlineStyler {
         isActiveLine: Bool,
         baseFontSize: CGFloat,
         preserveBold: Bool,
+        fontDesign: NSFontDescriptor.SystemDesign? = nil,
+        baseWeight: NSFont.Weight = .regular,
+        baseItalic: Bool = false,
         theme: LeafspanLiveMarkdownTheme,
         hiddenFont: NSFont,
         monoFont: NSFont
     ) {
+        let resolvedDesign = fontDesign ?? theme.bodyDesign
         let spanMonoFont = baseFontSize > theme.bodyFontSize
             ? MacLiveMarkdownStyler.cachedMonoFont(size: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
             : monoFont
@@ -161,13 +270,14 @@ enum MacLiveMarkdownInlineStyler {
 
         switch span {
         case .bold(let content, let lead, let trail):
-            applyFontTrait(.boldFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
+            applyFontTrait(.boldFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, fontDesign: resolvedDesign, baseWeight: baseWeight, baseItalic: baseItalic)
             styleMarker(lead); styleMarker(trail)
         case .italic(let content, let lead, let trail):
-            applyFontTrait(.italicFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
+            applyFontTrait(.italicFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, fontDesign: resolvedDesign, baseWeight: baseWeight, baseItalic: baseItalic)
             styleMarker(lead); styleMarker(trail)
         case .boldItalic(let content, let lead, let trail):
-            storage.addAttribute(.font, value: LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
+            let resolvedWeight: NSFont.Weight = preserveBold ? .bold : .semibold
+            storage.addAttribute(.font, value: LiveMarkdownFontCache.font(size: baseFontSize, design: resolvedDesign, weight: resolvedWeight, italic: true), range: content)
             styleMarker(lead); styleMarker(trail)
         case .strikethrough(let content, let lead, let trail):
             storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: theme.mutedInkColor], range: content)
@@ -242,24 +352,28 @@ enum MacLiveMarkdownInlineStyler {
         in storage: NSTextStorage,
         baseFontSize: CGFloat,
         preserveBold: Bool,
-        theme: LeafspanLiveMarkdownTheme
+        fontDesign: NSFontDescriptor.SystemDesign,
+        baseWeight: NSFont.Weight,
+        baseItalic: Bool
     ) {
         guard content.location >= 0, content.length > 0, NSMaxRange(content) <= storage.length else { return }
-        let unstyledFont = LiveMarkdownFontCache.bodyFont(
+        let unstyledWeight: NSFont.Weight = preserveBold ? (baseWeight == .regular ? .semibold : baseWeight) : baseWeight
+        let unstyledFont = LiveMarkdownFontCache.font(
             size: baseFontSize,
-            serif: theme.useSerifFont,
-            bold: preserveBold,
-            italic: false
+            design: fontDesign,
+            weight: unstyledWeight,
+            italic: baseItalic
         )
+        let boldTargetWeight: NSFont.Weight = unstyledWeight == .bold ? .bold : .semibold
         var effective = NSRange(location: 0, length: 0)
         if let firstFont = storage.attribute(.font, at: content.location, longestEffectiveRange: &effective, in: content) as? NSFont,
            effective == content,
            firstFont === unstyledFont {
-            let resolved = LiveMarkdownFontCache.bodyFont(
+            let resolved = LiveMarkdownFontCache.font(
                 size: baseFontSize,
-                serif: theme.useSerifFont,
-                bold: preserveBold || trait == .boldFontMask,
-                italic: trait == .italicFontMask
+                design: fontDesign,
+                weight: (preserveBold || trait == .boldFontMask) ? boldTargetWeight : unstyledWeight,
+                italic: baseItalic || trait == .italicFontMask
             )
             storage.addAttribute(.font, value: resolved, range: content)
             return
@@ -267,16 +381,25 @@ enum MacLiveMarkdownInlineStyler {
         var updates: [(NSRange, Bool, Bool)] = []
         storage.enumerateAttribute(.font, in: content, options: []) { value, subrange, _ in
             if let currentFont = value as? NSFont, currentFont === unstyledFont {
-                updates.append((subrange, preserveBold || trait == .boldFontMask, trait == .italicFontMask))
+                updates.append((subrange, preserveBold || trait == .boldFontMask, baseItalic || trait == .italicFontMask))
                 return
             }
             let traits = (value as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
             let bold = preserveBold || trait == .boldFontMask || traits.contains(.boldFontMask)
-            let italic = trait == .italicFontMask || traits.contains(.italicFontMask)
+            let italic = baseItalic || trait == .italicFontMask || traits.contains(.italicFontMask)
             updates.append((subrange, bold, italic))
         }
         for (subrange, bold, italic) in updates {
-            storage.addAttribute(.font, value: LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: bold, italic: italic), range: subrange)
+            storage.addAttribute(
+                .font,
+                value: LiveMarkdownFontCache.font(
+                    size: baseFontSize,
+                    design: fontDesign,
+                    weight: bold ? boldTargetWeight : unstyledWeight,
+                    italic: italic
+                ),
+                range: subrange
+            )
         }
     }
 }

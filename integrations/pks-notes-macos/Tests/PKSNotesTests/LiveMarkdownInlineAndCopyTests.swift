@@ -3018,4 +3018,67 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertEqual(copyButton()?.title.trimmingCharacters(in: .whitespaces), "已复制")
         XCTAssertEqual(copyButton()?.toolTip, "复制代码块")
     }
+
+    func testLiveThemeDrivesHeadingScalesColorsOrnamentsBlockquoteCardsAndCalmLinks() {
+        let source = """
+        # Title One
+
+        ## Section **Two**
+
+        > Editorial quote line
+
+        See [Internal](note.md), [[Wiki Target]], [Section](#sec), and [Web](https://moretea-lab.tech).
+        """
+
+        let lapisStorage = NSTextStorage(string: source)
+        let lapisTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(.lapis, fontSize: 17, lineSpacing: 5)
+        let lapisResult = MacLiveMarkdownStyler.applyLiveStyling(
+            to: lapisStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: lapisTheme,
+            isFocused: false
+        )
+        XCTAssertEqual(lapisResult?.presentDecorations.contains(.headingDecorations), true)
+
+        let ns = source as NSString
+        let h1Range = ns.range(of: "Title One")
+        let h1Font = lapisStorage.attribute(.font, at: h1Range.location, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(h1Font?.pointSize, (17 * lapisTheme.heading1Scale).rounded())
+        let h1Color = lapisStorage.attribute(.foregroundColor, at: h1Range.location, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(h1Color, lapisTheme.headingColor)
+        XCTAssertNotEqual(lapisTheme.headingColor, lapisTheme.inkColor)
+
+        let h2Range = ns.range(of: "Section")
+        let h2Deco = lapisStorage.attribute(.leafspanHeadingDecoration, at: h2Range.location, effectiveRange: nil) as? LiveMarkdownHeadingDecoration
+        XCTAssertEqual(h2Deco?.style, .accentBar)
+        let h2Para = lapisStorage.attribute(.paragraphStyle, at: h2Range.location, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertEqual(h2Para?.firstLineHeadIndent, 10)
+
+        let quoteRange = ns.range(of: "Editorial quote line")
+        let quoteBar = lapisStorage.attribute(.leafspanBlockquoteBar, at: quoteRange.location, effectiveRange: nil) as? LiveMarkdownBlockquoteBar
+        XCTAssertNotNil(quoteBar?.backgroundColor)
+
+        for calmToken in ["Internal", "Wiki Target", "Section"] {
+            let r = ns.range(of: calmToken)
+            XCTAssertNil(lapisStorage.attribute(.underlineStyle, at: r.location, effectiveRange: nil))
+        }
+        let webRange = ns.range(of: "Web")
+        XCTAssertEqual(lapisStorage.attribute(.underlineStyle, at: webRange.location, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
+
+        let newsprintStorage = NSTextStorage(string: source)
+        let newsprintTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(.newsprint, fontSize: 17, lineSpacing: 5)
+        _ = MacLiveMarkdownStyler.applyLiveStyling(
+            to: newsprintStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: newsprintTheme,
+            isFocused: false
+        )
+        let npH2Deco = newsprintStorage.attribute(.leafspanHeadingDecoration, at: h2Range.location, effectiveRange: nil) as? LiveMarkdownHeadingDecoration
+        XCTAssertEqual(npH2Deco?.style, .underlined)
+        let npQuoteFont = newsprintStorage.attribute(.font, at: quoteRange.location, effectiveRange: nil) as? NSFont
+        XCTAssertTrue(
+            npQuoteFont.map { NSFontManager.shared.traits(of: $0).contains(.italicFontMask) } ?? false,
+            "Newsprint blockquotes should apply italic voice in Live Editor"
+        )
+    }
 }

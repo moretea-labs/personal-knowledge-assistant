@@ -3,15 +3,34 @@ import AppKit
 enum LiveMarkdownFontCache {
     private struct Key: Hashable {
         let sizeTenths: Int
-        let serif: Bool
-        let bold: Bool
+        let designRaw: String
+        let weightRaw: CGFloat
         let italic: Bool
     }
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cache: [Key: NSFont] = [:]
 
     static func bodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> NSFont {
-        let key = Key(sizeTenths: Int((size * 10).rounded()), serif: serif, bold: bold, italic: italic)
+        font(
+            size: size,
+            design: serif ? .serif : .default,
+            weight: bold ? .semibold : .regular,
+            italic: italic
+        )
+    }
+
+    static func font(
+        size: CGFloat,
+        design: NSFontDescriptor.SystemDesign,
+        weight: NSFont.Weight,
+        italic: Bool = false
+    ) -> NSFont {
+        let key = Key(
+            sizeTenths: Int((size * 10).rounded()),
+            designRaw: design.rawValue,
+            weightRaw: weight.rawValue,
+            italic: italic
+        )
         lock.lock()
         if let cached = cache[key] {
             lock.unlock()
@@ -20,18 +39,18 @@ enum LiveMarkdownFontCache {
         lock.unlock()
 
         let base: NSFont
-        if serif, let serifDesc = NSFont.systemFont(ofSize: size).fontDescriptor.withDesign(.serif),
-           let serifFont = NSFont(descriptor: serifDesc, size: size) {
-            base = serifFont
+        if design == .monospaced {
+            base = NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        } else if design != .default,
+                  let desc = NSFont.systemFont(ofSize: size, weight: weight).fontDescriptor.withDesign(design),
+                  let designed = NSFont(descriptor: desc, size: size) {
+            base = designed
         } else {
-            base = NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+            base = NSFont.systemFont(ofSize: size, weight: weight)
         }
-        var traits: NSFontTraitMask = []
-        if bold { traits.insert(.boldFontMask) }
-        if italic { traits.insert(.italicFontMask) }
-        let resolved = traits.isEmpty ? base : NSFontManager.shared.convert(base, toHaveTrait: traits)
+        let resolved = italic ? NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask) : base
         lock.lock()
-        if cache.count > 128 { cache.removeAll(keepingCapacity: true) }
+        if cache.count > 192 { cache.removeAll(keepingCapacity: true) }
         cache[key] = resolved
         lock.unlock()
         return resolved
