@@ -10,6 +10,7 @@ struct NotesAppearanceSettings: View {
     @AppStorage(AppAppearance.defaultsKey) private var appearanceID = AppAppearance.system.rawValue
     @AppStorage(AppLanguage.defaultsKey) private var languageID = AppLanguage.system.rawValue
     @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.leafspan.rawValue
+    @AppStorage(NotesTheme.tintChromeDefaultsKey) private var tintsChrome = true
     @AppStorage("PKSNotesFontAdjustment") private var fontAdjustment = 0.0
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
@@ -97,22 +98,59 @@ struct NotesAppearanceSettings: View {
 
             Divider()
 
-            settingsGroup(title: language.text("Reading Theme")) {
+            settingsGroup(title: language.localized(en: "Theme", zh: "主题", ja: "テーマ")) {
                 let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(NotesTheme.allCases) { option in
                         ThemeSwatchCard(
                             option: option,
                             title: language.text(option.name),
-                            selected: theme == option
+                            selected: theme == option,
+                            tintsChrome: tintsChrome
                         ) {
                             themeID = option.rawValue
                         }
                     }
+                    ForEach(installedThemes) { package in
+                        let candidate = NotesTheme.community(package)
+                        ThemeSwatchCard(
+                            option: candidate,
+                            title: package.name,
+                            selected: themeID == candidate.rawValue,
+                            tintsChrome: tintsChrome,
+                            isImported: true,
+                            onPreview: { previewTheme = candidate },
+                            onExport: { exportCommunityTheme(package) },
+                            onRemove: {
+                                removalTarget = package
+                                confirmingRemoval = true
+                            }
+                        ) {
+                            themeID = candidate.rawValue
+                        }
+                    }
                 }
-            }
 
-            settingsGroup(title: language.text("Community Themes")) {
+                Toggle(isOn: $tintsChrome) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(language.localized(
+                            en: "Tint window chrome with theme",
+                            zh: "界面色调跟随主题",
+                            ja: "ウィンドウ外観にもテーマ色を適用"
+                        ))
+                        Text(language.localized(
+                            en: "Off keeps macOS neutral toolbar and sidebar while switching paper, typography, and code colors.",
+                            zh: "关闭后顶栏与侧栏保持系统原生中性色调，仅切换纸张、排版与代码配色。",
+                            ja: "オフにするとツールバーとサイドバーは標準の中立色を維持し、紙面・組版・コード色のみ切り替わります。"
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 6)
+                .accessibilityIdentifier("pks-theme-tint-chrome-toggle")
+
                 HStack(spacing: 8) {
                     Button(language.text("Import Theme…")) { importCommunityTheme() }
                         .accessibilityIdentifier("pks-community-theme-import")
@@ -125,37 +163,8 @@ struct NotesAppearanceSettings: View {
                     }
                     .accessibilityIdentifier("pks-community-theme-export-template")
                 }
-                ForEach(installedThemes) { package in
-                    let candidate = NotesTheme.community(package)
-                    HStack(spacing: 8) {
-                        Image(systemName: themeID == candidate.rawValue ? "checkmark.circle.fill" : "paintpalette")
-                            .foregroundStyle(themeID == candidate.rawValue ? Color.accentColor : Color.secondary)
-                        Text(package.name)
-                            .lineLimit(1)
-                        Spacer()
-                        Button(language.text("Preview")) { previewTheme = candidate }
-                            .accessibilityIdentifier("pks-community-theme-preview-" + package.id)
-                        Button(language.text("Apply")) { themeID = candidate.rawValue }
-                            .disabled(themeID == candidate.rawValue)
-                            .accessibilityIdentifier("pks-community-theme-apply-" + package.id)
-                        Menu {
-                            Button(language.text("Export Theme…")) { exportCommunityTheme(package) }
-                            Button(language.text("Remove Theme"), role: .destructive) {
-                                removalTarget = package
-                                confirmingRemoval = true
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .frame(width: 24)
-                        .accessibilityLabel(language.text("Theme Actions"))
-                        .accessibilityIdentifier("pks-community-theme-actions-" + package.id)
-                    }
-                    .padding(.vertical, 4)
-                }
+                .padding(.top, 4)
+
                 if case .community = theme {
                     Button(language.text("Revert to Default Theme")) {
                         themeID = NotesTheme.leafspan.rawValue
@@ -171,8 +180,17 @@ struct NotesAppearanceSettings: View {
 
             Divider()
 
-            Label(language.text("Typography"), systemImage: "textformat.size")
-                .font(.subheadline.weight(.semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Label(language.text("Typography"), systemImage: "textformat.size")
+                    .font(.subheadline.weight(.semibold))
+                Text(language.localized(
+                    en: "Adjustments apply on top of the active theme.",
+                    zh: "以下滑块为基于当前主题默认值的个人微调。",
+                    ja: "以下の調整は現在のテーマの初期値に対する微調整です。"
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
 
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
@@ -488,31 +506,38 @@ private struct ThemeSwatchCard: View {
     let option: NotesTheme
     let title: String
     let selected: Bool
+    var tintsChrome: Bool = true
+    var isImported: Bool = false
+    var onPreview: (() -> Void)? = nil
+    var onExport: (() -> Void)? = nil
+    var onRemove: (() -> Void)? = nil
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.notesLanguage) private var language
 
     var body: some View {
         let syntax = option.syntaxPalette
+        let isCenteredHeading = option.heading1Alignment == .center
+        let showsUnderline = option.heading1RuleStyle == .underlined || option.heading2RuleStyle == .underlined
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 // Editorial mini preview: toolbar + heading ornament + quote callout + code chip
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 4) {
-                        Circle().fill(option.chromeAccent).frame(width: 5, height: 5)
+                        Circle().fill(tintsChrome ? option.chromeAccent : Color.secondary.opacity(0.45)).frame(width: 5, height: 5)
                         RoundedRectangle(cornerRadius: 1.5).fill(option.ink.opacity(0.24)).frame(width: 28, height: 3)
                         Spacer()
-                        RoundedRectangle(cornerRadius: 1.5).fill(option.chromeAccent.opacity(0.28)).frame(width: 10, height: 3)
+                        RoundedRectangle(cornerRadius: 1.5).fill((tintsChrome ? option.chromeAccent : Color.secondary).opacity(0.28)).frame(width: 10, height: 3)
                     }
                     .padding(.horizontal, 7)
                     .frame(height: 12)
-                    .background(option.chromeToolbarSurface(for: colorScheme))
+                    .background(option.chromeToolbarSurface(for: colorScheme, tintsChrome: tintsChrome))
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        // Heading line honoring theme.headingColor + theme.heading2RuleStyle
+                    VStack(alignment: isCenteredHeading ? .center : .leading, spacing: 4) {
+                        // Heading line honoring theme.headingColor + alignment + rule style
                         Group {
-                            switch option.heading2RuleStyle {
-                            case .accentBar:
+                            if option.heading2RuleStyle == .accentBar {
                                 HStack(spacing: 3.5) {
                                     RoundedRectangle(cornerRadius: 1)
                                         .fill(option.chromeAccent)
@@ -521,17 +546,17 @@ private struct ThemeSwatchCard: View {
                                         .fill(option.headingColor)
                                         .frame(width: 48, height: 4)
                                 }
-                            case .underlined:
-                                VStack(alignment: .leading, spacing: 2) {
+                            } else if showsUnderline {
+                                VStack(alignment: isCenteredHeading ? .center : .leading, spacing: 2) {
                                     RoundedRectangle(cornerRadius: 1.5)
                                         .fill(option.headingColor)
                                         .frame(width: 52, height: 4)
                                     Rectangle()
-                                        .fill(option.chromeAccent.opacity(0.32))
+                                        .fill(option.headingRuleColor)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 0.75)
                                 }
-                            case .none:
+                            } else {
                                 RoundedRectangle(cornerRadius: 1.5)
                                     .fill(option.headingColor)
                                     .frame(width: 48, height: 4)
@@ -543,12 +568,13 @@ private struct ThemeSwatchCard: View {
                             .fill(option.ink.opacity(0.30))
                             .frame(maxWidth: 88, maxHeight: 2.5)
                             .frame(height: 2.5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
                         // Tinted blockquote mini-callout
                         HStack(spacing: 3.5) {
                             RoundedRectangle(cornerRadius: 1)
                                 .fill(option.blockquoteBorderColor)
-                                .frame(width: 2, height: 7)
+                                .frame(width: max(1.5, min(3, option.quoteRuleWidth)), height: 7)
                             RoundedRectangle(cornerRadius: 1)
                                 .fill(option.ink.opacity(0.28))
                                 .frame(width: 44, height: 2.5)
@@ -556,7 +582,7 @@ private struct ThemeSwatchCard: View {
                         }
                         .padding(.horizontal, 3.5)
                         .padding(.vertical, 2.5)
-                        .background(option.blockquoteBackground, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                        .background(option.blockquoteBackground, in: RoundedRectangle(cornerRadius: min(4, option.quoteCornerRadius), style: .continuous))
 
                         // Code chip + syntax dots
                         HStack(spacing: 3.5) {
@@ -591,6 +617,30 @@ private struct ThemeSwatchCard: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 2)
+                    if isImported, let id = option.rawValue.split(separator: ":").last {
+                        Menu {
+                            if let onPreview {
+                                Button(language.text("Preview"), action: onPreview)
+                            }
+                            if let onExport {
+                                Button(language.text("Export Theme…"), action: onExport)
+                            }
+                            if let onRemove {
+                                Divider()
+                                Button(language.text("Remove Theme"), role: .destructive, action: onRemove)
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16, height: 16)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .frame(width: 16)
+                        .accessibilityLabel(language.text("Theme Actions"))
+                        .accessibilityIdentifier("pks-community-theme-actions-" + String(id))
+                    }
                     if selected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11.5))

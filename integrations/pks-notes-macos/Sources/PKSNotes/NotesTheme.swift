@@ -209,8 +209,21 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         }
     }
 
+    static let tintChromeDefaultsKey = "PKSNotesThemeTintsChrome"
+
+    static var tintsChrome: Bool {
+        if UserDefaults.standard.object(forKey: tintChromeDefaultsKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: tintChromeDefaultsKey)
+    }
+
     /// Unified opaque secondary toolbar surface harmonized with the active theme's color temperature.
-    func chromeToolbarSurface(for colorScheme: ColorScheme) -> Color {
+    /// Returns the neutral macOS toolbar surface when the user disables chrome tinting.
+    func chromeToolbarSurface(for colorScheme: ColorScheme, tintsChrome: Bool? = nil) -> Color {
+        guard tintsChrome ?? Self.tintsChrome else {
+            return NotesGeometry.secondaryToolbarSurface(for: colorScheme)
+        }
         if case .community(let package) = self, let chrome = package.chrome {
             return chrome.toolbarSurface.color()
         }
@@ -247,7 +260,10 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     }
 
     /// Whisper-light translucent tint over `.ultraThinMaterial` for non-content chrome (sidebar/outer frame).
-    func chromeGlassTint(for colorScheme: ColorScheme) -> Color {
+    func chromeGlassTint(for colorScheme: ColorScheme, tintsChrome: Bool? = nil) -> Color {
+        guard tintsChrome ?? Self.tintsChrome else {
+            return colorScheme == .dark ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
+        }
         if case .community(let package) = self, let chrome = package.chrome {
             return chrome.glassTint.color().opacity(colorScheme == .dark ? 0.12 : 0.10)
         }
