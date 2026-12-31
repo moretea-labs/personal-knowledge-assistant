@@ -55,6 +55,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         let codeBg = UIColor(theme.codeBackground)
         let bodyDesign: UIFontDescriptor.SystemDesign = useSerifFont ? .serif : .default
         let headingDesign = useSerifFont ? .serif : uiDesign(theme.headingDesign)
+        let resolvedLinkColor = theme.communityThemeID != nil ? UIColor(theme.linkColor) : UIColor.link
+        let resolvedH1Rule: IPadHeadingRuleStyle = theme.communityThemeID != nil ? theme.heading1RuleStyle : .none
         return IPadLiveMarkdownTheme(
             bodyFontSize: fontSize,
             lineSpacing: lineSpacing,
@@ -63,22 +65,35 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             mutedInkColor: ink.withAlphaComponent(0.58),
             syntaxRevealColor: ink.withAlphaComponent(0.38),
             accentColor: accent,
-            linkColor: UIColor.link,
+            linkColor: resolvedLinkColor,
             codeBackgroundColor: codeBg,
             codeTextColor: ink,
             highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28),
             bodyDesign: bodyDesign,
             headingColor: UIColor(theme.headingColor),
+            headingRuleColor: UIColor(theme.headingRuleColor),
             headingDesign: headingDesign,
             heading1Scale: min(1.85, theme.heading1Scale),
             heading2Scale: min(1.52, theme.heading2Scale),
             heading3Scale: min(1.30, theme.heading3Scale),
+            heading4Scale: theme.heading4Scale,
+            heading5Scale: theme.heading5Scale,
+            heading6Scale: theme.heading6Scale,
             headingWeight: uiWeight(theme.headingWeight),
+            heading1Weight: uiWeight(theme.heading1Weight),
+            heading2Weight: uiWeight(theme.heading2Weight),
+            heading3Weight: uiWeight(theme.heading3Weight),
+            heading1Alignment: theme.heading1Alignment,
+            heading1RuleStyle: resolvedH1Rule,
             heading2RuleStyle: theme.heading2RuleStyle,
             blockquoteBackgroundColor: UIColor(theme.blockquoteBackground),
             blockquoteBorderColor: UIColor(theme.quoteBar),
+            blockquoteCornerRadius: min(12, theme.blockquoteCornerRadius),
             blockquoteItalic: theme.blockquoteItalic,
-            calmInternalLinks: true
+            listMarkerColor: UIColor(theme.listMarkerColor),
+            horizontalRuleColor: UIColor(theme.horizontalRuleColor),
+            linkUnderlinePolicy: theme.linkUnderlinePolicy,
+            calmInternalLinks: theme.linkUnderlinePolicy != .always
         )
     }
 

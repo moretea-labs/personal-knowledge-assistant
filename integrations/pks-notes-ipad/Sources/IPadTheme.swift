@@ -3,12 +3,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-enum IPadHeadingRuleStyle: Equatable {
-    case none
-    case underlined
-    case accentBar
-}
-
 enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     case leafspan
     case lapis
@@ -436,141 +430,6 @@ enum IPadColorSchemePreference: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-struct IPadActiveTheme: Equatable {
-    let rawValue: String
-    let displayName: String
-    let preset: IPadThemePreset
-    let communityThemeID: String?
-    let canvas: Color
-    let sidebarCanvas: Color
-    let surface: Color
-    let codeBackground: Color
-    let ink: Color
-    let secondaryInk: Color
-    let mutedInk: Color
-    let accent: Color
-    let hairline: Color
-    let selectionFill: Color
-    let quoteBar: Color
-    let mindMapBranchPalette: [Color]
-    let headingColor: Color
-    let headingDesign: Font.Design
-    let heading1Scale: CGFloat
-    let heading2Scale: CGFloat
-    let heading3Scale: CGFloat
-    let headingWeight: Font.Weight
-    let heading2RuleStyle: IPadHeadingRuleStyle
-    let blockquoteBackground: Color
-    let blockquoteItalic: Bool
-
-    static func from(preset: IPadThemePreset) -> IPadActiveTheme {
-        IPadActiveTheme(
-            rawValue: "preset:\(preset.rawValue)",
-            displayName: preset.displayName,
-            preset: preset,
-            communityThemeID: nil,
-            canvas: preset.canvas,
-            sidebarCanvas: preset.sidebarCanvas,
-            surface: preset.surface,
-            codeBackground: preset.codeBackground,
-            ink: preset.ink,
-            secondaryInk: preset.secondaryInk,
-            mutedInk: preset.mutedInk,
-            accent: preset.accent,
-            hairline: preset.hairline,
-            selectionFill: preset.selectionFill,
-            quoteBar: preset.quoteBar,
-            mindMapBranchPalette: preset.mindMapBranchPalette,
-            headingColor: preset.headingColor,
-            headingDesign: preset.headingDesign,
-            heading1Scale: preset.heading1Scale,
-            heading2Scale: preset.heading2Scale,
-            heading3Scale: preset.heading3Scale,
-            headingWeight: preset.headingWeight,
-            heading2RuleStyle: preset.heading2RuleStyle,
-            blockquoteBackground: preset.blockquoteBackground,
-            blockquoteItalic: preset.blockquoteItalic
-        )
-    }
-
-    static func from(community: LeafspanCommunityTheme, fallback: IPadThemePreset = .leafspan) -> IPadActiveTheme {
-        let canvas = IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark)
-        let ink = IPadThemePreset.pair(community.colors.ink.light, community.colors.ink.dark)
-        let codeBackground = IPadThemePreset.pair(community.colors.codeBackground.light, community.colors.codeBackground.dark)
-        let accentPair = community.chrome?.accent ?? community.colors.link
-        let accent = IPadThemePreset.pair(accentPair.light, accentPair.dark)
-        let sidebarCanvas = community.chrome.map { IPadThemePreset.pair($0.toolbarSurface.light, $0.toolbarSurface.dark) } ?? codeBackground
-        let surface = community.chrome.map { IPadThemePreset.pair($0.glassTint.light, $0.glassTint.dark) } ?? codeBackground
-        let typo = community.typography
-        let design: Font.Design = switch typo.fontDesign {
-        case "serif": .serif
-        case "rounded": .rounded
-        case "monospaced": .monospaced
-        default: .default
-        }
-        let weight: Font.Weight = switch typo.headingWeight {
-        case "bold": .bold
-        case "medium": .medium
-        case "regular": .regular
-        default: .semibold
-        }
-        let headingColor = community.blocks.headingColor.map {
-            IPadThemePreset.pair($0.light, $0.dark)
-        } ?? ink
-        let heading2RuleStyle: IPadHeadingRuleStyle = switch community.blocks.heading2RuleStyle {
-        case "underlined": .underlined
-        case "accentBar": .accentBar
-        default: .none
-        }
-        let blockquoteBackground = community.blocks.blockquoteBackground.map {
-            IPadThemePreset.pair($0.light, $0.dark)
-        } ?? surface
-        let quoteBar = community.blocks.blockquoteBorderColor.map {
-            IPadThemePreset.pair($0.light, $0.dark)
-        } ?? accent.opacity(0.65)
-        return IPadActiveTheme(
-            rawValue: "community:\(community.id)",
-            displayName: community.name,
-            preset: fallback,
-            communityThemeID: community.id,
-            canvas: canvas,
-            sidebarCanvas: sidebarCanvas,
-            surface: surface,
-            codeBackground: codeBackground,
-            ink: ink,
-            secondaryInk: ink.opacity(0.62),
-            mutedInk: ink.opacity(0.42),
-            accent: accent,
-            hairline: ink.opacity(0.09),
-            selectionFill: accent.opacity(0.12),
-            quoteBar: quoteBar,
-            mindMapBranchPalette: [
-                accent,
-                IPadThemePreset.pair("#2E7D63", "#64C5A3"),
-                IPadThemePreset.pair("#A85B2A", "#E39B66"),
-                IPadThemePreset.pair("#6853A6", "#A994EA"),
-                IPadThemePreset.pair("#B14B5C", "#E88B9A"),
-                IPadThemePreset.pair("#3A748A", "#7ABFD6"),
-            ],
-            headingColor: headingColor,
-            headingDesign: design,
-            heading1Scale: CGFloat(typo.heading1).clamped(to: 1.45...2.05),
-            heading2Scale: CGFloat(typo.heading2).clamped(to: 1.24...1.62),
-            heading3Scale: CGFloat(typo.heading3).clamped(to: 1.10...1.36),
-            headingWeight: weight,
-            heading2RuleStyle: heading2RuleStyle,
-            blockquoteBackground: blockquoteBackground,
-            blockquoteItalic: community.blocks.quoteItalic
-        )
-    }
-}
-
-private extension CGFloat {
-    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat {
-        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
-    }
-}
-
 @MainActor
 final class IPadAppearanceStore: ObservableObject {
     @AppStorage("leafspan.ipad.themePreset") private var storedTheme = IPadThemePreset.leafspan.rawValue {
@@ -698,15 +557,21 @@ final class IPadAppearanceStore: ObservableObject {
         switch level {
         case 1:
             scale = theme.heading1Scale
-            weight = theme.headingWeight == .regular ? .semibold : theme.headingWeight
+            weight = theme.heading1Weight
         case 2:
             scale = theme.heading2Scale
-            weight = theme.headingWeight
+            weight = theme.heading2Weight
         case 3:
             scale = theme.heading3Scale
-            weight = theme.headingWeight == .bold ? .semibold : theme.headingWeight
+            weight = theme.heading3Weight
+        case 4:
+            scale = theme.heading4Scale
+            weight = .medium
+        case 5:
+            scale = theme.heading5Scale
+            weight = .medium
         default:
-            scale = 1.08
+            scale = theme.heading6Scale
             weight = .medium
         }
         let design = fontStyle == .sans ? theme.headingDesign : fontStyle.fontDesign

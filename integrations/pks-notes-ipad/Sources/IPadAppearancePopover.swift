@@ -170,6 +170,7 @@ struct IPadAppearancePopover: View {
         }
         .adaptivePopoverFrame(width: 392, height: 540)
         .background(appearance.theme.canvas)
+        .preferredColorScheme(appearance.preferredColorScheme)
     }
 
     private func themeSwatchCard(_ preset: IPadThemePreset) -> some View {

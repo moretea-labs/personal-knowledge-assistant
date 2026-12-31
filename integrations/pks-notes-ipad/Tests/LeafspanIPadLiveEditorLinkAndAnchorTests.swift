@@ -361,4 +361,63 @@ final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
         let nQuoteFont = try XCTUnwrap(newsprintStorage.attribute(.font, at: q1Range.location, effectiveRange: nil) as? UIFont)
         XCTAssertTrue(nQuoteFont.fontDescriptor.symbolicTraits.contains(.traitItalic))
     }
+
+    @MainActor
+    func testLiveThemePropagatesCommunityV3HeadingRuleAlignmentAndUnderlinePolicy() throws {
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let v3 = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "typora-center-test",
+            name: "Typora Center",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                fontDesign: "serif",
+                heading1Alignment: "center"
+            ),
+            blocks: LeafspanCommunityTheme.Blocks(
+                heading1RuleStyle: "underlined",
+                heading2RuleStyle: "none",
+                headingRuleColor: .init(light: "#C9D6E6", dark: "#2F3D52"),
+                blockquoteCornerRadius: 5,
+                listMarkerColor: .init(light: "#2F5F98", dark: "#7FB2F0"),
+                linkUnderlinePolicy: "none"
+            )
+        )
+        let active = IPadActiveTheme.from(community: v3, fallback: .leafspan)
+        let live = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: active,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(live.heading1Alignment, .center)
+        XCTAssertEqual(live.heading1RuleStyle, .underlined)
+        XCTAssertEqual(live.blockquoteCornerRadius, 5, accuracy: 0.001)
+        XCTAssertEqual(live.linkUnderlinePolicy, .none)
+        XCTAssertEqual(live.linkColor, UIColor(active.linkColor))
+
+        let sample = "# Centered Title\n\n> Quoted\n\n- Bullet\n\n[Web](https://example.com)\n"
+        let storage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: live,
+            isFocused: false
+        )
+        let ns = sample as NSString
+        let h1Loc = ns.range(of: "Centered Title").location
+        let h1Para = try XCTUnwrap(storage.attribute(.paragraphStyle, at: h1Loc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(h1Para.alignment, .center)
+        let h1Deco = try XCTUnwrap(storage.attribute(.leafspanIPadHeadingDecoration, at: h1Loc, effectiveRange: nil) as? IPadLiveMarkdownHeadingDecoration)
+        XCTAssertEqual(h1Deco.style, .underlined)
+
+        let quoteLoc = ns.range(of: "Quoted").location
+        let bar = try XCTUnwrap(storage.attribute(.leafspanIPadBlockquoteBar, at: quoteLoc, effectiveRange: nil) as? IPadLiveMarkdownBlockquoteBar)
+        XCTAssertEqual(bar.cornerRadius, 5, accuracy: 0.001)
+
+        let webLoc = ns.range(of: "Web").location
+        XCTAssertNil(storage.attribute(.underlineStyle, at: webLoc, effectiveRange: nil))
+    }
 }

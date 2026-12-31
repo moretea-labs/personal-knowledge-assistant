@@ -46,16 +46,21 @@ final class IPadLiveMarkdownBlockquoteBar: NSObject {
     let depth: Int
     let color: UIColor
     let backgroundColor: UIColor?
+    let cornerRadius: CGFloat
 
-    init(depth: Int, color: UIColor, backgroundColor: UIColor? = nil) {
+    init(depth: Int, color: UIColor, backgroundColor: UIColor? = nil, cornerRadius: CGFloat = 7) {
         self.depth = depth
         self.color = color
         self.backgroundColor = backgroundColor
+        self.cornerRadius = cornerRadius
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? IPadLiveMarkdownBlockquoteBar else { return false }
-        return depth == other.depth && color == other.color && backgroundColor == other.backgroundColor
+        return depth == other.depth
+            && color == other.color
+            && backgroundColor == other.backgroundColor
+            && cornerRadius == other.cornerRadius
     }
 
     override var hash: Int {
@@ -63,6 +68,7 @@ final class IPadLiveMarkdownBlockquoteBar: NSObject {
         hasher.combine(depth)
         hasher.combine(color)
         hasher.combine(backgroundColor)
+        hasher.combine(cornerRadius)
         return hasher.finalize()
     }
 }
@@ -388,7 +394,7 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
                 width: cardWidth,
                 height: rect.height + 4
             )
-            let path = UIBezierPath(roundedRect: cardRect, cornerRadius: 7)
+            let path = UIBezierPath(roundedRect: cardRect, cornerRadius: bar.cornerRadius)
             ctx.setFillColor(cardColor.cgColor)
             ctx.addPath(path.cgPath)
             ctx.fillPath()

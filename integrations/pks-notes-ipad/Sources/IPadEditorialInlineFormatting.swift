@@ -9,7 +9,8 @@ enum IPadEditorialInlineFormatter {
     static func buildInlineAttributed(
         _ source: String,
         accentColor: Color? = nil,
-        linkColor: Color = Color(uiColor: .link)
+        linkColor: Color = Color(uiColor: .link),
+        linkUnderlinePolicy: IPadLinkUnderlinePolicy = .subtle
     ) -> AttributedString {
         var base: AttributedString
         if let cached = IPadRenderMemoCache.inline(for: source) {
@@ -29,7 +30,12 @@ enum IPadEditorialInlineFormatter {
             base = built
         }
         if let accentColor {
-            applyLinkStyles(to: &base, accentColor: accentColor, linkColor: linkColor)
+            applyLinkStyles(
+                to: &base,
+                accentColor: accentColor,
+                linkColor: linkColor,
+                linkUnderlinePolicy: linkUnderlinePolicy
+            )
         }
         return base
     }
@@ -37,7 +43,8 @@ enum IPadEditorialInlineFormatter {
     static func applyLinkStyles(
         to attributed: inout AttributedString,
         accentColor: Color,
-        linkColor: Color = Color(uiColor: .link)
+        linkColor: Color = Color(uiColor: .link),
+        linkUnderlinePolicy: IPadLinkUnderlinePolicy = .subtle
     ) {
         for run in attributed.runs {
             guard let linkURL = run.link else { continue }
@@ -45,13 +52,24 @@ enum IPadEditorialInlineFormatter {
             switch LeafspanLinkKind.classify(url: linkURL, rawString: linkURL.absoluteString) {
             case .externalWeb:
                 attributed[range].foregroundColor = linkColor
-                attributed[range].underlineStyle = Text.LineStyle(pattern: .solid)
+                switch linkUnderlinePolicy {
+                case .always:
+                    attributed[range].underlineStyle = Text.LineStyle(pattern: .solid)
+                case .subtle:
+                    attributed[range].underlineStyle = Text.LineStyle(pattern: .solid, color: linkColor.opacity(0.32))
+                case .none, .hoverOnly:
+                    attributed[range].underlineStyle = nil
+                }
             case .sameDocumentAnchor:
                 attributed[range].foregroundColor = accentColor.opacity(0.9)
-                attributed[range].underlineStyle = Text.LineStyle(pattern: .dot)
+                attributed[range].underlineStyle = linkUnderlinePolicy.showsInternalUnderline
+                    ? Text.LineStyle(pattern: .dot)
+                    : nil
             case .internalWorkspace:
                 attributed[range].foregroundColor = accentColor
-                attributed[range].underlineStyle = Text.LineStyle(pattern: .dash)
+                attributed[range].underlineStyle = linkUnderlinePolicy.showsInternalUnderline
+                    ? Text.LineStyle(pattern: .dash)
+                    : nil
                 attributed[range].backgroundColor = accentColor.opacity(0.08)
             }
         }

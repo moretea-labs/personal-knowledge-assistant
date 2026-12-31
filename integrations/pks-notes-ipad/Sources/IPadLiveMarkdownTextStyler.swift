@@ -15,15 +15,28 @@ struct IPadLiveMarkdownTheme {
     let codeTextColor: UIColor
     let highlightBackgroundColor: UIColor
     let headingColor: UIColor
+    let headingRuleColor: UIColor?
     let headingDesign: UIFontDescriptor.SystemDesign
     let heading1Scale: CGFloat
     let heading2Scale: CGFloat
     let heading3Scale: CGFloat
+    let heading4Scale: CGFloat
+    let heading5Scale: CGFloat
+    let heading6Scale: CGFloat
     let headingWeight: UIFont.Weight
+    let heading1Weight: UIFont.Weight
+    let heading2Weight: UIFont.Weight
+    let heading3Weight: UIFont.Weight
+    let heading1Alignment: IPadHeadingAlignment
+    let heading1RuleStyle: IPadHeadingRuleStyle
     let heading2RuleStyle: IPadHeadingRuleStyle
     let blockquoteBackgroundColor: UIColor?
     let blockquoteBorderColor: UIColor
+    let blockquoteCornerRadius: CGFloat
     let blockquoteItalic: Bool
+    let listMarkerColor: UIColor?
+    let horizontalRuleColor: UIColor?
+    let linkUnderlinePolicy: IPadLinkUnderlinePolicy
     let calmInternalLinks: Bool
 
     init(
@@ -40,15 +53,28 @@ struct IPadLiveMarkdownTheme {
         highlightBackgroundColor: UIColor,
         bodyDesign: UIFontDescriptor.SystemDesign? = nil,
         headingColor: UIColor? = nil,
+        headingRuleColor: UIColor? = nil,
         headingDesign: UIFontDescriptor.SystemDesign? = nil,
         heading1Scale: CGFloat = 1.65,
         heading2Scale: CGFloat = 1.38,
         heading3Scale: CGFloat = 1.20,
+        heading4Scale: CGFloat = 1.09,
+        heading5Scale: CGFloat = 1.03,
+        heading6Scale: CGFloat = 1.00,
         headingWeight: UIFont.Weight = .semibold,
+        heading1Weight: UIFont.Weight? = nil,
+        heading2Weight: UIFont.Weight? = nil,
+        heading3Weight: UIFont.Weight? = nil,
+        heading1Alignment: IPadHeadingAlignment = .leading,
+        heading1RuleStyle: IPadHeadingRuleStyle = .none,
         heading2RuleStyle: IPadHeadingRuleStyle = .none,
         blockquoteBackgroundColor: UIColor? = nil,
         blockquoteBorderColor: UIColor? = nil,
+        blockquoteCornerRadius: CGFloat = 7,
         blockquoteItalic: Bool = false,
+        listMarkerColor: UIColor? = nil,
+        horizontalRuleColor: UIColor? = nil,
+        linkUnderlinePolicy: IPadLinkUnderlinePolicy? = nil,
         calmInternalLinks: Bool = true
     ) {
         let resolvedBodyDesign = bodyDesign ?? (useSerifFont ? .serif : .default)
@@ -65,15 +91,28 @@ struct IPadLiveMarkdownTheme {
         self.codeTextColor = codeTextColor
         self.highlightBackgroundColor = highlightBackgroundColor
         self.headingColor = headingColor ?? inkColor
+        self.headingRuleColor = headingRuleColor
         self.headingDesign = headingDesign ?? resolvedBodyDesign
         self.heading1Scale = heading1Scale
         self.heading2Scale = heading2Scale
         self.heading3Scale = heading3Scale
+        self.heading4Scale = heading4Scale
+        self.heading5Scale = heading5Scale
+        self.heading6Scale = heading6Scale
         self.headingWeight = headingWeight
+        self.heading1Weight = heading1Weight ?? headingWeight
+        self.heading2Weight = heading2Weight ?? headingWeight
+        self.heading3Weight = heading3Weight ?? .semibold
+        self.heading1Alignment = heading1Alignment
+        self.heading1RuleStyle = heading1RuleStyle
         self.heading2RuleStyle = heading2RuleStyle
         self.blockquoteBackgroundColor = blockquoteBackgroundColor
         self.blockquoteBorderColor = blockquoteBorderColor ?? accentColor.withAlphaComponent(0.55)
+        self.blockquoteCornerRadius = blockquoteCornerRadius
         self.blockquoteItalic = blockquoteItalic
+        self.listMarkerColor = listMarkerColor
+        self.horizontalRuleColor = horizontalRuleColor
+        self.linkUnderlinePolicy = linkUnderlinePolicy ?? (calmInternalLinks ? .subtle : .always)
         self.calmInternalLinks = calmInternalLinks
     }
 }
@@ -324,8 +363,9 @@ enum IPadLiveMarkdownStyler {
             case 1: theme.heading1Scale
             case 2: theme.heading2Scale
             case 3: theme.heading3Scale
-            case 4: 1.09
-            default: 1.03
+            case 4: theme.heading4Scale
+            case 5: theme.heading5Scale
+            default: theme.heading6Scale
             }
             return (theme.bodyFontSize * scale).rounded()
         }
@@ -364,16 +404,18 @@ enum IPadLiveMarkdownStyler {
         if isActive {
             storage.addAttribute(.foregroundColor, value: theme.syntaxRevealColor, range: prefix)
         } else if isOrdered {
+            let markerColor = theme.listMarkerColor ?? theme.accentColor
             let numFont = IPadLiveMarkdownFontCache.cachedMonospacedDigitFont(size: theme.bodyFontSize, weight: .semibold)
             storage.addAttributes([
                 .font: numFont,
-                .foregroundColor: theme.accentColor
+                .foregroundColor: markerColor
             ], range: prefix)
         } else {
+            let markerColor = theme.listMarkerColor ?? theme.accentColor
             storage.addAttributes([
                 .font: hiddenFont,
                 .foregroundColor: UIColor.clear,
-                .leafspanIPadBulletMarker: IPadLiveMarkdownBulletMarker(level: levelInt, color: theme.accentColor)
+                .leafspanIPadBulletMarker: IPadLiveMarkdownBulletMarker(level: levelInt, color: markerColor)
             ], range: prefix)
         }
     }
@@ -412,7 +454,8 @@ enum IPadLiveMarkdownStyler {
             value: IPadLiveMarkdownBlockquoteBar(
                 depth: depthInt,
                 color: theme.blockquoteBorderColor,
-                backgroundColor: theme.blockquoteBackgroundColor
+                backgroundColor: theme.blockquoteBackgroundColor,
+                cornerRadius: theme.blockquoteCornerRadius
             ),
             range: line.fullLineRange
         )
@@ -587,7 +630,7 @@ enum IPadLiveMarkdownStyler {
                 .paragraphStyle: p
             ]
             if !isActive {
-                attrs[.leafspanIPadHorizontalRule] = theme.mutedInkColor.withAlphaComponent(0.38)
+                attrs[.leafspanIPadHorizontalRule] = theme.horizontalRuleColor ?? theme.mutedInkColor.withAlphaComponent(0.38)
             }
             storage.addAttributes(attrs, range: line.lineRange)
         case .referenceDefinition:
@@ -698,14 +741,26 @@ enum IPadLiveMarkdownStyler {
         hiddenFont: UIFont
     ) {
         let size = fontSize(for: .heading(level: level), theme: theme)
-        let weight: UIFont.Weight = level <= 2 ? theme.headingWeight : .semibold
+        let weight: UIFont.Weight = switch level {
+        case 1: theme.heading1Weight
+        case 2: theme.heading2Weight
+        case 3: theme.heading3Weight
+        default: .semibold
+        }
         let font = IPadLiveMarkdownFontCache.makeFont(size: size, design: theme.headingDesign, weight: weight, italic: false)
-        let ruleStyle: IPadHeadingRuleStyle = level == 2 ? theme.heading2RuleStyle : .none
+        let ruleStyle: IPadHeadingRuleStyle = switch level {
+        case 1: theme.heading1RuleStyle
+        case 2: theme.heading2RuleStyle
+        default: .none
+        }
         let hasAccentBar = ruleStyle == .accentBar
         let p = NSMutableParagraphStyle()
         p.lineSpacing = max(2, theme.lineSpacing * 0.6)
         p.paragraphSpacingBefore = level == 1 ? 10 : 8
         p.paragraphSpacing = ruleStyle == .underlined ? 9 : (hasAccentBar ? 7 : 6)
+        if level == 1 && theme.heading1Alignment == .center && !isActive {
+            p.alignment = .center
+        }
         if hasAccentBar {
             p.firstLineHeadIndent = 10
             p.headIndent = 10
@@ -721,7 +776,7 @@ enum IPadLiveMarkdownStyler {
         if ruleStyle != .none {
             let decoColor = ruleStyle == .accentBar
                 ? theme.accentColor
-                : theme.headingColor.withAlphaComponent(0.18)
+                : (theme.headingRuleColor ?? theme.headingColor.withAlphaComponent(0.18))
             attrs[.leafspanIPadHeadingDecoration] = IPadLiveMarkdownHeadingDecoration(style: ruleStyle, color: decoColor)
         }
         storage.addAttributes(attrs, range: line.lineRange)
@@ -885,13 +940,7 @@ private enum IPadLiveMarkdownInlineStyler {
             storage.addAttributes(attrs, range: label)
             styleMarker(lead); styleMarker(trail)
         case .wikiLink(let label, let target, let lead, let trail):
-            var attrs: [NSAttributedString.Key: Any] = [
-                .foregroundColor: theme.accentColor,
-                .leafspanIPadInlineCodeBackground: theme.accentColor.withAlphaComponent(0.08)
-            ]
-            if !theme.calmInternalLinks {
-                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue
-            }
+            var attrs = linkAttributes(forURLString: target, theme: theme)
             if let url = LeafspanWikiLinkCodec.wikiLinkURL(for: target) {
                 attrs[.link] = url
             }
@@ -914,21 +963,31 @@ private enum IPadLiveMarkdownInlineStyler {
     ) -> [NSAttributedString.Key: Any] {
         switch LeafspanLinkKind.classify(urlString: urlString) {
         case .externalWeb:
-            return [
-                .foregroundColor: theme.linkColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue
-            ]
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor]
+            switch theme.linkUnderlinePolicy {
+            case .always:
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            case .subtle:
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.underlineColor] = theme.linkColor.withAlphaComponent(0.32)
+            case .none, .hoverOnly:
+                break
+            }
+            return attrs
         case .sameDocumentAnchor:
-            return [
-                .foregroundColor: theme.accentColor.withAlphaComponent(0.9),
-                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue
+            var attrs: [NSAttributedString.Key: Any] = [
+                .foregroundColor: theme.accentColor.withAlphaComponent(0.9)
             ]
+            if theme.linkUnderlinePolicy.showsInternalUnderline {
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue
+            }
+            return attrs
         case .internalWorkspace:
             var attrs: [NSAttributedString.Key: Any] = [
                 .foregroundColor: theme.accentColor,
                 .leafspanIPadInlineCodeBackground: theme.accentColor.withAlphaComponent(0.08)
             ]
-            if !theme.calmInternalLinks {
+            if theme.linkUnderlinePolicy.showsInternalUnderline {
                 attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue
             }
             return attrs

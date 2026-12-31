@@ -917,17 +917,38 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
             guard let url = run.link else { continue }
             let kind = LeafspanLinkKind.classify(url: url, rawString: url.absoluteString)
             kinds.insert(kind)
-            XCTAssertNotNil(run.underlineStyle)
-            if kind == .sameDocumentAnchor {
+            switch kind {
+            case .externalWeb:
+                XCTAssertNotNil(run.underlineStyle)
+            case .sameDocumentAnchor:
+                XCTAssertNil(run.underlineStyle)
                 sawAnchorBackground = (run.backgroundColor != nil)
-            }
-            if kind == .internalWorkspace {
+            case .internalWorkspace:
+                XCTAssertNil(run.underlineStyle)
                 sawInternalBackground = (run.backgroundColor != nil)
             }
         }
         XCTAssertEqual(kinds, [.externalWeb, .sameDocumentAnchor, .internalWorkspace])
         XCTAssertFalse(sawAnchorBackground)
         XCTAssertTrue(sawInternalBackground)
+
+        let alwaysUnderlined = IPadEditorialInlineFormatter.buildInlineAttributed(
+            line,
+            accentColor: .blue,
+            linkUnderlinePolicy: .always
+        )
+        for run in alwaysUnderlined.runs where run.link != nil {
+            XCTAssertNotNil(run.underlineStyle)
+        }
+
+        let cleanLinks = IPadEditorialInlineFormatter.buildInlineAttributed(
+            line,
+            accentColor: .blue,
+            linkUnderlinePolicy: .hoverOnly
+        )
+        for run in cleanLinks.runs where run.link != nil {
+            XCTAssertNil(run.underlineStyle)
+        }
 
         let headings = LeafspanMarkdownParser.headings(in: "# Title\n\n## 5. 对齐宽表格与嵌套清单\n\n## 6. Wide Aligned Table & Nested Checklists\n")
         let zhAnchor = try XCTUnwrap(URL(string: "#5-%E5%AF%B9%E9%BD%90%E5%AE%BD%E8%A1%A8%E6%A0%BC%E4%B8%8E%E5%B5%8C%E5%A5%97%E6%B8%85%E5%8D%95"))
