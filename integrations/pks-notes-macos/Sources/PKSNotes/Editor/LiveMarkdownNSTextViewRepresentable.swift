@@ -462,8 +462,8 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             textView.refreshCodeBlockCopyButtons(precomputedBlocks: result?.fencedCodeBlocks ?? [])
         }
 
-        private func themeSignature() -> String {
-            "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.language.resolved.rawValue)"
+        func themeSignature() -> String {
+            "\(parent.theme.cacheKey)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.language.resolved.rawValue)"
         }
     }
 }

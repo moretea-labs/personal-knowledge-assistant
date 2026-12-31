@@ -46,7 +46,7 @@ struct LeafspanRichWebBlockView: View {
     @State private var renderedHeight: CGFloat? = nil
     @State private var isReadyToMountWebView = false
 
-    private struct PaletteHex: Sendable {
+    struct PaletteHex: Sendable, Equatable {
         let ink: String
         let accent: String
         let bg: String
@@ -54,10 +54,11 @@ struct LeafspanRichWebBlockView: View {
     }
 
     private static let paletteLock = NSLock()
+    private static let maxPaletteCacheEntries = 64
     private nonisolated(unsafe) static var paletteCache: [String: PaletteHex] = [:]
 
-    private static func resolvedPaletteHex(theme: NotesTheme, dark: Bool) -> PaletteHex {
-        let key = "\(theme.rawValue)|\(dark ? "d" : "l")"
+    static func resolvedPaletteHex(theme: NotesTheme, dark: Bool) -> PaletteHex {
+        let key = "\(theme.cacheKey)|\(dark ? "d" : "l")"
         paletteLock.lock()
         if let cached = paletteCache[key] {
             paletteLock.unlock()
@@ -72,6 +73,9 @@ struct LeafspanRichWebBlockView: View {
             canvas: hexString(from: theme.canvas, dark: dark, fallback: dark ? "#111318" : "#FFFFFF")
         )
         paletteLock.lock()
+        if paletteCache.count >= maxPaletteCacheEntries, paletteCache[key] == nil {
+            paletteCache.removeAll(keepingCapacity: true)
+        }
         paletteCache[key] = built
         paletteLock.unlock()
         return built

@@ -474,11 +474,27 @@ enum CommunityThemeError: LocalizedError, Equatable {
 /// The existing PKSNotesReadingTheme key is still the only selection preference.
 struct CommunityThemeStore {
     static let importableExtensions: Set<String> = ["leafspan-theme", "json"]
+    static let revisionDefaultsKey = "PKSNotesCommunityThemeRevision"
     let directory: URL
+    private let revisionDefaults: UserDefaults?
+
+    init(directory: URL, revisionDefaults: UserDefaults? = nil) {
+        self.directory = directory
+        self.revisionDefaults = revisionDefaults
+    }
 
     static var application: Self {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return Self(directory: root.appendingPathComponent("Leafspan/Themes", isDirectory: true))
+        return Self(
+            directory: root.appendingPathComponent("Leafspan/Themes", isDirectory: true),
+            revisionDefaults: .standard
+        )
+    }
+
+    private func bumpRevision() {
+        guard let revisionDefaults else { return }
+        let next = revisionDefaults.integer(forKey: Self.revisionDefaultsKey) + 1
+        revisionDefaults.set(next, forKey: Self.revisionDefaultsKey)
     }
 
     static func validIdentifier(_ id: String) -> Bool {
@@ -568,6 +584,7 @@ struct CommunityThemeStore {
         try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: directory, withIntermediateDirectories: true)
         guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: target) else { throw CommunityThemeError.duplicate }
         try LeafspanCoordinatedFileIO.coordinatedWrite(normalizedData, to: target)
+        bumpRevision()
         return theme
     }
 
@@ -603,6 +620,7 @@ struct CommunityThemeStore {
         guard let target = file(for: decoded.id) else { throw CommunityThemeError.invalidTheme }
         try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: directory, withIntermediateDirectories: true)
         try LeafspanCoordinatedFileIO.coordinatedWrite(jsonData, to: target)
+        bumpRevision()
         return (decoded, converted.mappedRules, converted.skippedRules)
     }
 
@@ -632,5 +650,6 @@ struct CommunityThemeStore {
         guard let url = file(for: id),
               LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: url) else { throw CommunityThemeError.missing }
         try LeafspanCoordinatedFileIO.coordinatedRemove(at: url)
+        bumpRevision()
     }
 }

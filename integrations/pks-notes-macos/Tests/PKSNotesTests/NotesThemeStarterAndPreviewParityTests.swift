@@ -1,6 +1,7 @@
 import Foundation
 import MarkdownUI
 @testable import PKSNotes
+import SwiftUI
 import XCTest
 
 final class NotesThemeStarterAndPreviewParityTests: XCTestCase {
@@ -159,5 +160,182 @@ final class NotesThemeStarterAndPreviewParityTests: XCTestCase {
             headingSectionID: nil,
             trackedHeadingLevels: [1, 2]
         )
+    }
+
+    @MainActor
+    func testMacLiveEditorAndRichBlockCachesRestyleOnCommunityThemeReimportWithSameID() throws {
+        let base = NotesTheme.lapis.exportStarterPackage()
+        let first = CommunityReadingTheme(
+            formatVersion: 3,
+            id: "reimport-live-editor",
+            name: "Reimport Live",
+            colors: CommunityReadingTheme.Palette(
+                canvas: .init(light: "#FAFBFD", dark: "#151A22"),
+                ink: .init(light: "#202833", dark: "#DFE6F0"),
+                codeBackground: .init(light: "#EEF2F7", dark: "#1E2633"),
+                link: .init(light: "#2F5F98", dark: "#7FB2F0")
+            ),
+            chrome: base.chrome,
+            syntax: base.syntax,
+            typography: CommunityReadingTheme.Typography(
+                fontDesign: "default",
+                bodySize: 16,
+                heading1: 2.0,
+                heading2: 1.5,
+                heading3: 1.2,
+                headingWeight: "semibold",
+                lineSpacing: 0.35,
+                paragraphSpacing: 1.0,
+                headingSpacing: 1.4,
+                pageWidth: 740,
+                quoteInset: 14,
+                codePadding: 14,
+                codeCorner: 8,
+                listSpacing: 0.25,
+                bodyFontName: "Helvetica"
+            ),
+            blocks: CommunityReadingTheme.Blocks(
+                quoteRuleWidth: 2.5,
+                quoteOpacity: 0.85,
+                quoteItalic: false,
+                inlineCodeScale: 0.9,
+                codeBlockScale: 0.88,
+                headingColor: .init(light: "#1E4B85", dark: "#8BB8F8")
+            )
+        )
+
+        var updatedTypo = first.typography
+        updatedTypo.bodyFontName = "Georgia"
+        var updatedBlocks = first.blocks
+        updatedBlocks.headingColor = .init(light: "#8C2F1B", dark: "#F29D85")
+        let second = CommunityReadingTheme(
+            formatVersion: 3,
+            id: "reimport-live-editor",
+            name: "Reimport Live",
+            colors: CommunityReadingTheme.Palette(
+                canvas: .init(light: "#FAF7F2", dark: "#1F1A16"),
+                ink: .init(light: "#36261E", dark: "#EFE2D6"),
+                codeBackground: .init(light: "#EFE6DC", dark: "#2A231E"),
+                link: .init(light: "#9E4F28", dark: "#E8B18C")
+            ),
+            chrome: CommunityReadingTheme.ChromePalette(
+                toolbarSurface: .init(light: "#EFE9E2", dark: "#27221E"),
+                glassTint: .init(light: "#E8C6AE", dark: "#4D3526"),
+                accent: .init(light: "#9E4F28", dark: "#E8B18C")
+            ),
+            syntax: first.syntax,
+            typography: updatedTypo,
+            blocks: updatedBlocks
+        )
+
+        XCTAssertNotEqual(NotesTheme.community(first).cacheKey, NotesTheme.community(second).cacheKey)
+        XCTAssertNotEqual(
+            NotesThemeInlineStyling.cacheKey(for: .community(first)),
+            NotesThemeInlineStyling.cacheKey(for: .community(second))
+        )
+
+        let palette1 = LeafspanRichWebBlockView.resolvedPaletteHex(theme: .community(first), dark: false)
+        let palette2 = LeafspanRichWebBlockView.resolvedPaletteHex(theme: .community(second), dark: false)
+        XCTAssertNotEqual(palette1, palette2)
+        XCTAssertEqual(palette1.ink, "#202833")
+        XCTAssertEqual(palette2.ink, "#36261E")
+
+        var draft = "# Heading\n\nBody paragraph"
+        let binding = Binding(get: { draft }, set: { draft = $0 })
+        let focusBinding = Binding<NSRange?>(get: { nil }, set: { _ in })
+
+        let fullRepresentable1 = LiveMarkdownNSTextViewRepresentable(
+            text: binding,
+            requestedFocusRange: focusBinding,
+            theme: .community(first),
+            fontSize: 16,
+            lineSpacing: 5,
+            language: .english,
+            onOpenLink: nil,
+            onConfigureTextView: nil
+        )
+        let fullCoordinator = fullRepresentable1.makeCoordinator()
+        let fullTextView = LiveMarkdownNSTextView()
+        fullTextView.string = draft
+        fullCoordinator.applyInitialStyling(fullTextView)
+        let firstHeadingColor = (fullTextView.textStorage?.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? NSColor)?
+            .usingColorSpace(.sRGB)
+
+        fullCoordinator.parent = LiveMarkdownNSTextViewRepresentable(
+            text: binding,
+            requestedFocusRange: focusBinding,
+            theme: .community(second),
+            fontSize: 16,
+            lineSpacing: 5,
+            language: .english,
+            onOpenLink: nil,
+            onConfigureTextView: nil
+        )
+        fullCoordinator.restyleIfThemeChanged(fullTextView)
+        let secondHeadingColor = (fullTextView.textStorage?.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? NSColor)?
+            .usingColorSpace(.sRGB)
+        XCTAssertNotNil(firstHeadingColor)
+        XCTAssertNotNil(secondHeadingColor)
+        XCTAssertNotEqual(firstHeadingColor, secondHeadingColor)
+
+        let inlineRepresentable1 = LiveMarkdownInlineNSTextViewRepresentable(
+            text: binding,
+            theme: .community(first),
+            fontSize: 16,
+            lineSpacing: 5,
+            language: .english,
+            externalReferenceDefinitions: [:],
+            onOpenLink: nil
+        )
+        let inlineCoordinator = inlineRepresentable1.makeCoordinator()
+        let inlineTextView = LiveMarkdownNSTextView()
+        inlineTextView.string = draft
+        inlineCoordinator.applyInitialStyling(inlineTextView)
+        let sig1 = inlineCoordinator.themeSignature()
+
+        inlineCoordinator.parent = LiveMarkdownInlineNSTextViewRepresentable(
+            text: binding,
+            theme: .community(second),
+            fontSize: 16,
+            lineSpacing: 5,
+            language: .english,
+            externalReferenceDefinitions: [:],
+            onOpenLink: nil
+        )
+        inlineCoordinator.restyleIfThemeChanged(inlineTextView)
+        let sig2 = inlineCoordinator.themeSignature()
+        XCTAssertNotEqual(sig1, sig2)
+        let inlineHeadingColor = (inlineTextView.textStorage?.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? NSColor)?
+            .usingColorSpace(.sRGB)
+        XCTAssertEqual(inlineHeadingColor, secondHeadingColor)
+    }
+
+    func testCommunityThemeStoreTyporaReimportBumpsRevisionDefaultsWithoutChangingSelectionKey() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pks-theme-rev-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suiteName = "leafspan.test.theme.rev.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = CommunityThemeStore(directory: root, revisionDefaults: defaults)
+        let cssURL = root.appendingPathComponent("lapis.css")
+        try """
+        :root { --bg-color: #FAFBFD; --text-color: #263242; --primary-color: #2F5F98; }
+        """.write(to: cssURL, atomically: true, encoding: .utf8)
+
+        _ = try store.importTyporaCSS(cssURL)
+        let rev1 = defaults.integer(forKey: CommunityThemeStore.revisionDefaultsKey)
+        XCTAssertEqual(rev1, 1)
+
+        try """
+        :root { --bg-color: #FAF7F2; --text-color: #36261E; --primary-color: #9E4F28; }
+        """.write(to: cssURL, atomically: true, encoding: .utf8)
+        let result2 = try store.importTyporaCSS(cssURL)
+        let rev2 = defaults.integer(forKey: CommunityThemeStore.revisionDefaultsKey)
+        XCTAssertEqual(rev2, 2)
+        XCTAssertEqual(result2.theme.colors.ink.light, "#36261E")
     }
 }

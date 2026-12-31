@@ -11,6 +11,7 @@ struct NotesAppearanceSettings: View {
     @AppStorage(AppAppearance.defaultsKey) private var appearanceID = AppAppearance.system.rawValue
     @AppStorage(AppLanguage.defaultsKey) private var languageID = AppLanguage.system.rawValue
     @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.leafspan.rawValue
+    @AppStorage(CommunityThemeStore.revisionDefaultsKey) private var communityThemeRevision = 0
     @AppStorage(NotesTheme.tintChromeDefaultsKey) private var tintsChrome = true
     @AppStorage("PKSNotesFontAdjustment") private var fontAdjustment = 0.0
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
@@ -27,7 +28,10 @@ struct NotesAppearanceSettings: View {
 
     private var appearance: AppAppearance { AppAppearance.restored(appearanceID) }
     private var language: AppLanguage { AppLanguage.restored(languageID) }
-    private var theme: NotesTheme { NotesTheme.restored(themeID) }
+    private var theme: NotesTheme {
+        _ = communityThemeRevision
+        return NotesTheme.restored(themeID)
+    }
 
     var body: some View {
         ScrollView {

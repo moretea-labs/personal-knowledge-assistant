@@ -508,6 +508,7 @@ struct NotesWindow: View {
     @State private var pendingMarkdownReveal: MarkdownEditorRevealRequest?
     @State private var modeBeforeMindMap: ReadingMode = DocumentReadingModeStore.defaultMode()
     @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.leafspan.rawValue
+    @AppStorage(CommunityThemeStore.revisionDefaultsKey) private var communityThemeRevision = 0
     @AppStorage("PKSNotesFontAdjustment") private var fontAdjustment = 0.0
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
@@ -600,7 +601,10 @@ struct NotesWindow: View {
         return text
     }
 
-    private var theme: NotesTheme { NotesTheme.restored(themeID) }
+    private var theme: NotesTheme {
+        _ = communityThemeRevision
+        return NotesTheme.restored(themeID)
+    }
 
     private var primaryDraftBinding: Binding<String> {
         Binding(

@@ -445,7 +445,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         }
 
         func themeSignature() -> String {
-            "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.language.resolved.rawValue)"
+            "\(parent.theme.cacheKey)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.language.resolved.rawValue)"
         }
     }
 }
