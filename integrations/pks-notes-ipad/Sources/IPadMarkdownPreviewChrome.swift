@@ -1,6 +1,97 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadMarkdownFocusModePolicy {
+    static func hidesNavigationBar(
+        isFocusMode: Bool,
+        presentation: IPadMarkdownPresentation,
+        mode: IPadMarkdownMode,
+        loadFailed: Bool
+    ) -> Bool {
+        isFocusMode && presentation == .document && mode != .mindMap && !loadFailed
+    }
+
+    static func showsExitOverlay(
+        isFocusMode: Bool,
+        presentation: IPadMarkdownPresentation,
+        mode: IPadMarkdownMode,
+        loadFailed: Bool
+    ) -> Bool {
+        hidesNavigationBar(
+            isFocusMode: isFocusMode,
+            presentation: presentation,
+            mode: mode,
+            loadFailed: loadFailed
+        )
+    }
+
+    static func resolvedFocusMode(
+        current: Bool,
+        nextMode: IPadMarkdownMode
+    ) -> Bool {
+        nextMode == .mindMap ? false : current
+    }
+
+    static func resolvedFocusModeOnLoadFailure(
+        current: Bool,
+        loadFailed: Bool
+    ) -> Bool {
+        loadFailed ? false : current
+    }
+}
+
+struct IPadMarkdownFocusModeExitOverlay: View {
+    let theme: IPadActiveTheme
+    let onExit: () -> Void
+
+    var body: some View {
+        Button(action: onExit) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(String(localized: "Exit Focus Mode"))
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(theme.ink.opacity(0.85))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(theme.surface.opacity(0.92)))
+            .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 0.75))
+            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Exit Focus Mode"))
+        .accessibilityIdentifier("leafspan.markdown.focus.exit")
+        .padding(.top, 4)
+        .padding(.trailing, 16)
+        .transition(.opacity)
+    }
+}
+
+struct IPadMarkdownFocusModeOverlayModifier: ViewModifier {
+    @Binding var isFocusMode: Bool
+    let presentation: IPadMarkdownPresentation
+    let mode: IPadMarkdownMode
+    let loadFailed: Bool
+    let theme: IPadActiveTheme
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .topTrailing) {
+            if IPadMarkdownFocusModePolicy.showsExitOverlay(
+                isFocusMode: isFocusMode,
+                presentation: presentation,
+                mode: mode,
+                loadFailed: loadFailed
+            ) {
+                IPadMarkdownFocusModeExitOverlay(theme: theme) {
+                    withAnimation(.easeInOut(duration: 0.2)) { isFocusMode = false }
+                }
+            }
+        }
+    }
+}
+
 struct IPadMarkdownCompactHeaderBar<OutlinePopover: View, LocalGraphPopover: View>: View {
     let url: URL
     let mode: IPadMarkdownMode

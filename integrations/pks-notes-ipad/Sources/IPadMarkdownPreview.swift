@@ -72,6 +72,10 @@ struct MarkdownFilePreview: View {
         )
     }
 
+    private var hidesNavigationBarForFocus: Bool {
+        IPadMarkdownFocusModePolicy.hidesNavigationBar(isFocusMode: isFocusMode, presentation: presentation, mode: mode, loadFailed: loadFailed)
+    }
+
     init(
         url: URL,
         presentation: IPadMarkdownPresentation = .document,
@@ -154,6 +158,7 @@ struct MarkdownFilePreview: View {
             }
         }
         .background(appearance.theme.canvas)
+        .modifier(IPadMarkdownFocusModeOverlayModifier(isFocusMode: $isFocusMode, presentation: presentation, mode: mode, loadFailed: loadFailed, theme: appearance.theme))
         .modifier(IPadExpandedRichBlockOverlayModifier(expandedRichBlock: $expandedRichBlock, mode: mode, noteURL: url))
         .overlay {
             IPadMarkdownLoadOverlay(
@@ -212,6 +217,7 @@ struct MarkdownFilePreview: View {
                 } else {
                     mode = IPadMarkdownMode.resolvedDefault(sharedMode: initialPresentationMode)
                 }
+                isFocusMode = IPadMarkdownFocusModePolicy.resolvedFocusMode(current: isFocusMode, nextMode: mode)
                 onPresentationModeChange?(mode.sharedMode)
                 expandedRichBlock = nil
                 loadedURL = url
@@ -222,6 +228,7 @@ struct MarkdownFilePreview: View {
                 guard !Task.isCancelled else { return }
                 document = LeafspanMarkdownDocumentState()
                 loadFailed = true
+                isFocusMode = IPadMarkdownFocusModePolicy.resolvedFocusModeOnLoadFailure(current: isFocusMode, loadFailed: true)
                 loadErrorDetail = error.localizedDescription
                 isLoadingDocument = false
             }
@@ -248,7 +255,7 @@ struct MarkdownFilePreview: View {
                     onSave: save,
                     onClose: onCloseStudyNote
                 )
-            } else if presentation == .document && horizontalSizeClass == .compact && !isFocusMode {
+            } else if presentation == .document && horizontalSizeClass == .compact && !hidesNavigationBarForFocus {
                 IPadMarkdownCompactHeaderBar(
                     url: url,
                     mode: mode,
@@ -282,11 +289,11 @@ struct MarkdownFilePreview: View {
                 )
             }
         }
-        .toolbar(isFocusMode && presentation == .document ? .hidden : .visible, for: .navigationBar)
+        .toolbar(hidesNavigationBarForFocus ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             IPadMarkdownToolbarContent(
                 url: url,
-                isVisible: presentation == .document && horizontalSizeClass != .compact && isActive && !isFocusMode,
+                isVisible: presentation == .document && horizontalSizeClass != .compact && isActive && !hidesNavigationBarForFocus,
                 mode: mode,
                 loadFailed: loadFailed,
                 isLivePreview: isLivePreviewEngine,
@@ -719,6 +726,7 @@ struct MarkdownFilePreview: View {
         let resolved = IPadMarkdownSplitTransition.resolvedMode(requested: newMode, isLivePreviewEngine: isLivePreviewEngine)
         if resolved != .edit && resolved != .split { dismissKeyboard() }
         onActivate?(); expandedRichBlock = nil; mode = resolved
+        isFocusMode = IPadMarkdownFocusModePolicy.resolvedFocusMode(current: isFocusMode, nextMode: resolved)
         onPresentationModeChange?(resolved.sharedMode)
     }
 

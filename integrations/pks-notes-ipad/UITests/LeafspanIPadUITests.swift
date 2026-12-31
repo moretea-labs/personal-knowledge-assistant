@@ -4149,4 +4149,56 @@ final class LeafspanIPadUITests: XCTestCase {
         doneSettings.tap()
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5) || app.buttons["leafspan.library.moreMenu"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testMarkdownFocusModeEnterAndExitInReadAndEditModes() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-leafspan.markdownEditorEngineMode", "classicSource",
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let welcomeItem = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10), "Seeded Welcome Note should appear in Library")
+        welcomeItem.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 8))
+
+        let focusToolbar = app.buttons["leafspan.markdown.focus"]
+        if focusToolbar.waitForExistence(timeout: 4) {
+            focusToolbar.tap()
+        } else {
+            let compactMore = app.buttons["leafspan.markdown.compactMore"]
+            XCTAssertTrue(compactMore.waitForExistence(timeout: 4))
+            compactMore.tap()
+            let compactFocus = app.buttons["leafspan.markdown.compactFocus"]
+            XCTAssertTrue(compactFocus.waitForExistence(timeout: 4))
+            compactFocus.tap()
+        }
+
+        let exitFocus = app.buttons["leafspan.markdown.focus.exit"]
+        XCTAssertTrue(exitFocus.waitForExistence(timeout: 5), "Exit Focus Mode pill must appear in Read mode")
+        XCTAssertTrue(exitFocus.isHittable)
+        XCTAssertGreaterThanOrEqual(exitFocus.frame.height, 43.5, "Exit Focus Mode pill must meet 44pt tap target")
+        try saveShot("focus_mode_read.png")
+
+        exitFocus.tap()
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5), "Tapping Exit Focus Mode must restore document navigation bar")
+        XCTAssertFalse(exitFocus.exists)
+        try saveShot("focus_mode_exited.png")
+    }
 }

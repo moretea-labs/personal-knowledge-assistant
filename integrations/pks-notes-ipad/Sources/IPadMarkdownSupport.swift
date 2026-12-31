@@ -708,6 +708,7 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
                         systemImage: isFocusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
                     )
                 }
+                .accessibilityIdentifier("leafspan.markdown.compactFocus")
             }
             if canShowOutline {
                 Button {

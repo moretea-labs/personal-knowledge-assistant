@@ -95,10 +95,6 @@ struct IPadMarkdownEditorSurface: View {
                 }
                 .padding(.bottom, 16)
                 .padding(.horizontal, 16)
-
-                if isFocusMode {
-                    focusModeExitOverlay
-                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -191,36 +187,5 @@ struct IPadMarkdownEditorSurface: View {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             } : nil
         )
-    }
-
-    private var focusModeExitOverlay: some View {
-        VStack {
-            HStack {
-                Spacer()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isFocusMode = false
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.down.right.and.arrow.up.left")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(String(localized: "Exit Focus Mode"))
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .foregroundStyle(appearance.theme.ink.opacity(0.85))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(appearance.theme.surface.opacity(0.92)))
-                    .overlay(Capsule().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("leafspan.markdown.focus.exit")
-            }
-            .padding(.top, 12)
-            .padding(.trailing, 16)
-            Spacer()
-        }
-        .transition(.opacity)
     }
 }

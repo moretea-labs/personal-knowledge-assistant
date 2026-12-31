@@ -1290,6 +1290,76 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertEqual(internalRun.foregroundColor, .brown)
     }
 
+    func testMarkdownFocusModePolicyShowsExitOverlayAcrossReadEditSplitAndClearsInMindMapOrLoadFailure() {
+        for mode in [IPadMarkdownMode.read, .edit, .split] {
+            XCTAssertTrue(
+                IPadMarkdownFocusModePolicy.hidesNavigationBar(
+                    isFocusMode: true,
+                    presentation: .document,
+                    mode: mode,
+                    loadFailed: false
+                ),
+                "Focus mode must hide navigation bar in \(mode) mode"
+            )
+            XCTAssertTrue(
+                IPadMarkdownFocusModePolicy.showsExitOverlay(
+                    isFocusMode: true,
+                    presentation: .document,
+                    mode: mode,
+                    loadFailed: false
+                ),
+                "Exit Focus Mode overlay must remain visible in \(mode) mode so user is never trapped"
+            )
+        }
+
+        // Mind map, studyNote, load failure, and inactive focus mode must never hide chrome or orphan exit overlay
+        XCTAssertFalse(
+            IPadMarkdownFocusModePolicy.hidesNavigationBar(
+                isFocusMode: true,
+                presentation: .document,
+                mode: .mindMap,
+                loadFailed: false
+            )
+        )
+        XCTAssertFalse(
+            IPadMarkdownFocusModePolicy.showsExitOverlay(
+                isFocusMode: true,
+                presentation: .document,
+                mode: .mindMap,
+                loadFailed: false
+            )
+        )
+        XCTAssertFalse(
+            IPadMarkdownFocusModePolicy.showsExitOverlay(
+                isFocusMode: true,
+                presentation: .studyNote,
+                mode: .read,
+                loadFailed: false
+            )
+        )
+        XCTAssertFalse(
+            IPadMarkdownFocusModePolicy.showsExitOverlay(
+                isFocusMode: true,
+                presentation: .document,
+                mode: .read,
+                loadFailed: true
+            )
+        )
+        XCTAssertFalse(
+            IPadMarkdownFocusModePolicy.showsExitOverlay(
+                isFocusMode: false,
+                presentation: .document,
+                mode: .read,
+                loadFailed: false
+            )
+        )
+
+        XCTAssertFalse(IPadMarkdownFocusModePolicy.resolvedFocusMode(current: true, nextMode: .mindMap))
+        XCTAssertTrue(IPadMarkdownFocusModePolicy.resolvedFocusMode(current: true, nextMode: .read))
+        XCTAssertTrue(IPadMarkdownFocusModePolicy.resolvedFocusMode(current: true, nextMode: .split))
+        XCTAssertFalse(IPadMarkdownFocusModePolicy.resolvedFocusModeOnLoadFailure(current: true, loadFailed: true))
+    }
+
     private func appSnippetsCount(_ snippets: [String]) -> Int {
         snippets.count
     }
