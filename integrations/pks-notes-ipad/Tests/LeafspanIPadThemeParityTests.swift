@@ -826,6 +826,84 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(quoteParagraph.paragraphSpacing, 16, accuracy: 0.01)
     }
 
+    func testFontStyleOverrideClearsCustomBodyAndHeadingFontsInExportAndLiveTyping() throws {
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let customFontTheme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "custom-font-override-test",
+            name: "Custom Font Override",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                fontDesign: "default",
+                headingFontName: "Georgia",
+                bodyFontName: "Helvetica Neue",
+                codeFontName: "Menlo",
+                bodyLetterSpacing: 0.05
+            ),
+            blocks: LeafspanCommunityTheme.Blocks()
+        )
+        let active = IPadActiveTheme.from(community: customFontTheme)
+        XCTAssertEqual(active.headingFontName, "Georgia")
+        XCTAssertEqual(active.bodyFontName, "Helvetica Neue")
+        XCTAssertEqual(active.codeFontName, "Menlo")
+
+        // Theme Default (.sans) keeps custom font names in export.
+        let defaultExport = active.sharedExportTheme(fontStyle: .sans, readingScale: .comfortable)
+        XCTAssertEqual(defaultExport.typography.fontDesign, "default")
+        XCTAssertEqual(defaultExport.typography.headingFontName, "Georgia")
+        XCTAssertEqual(defaultExport.typography.bodyFontName, "Helvetica Neue")
+        XCTAssertEqual(defaultExport.typography.codeFontName, "Menlo")
+
+        // Explicit Serif / Monospace fontStyle overrides clear custom body/heading font names
+        // while keeping codeFontName intact so exported HTML matches on-screen rendering.
+        let serifExport = active.sharedExportTheme(fontStyle: .serif, readingScale: .comfortable)
+        XCTAssertEqual(serifExport.typography.fontDesign, "serif")
+        XCTAssertNil(serifExport.typography.headingFontName)
+        XCTAssertNil(serifExport.typography.bodyFontName)
+        XCTAssertEqual(serifExport.typography.codeFontName, "Menlo")
+
+        let roundedExport = active.sharedExportTheme(fontStyle: .rounded, readingScale: .comfortable)
+        XCTAssertEqual(roundedExport.typography.fontDesign, "rounded")
+        XCTAssertNil(roundedExport.typography.headingFontName)
+        XCTAssertNil(roundedExport.typography.bodyFontName)
+        XCTAssertEqual(roundedExport.typography.codeFontName, "Menlo")
+
+        // Live Editor base typing attributes preserve custom bodyFontName + bodyLetterSpacing on blank lines
+        // when no fontStyle override is active, and respect explicit Serif override.
+        let defaultTyping = IPadLiveMarkdownUITextViewRepresentable.baseTypingAttributes(
+            theme: active,
+            fontSize: 18,
+            lineSpacing: 5,
+            useSerifFont: false,
+            bodyDesignOverride: nil
+        )
+        let defaultTypingFont = try XCTUnwrap(defaultTyping[.font] as? UIFont)
+        XCTAssertTrue(
+            defaultTypingFont.familyName.localizedCaseInsensitiveContains("Helvetica Neue")
+                || defaultTypingFont.fontName.localizedCaseInsensitiveContains("HelveticaNeue"),
+            "Expected custom bodyFontName in typing attributes, got \(defaultTypingFont.fontName)"
+        )
+        let defaultKern = try XCTUnwrap(defaultTyping[.kern] as? CGFloat)
+        XCTAssertEqual(defaultKern, 0.9, accuracy: 0.01)
+
+        let serifTyping = IPadLiveMarkdownUITextViewRepresentable.baseTypingAttributes(
+            theme: active,
+            fontSize: 18,
+            lineSpacing: 5,
+            useSerifFont: true,
+            bodyDesignOverride: .serif
+        )
+        let serifTypingFont = try XCTUnwrap(serifTyping[.font] as? UIFont)
+        XCTAssertFalse(
+            serifTypingFont.familyName.localizedCaseInsensitiveContains("Helvetica Neue"),
+            "Explicit Serif override should suppress custom sans bodyFontName"
+        )
+        let serifKern = try XCTUnwrap(serifTyping[.kern] as? CGFloat)
+        XCTAssertEqual(serifKern, 0.9, accuracy: 0.01)
+    }
+
     private func assertResolvedColorPair(
         _ color: Color,
         lightHex: String,

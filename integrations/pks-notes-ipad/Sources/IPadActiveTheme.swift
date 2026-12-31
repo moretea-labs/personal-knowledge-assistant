@@ -360,7 +360,8 @@ struct IPadActiveTheme: Equatable {
         fontStyle: IPadReadingFontStyle,
         readingScale: IPadReadingScale
     ) -> LeafspanCommunityTheme.Typography {
-        let effectiveBodyDesign = fontStyle == .sans ? bodyDesign : fontStyle.fontDesign
+        let usesThemeDefaultFonts = fontStyle == .sans
+        let effectiveBodyDesign = usesThemeDefaultFonts ? bodyDesign : fontStyle.fontDesign
         let h1 = Double(heading1Scale).clamped(to: 1.5...3.0)
         let h2 = min(h1 - 0.05, Double(heading2Scale).clamped(to: 1.2...2.3))
         let h3 = min(h2 - 0.05, Double(heading3Scale).clamped(to: 1.05...1.8))
@@ -379,8 +380,8 @@ struct IPadActiveTheme: Equatable {
             codePadding: Double(codePadding).clamped(to: 6.0...30.0),
             codeCorner: Double(codeCorner).clamped(to: 0.0...16.0),
             listSpacing: Double(listSpacing).clamped(to: 0.08...0.8),
-            headingFontName: headingFontName,
-            bodyFontName: bodyFontName,
+            headingFontName: usesThemeDefaultFonts ? headingFontName : nil,
+            bodyFontName: usesThemeDefaultFonts ? bodyFontName : nil,
             codeFontName: codeFontName,
             headingLetterSpacing: headingLetterSpacing == 0 ? nil : Double(headingLetterSpacing).clamped(to: -0.08...0.20),
             bodyLetterSpacing: bodyLetterSpacing == 0 ? nil : Double(bodyLetterSpacing).clamped(to: -0.05...0.15),

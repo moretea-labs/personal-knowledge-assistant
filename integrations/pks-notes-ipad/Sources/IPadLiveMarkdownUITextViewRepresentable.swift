@@ -154,6 +154,40 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         return "\(themeRawValue)#\(fontSize)#\(lineSpacing)#\(useSerifFont)#\(designTag)#\(externalReferenceDefinitions.count)#\(String(refsHash, radix: 16))"
     }
 
+    static func baseTypingAttributes(
+        theme: IPadActiveTheme,
+        fontSize: CGFloat,
+        lineSpacing: CGFloat,
+        useSerifFont: Bool,
+        bodyDesignOverride: Font.Design? = nil
+    ) -> [NSAttributedString.Key: Any] {
+        let resolvedSwiftDesign = bodyDesignOverride ?? (useSerifFont ? .serif : theme.bodyDesign)
+        let resolvedDesign = uiDesign(resolvedSwiftDesign)
+        let customBodyFontName = (bodyDesignOverride == nil && !useSerifFont) ? theme.bodyFontName : nil
+        let baseFont = IPadLiveMarkdownFontCache.makeFont(
+            size: fontSize,
+            design: resolvedDesign,
+            weight: .regular,
+            italic: false,
+            fontName: customBodyFontName
+        )
+        let baseParagraph = NSMutableParagraphStyle()
+        baseParagraph.lineSpacing = lineSpacing
+        baseParagraph.paragraphSpacing = max(4, max(lineSpacing * 0.65, (fontSize * theme.paragraphSpacing * 0.35).rounded()))
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: UIColor(theme.ink),
+            .paragraphStyle: baseParagraph,
+            .strikethroughStyle: 0,
+            .underlineStyle: 0,
+        ]
+        let bodyKern = theme.bodyLetterSpacing * fontSize
+        if abs(bodyKern) > 0.01 {
+            attributes[.kern] = bodyKern
+        }
+        return attributes
+    }
+
     func makeCoordinator() -> LiveMarkdownTextViewCoordinator {
         LiveMarkdownTextViewCoordinator(parent: self)
     }
@@ -679,14 +713,13 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         private func applyTypingAttributes(to textView: LiveMarkdownUITextView, savedSelection: NSRange) {
-            let resolvedDesign = IPadLiveMarkdownUITextViewRepresentable.uiDesign(
-                parent.bodyDesignOverride ?? (parent.useSerifFont ? .serif : parent.theme.bodyDesign)
+            var resolvedTyping = IPadLiveMarkdownUITextViewRepresentable.baseTypingAttributes(
+                theme: parent.theme,
+                fontSize: parent.fontSize,
+                lineSpacing: parent.lineSpacing,
+                useSerifFont: parent.useSerifFont,
+                bodyDesignOverride: parent.bodyDesignOverride
             )
-            let fallbackFont = IPadLiveMarkdownFontCache.makeFont(size: parent.fontSize, design: resolvedDesign, weight: .regular, italic: false)
-            let baseParagraph = NSMutableParagraphStyle()
-            baseParagraph.lineSpacing = parent.lineSpacing
-            baseParagraph.paragraphSpacing = max(4, max(parent.lineSpacing * 0.65, (parent.fontSize * parent.theme.paragraphSpacing * 0.35).rounded()))
-            var resolvedTyping: [NSAttributedString.Key: Any] = [.font: fallbackFont, .foregroundColor: UIColor(parent.theme.ink), .paragraphStyle: baseParagraph, .strikethroughStyle: 0, .underlineStyle: 0]
             if textView.textStorage.length > 0 {
                 let ns = textView.textStorage.string as NSString
                 let isAtLineStart = savedSelection.location == 0 || (savedSelection.location <= ns.length && ns.character(at: savedSelection.location - 1) == 10)
@@ -695,6 +728,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                     if let f = attrs[.font] as? UIFont, f.pointSize >= 1.0 { resolvedTyping[.font] = f }
                     if let c = attrs[.foregroundColor] as? UIColor, c != .clear { resolvedTyping[.foregroundColor] = c }
                     if let p = attrs[.paragraphStyle] as? NSParagraphStyle, p.maximumLineHeight == 0 || p.maximumLineHeight >= 1.0 { resolvedTyping[.paragraphStyle] = p }
+                    if let kern = attrs[.kern] { resolvedTyping[.kern] = kern }
                 }
             }
             textView.typingAttributes = resolvedTyping
