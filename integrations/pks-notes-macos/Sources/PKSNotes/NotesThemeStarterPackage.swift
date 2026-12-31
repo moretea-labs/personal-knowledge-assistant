@@ -99,7 +99,10 @@ enum NotesThemeStarterPackageBuilder {
                 heading1Alignment: theme.heading1Alignment == .center ? "center" : "leading",
                 heading1Weight: fontWeightName(theme.heading1Weight),
                 heading2Weight: fontWeightName(theme.heading2Weight),
-                heading3Weight: fontWeightName(theme.heading3Weight)
+                heading3Weight: fontWeightName(theme.heading3Weight),
+                heading4: theme.heading4Scale,
+                heading5: theme.heading5Scale,
+                heading6: theme.heading6Scale
             ),
             blocks: LeafspanCommunityTheme.Blocks(
                 quoteRuleWidth: Double(theme.quoteRuleWidth),

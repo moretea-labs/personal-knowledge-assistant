@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import PKSNotes
 
@@ -548,5 +549,61 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertEqual(shared.blocks.heading2RuleStyle, "accentBar")
         XCTAssertEqual(shared.blocks.linkUnderlinePolicy, "hoverOnly")
         XCTAssertEqual(shared.blocks.inlineCodeBorder?.light, "#CBD5E1")
+    }
+
+    func testV3Heading4To6ScalesResolvedHeadingFontAndLiveStylingParity() throws {
+        // Built-in presets expose legible monotonic H4-H6 scales (>= 1.0) and export them in sharedExportTheme.
+        for preset in NotesTheme.allCases {
+            XCTAssertEqual(preset.heading4Scale, 1.08, accuracy: 0.0001)
+            XCTAssertEqual(preset.heading5Scale, 1.02, accuracy: 0.0001)
+            XCTAssertEqual(preset.heading6Scale, 1.00, accuracy: 0.0001)
+            let exported = preset.sharedExportTheme
+            XCTAssertEqual(exported.typography.heading4 ?? 0, 1.08, accuracy: 0.0001)
+            XCTAssertEqual(exported.typography.heading5 ?? 0, 1.02, accuracy: 0.0001)
+            XCTAssertEqual(exported.typography.heading6 ?? 0, 1.00, accuracy: 0.0001)
+        }
+
+        // Custom v3 heading4/5/6 + headingFontName + codeFontName propagate to NotesTheme & Live Editor.
+        var json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: sampleURL)) as? [String: Any]
+        )
+        json["formatVersion"] = 3
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["headingFontName"] = "Georgia"
+        typo["codeFontName"] = "Menlo"
+        typo["heading4"] = 1.16
+        typo["heading5"] = 1.09
+        typo["heading6"] = 0.96
+        json["typography"] = typo
+
+        let decoded = try CommunityThemeStore.decode(JSONSerialization.data(withJSONObject: json))
+        let theme = NotesTheme.community(decoded)
+        XCTAssertEqual(theme.heading4Scale, 1.16, accuracy: 0.0001)
+        XCTAssertEqual(theme.heading5Scale, 1.09, accuracy: 0.0001)
+        XCTAssertEqual(theme.heading6Scale, 0.96, accuracy: 0.0001)
+        XCTAssertEqual(theme.resolvedHeadingFont(size: 18, weight: .bold), .custom("Georgia", size: 18).weight(.bold))
+
+        let liveTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(theme, fontSize: 16, lineSpacing: 6)
+        XCTAssertEqual(liveTheme.heading4Scale, 1.16, accuracy: 0.0001)
+        XCTAssertEqual(liveTheme.heading5Scale, 1.09, accuracy: 0.0001)
+        XCTAssertEqual(liveTheme.heading6Scale, 0.96, accuracy: 0.0001)
+        XCTAssertEqual(liveTheme.codeFontName, "Menlo")
+
+        let source = "#### Level Four\n##### Level Five\n###### Level Six"
+        let ns = source as NSString
+        let storage = NSTextStorage(string: source)
+        MacLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: storage.length, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+        let h4Font = storage.attribute(.font, at: ns.range(of: "Level Four").location, effectiveRange: nil) as? NSFont
+        let h5Font = storage.attribute(.font, at: ns.range(of: "Level Five").location, effectiveRange: nil) as? NSFont
+        let h6Font = storage.attribute(.font, at: ns.range(of: "Level Six").location, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(h4Font?.pointSize ?? 0, (16 * 1.16).rounded(), accuracy: 0.01)
+        XCTAssertEqual(h5Font?.pointSize ?? 0, (16 * 1.09).rounded(), accuracy: 0.01)
+        XCTAssertEqual(h6Font?.pointSize ?? 0, (16 * 0.96).rounded(), accuracy: 0.01)
+        XCTAssertEqual(h4Font?.familyName, "Georgia")
     }
 }

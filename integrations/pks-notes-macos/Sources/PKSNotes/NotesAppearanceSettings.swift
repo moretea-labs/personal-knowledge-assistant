@@ -353,7 +353,8 @@ struct NotesAppearanceSettings: View {
                         zh: "舒适的阅读节奏",
                         ja: "心地よい読書リズム"
                     ))
-                    .font(.system(size: previewFont * 1.18, weight: .semibold, design: theme.headingDesign))
+                    .font(theme.resolvedHeadingFont(size: previewFont * 1.18, weight: .semibold))
+                    .tracking(theme.headingLetterSpacing * previewFont * 1.18)
                     .foregroundStyle(theme.headingColor)
                     .lineLimit(1)
 
@@ -362,7 +363,8 @@ struct NotesAppearanceSettings: View {
                         zh: "笔记始终以纯 Markdown 文件保存，拖动滑块即可实时预览字号、行距与阅读宽度。",
                         ja: "ノートはプレーンな Markdown のまま、文字サイズ・行間・表示幅をリアルタイムに調整できます。"
                     ))
-                    .font(.system(size: previewFont, design: theme.typography.design))
+                    .font(theme.resolvedBodyFont(size: previewFont))
+                    .tracking(theme.bodyLetterSpacing * previewFont)
                     .lineSpacing(max(1, previewFont * lineSpacing * 0.65))
                     .foregroundStyle(theme.ink.opacity(0.86))
                     .lineLimit(2)
@@ -627,7 +629,8 @@ struct NotesAppearanceSettings: View {
 
                 """))
                     .markdownTheme(.pksReading(candidate, fontAdjustment: 0, lineAdjustment: 0))
-                    .font(.system(size: candidate.typography.bodySize, design: candidate.typography.design))
+                    .font(candidate.resolvedBodyFont(size: candidate.typography.bodySize))
+                    .tracking(candidate.bodyLetterSpacing * candidate.typography.bodySize)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(24)
             }

@@ -89,6 +89,7 @@ struct LeafspanLiveMarkdownTheme {
     let heading3Scale: CGFloat
     let heading4Scale: CGFloat
     let heading5Scale: CGFloat
+    let heading6Scale: CGFloat
     let headingWeight: NSFont.Weight
     let heading1Weight: NSFont.Weight
     let heading2Weight: NSFont.Weight
@@ -122,42 +123,22 @@ struct LeafspanLiveMarkdownTheme {
         codeBackgroundColor: NSColor,
         codeTextColor: NSColor,
         highlightBackgroundColor: NSColor,
-        bodyDesign: NSFontDescriptor.SystemDesign? = nil,
-        headingDesign: NSFontDescriptor.SystemDesign? = nil,
-        bodyFontName: String? = nil,
-        headingFontName: String? = nil,
-        codeFontName: String? = nil,
-        headingLetterSpacing: CGFloat = 0,
-        bodyLetterSpacing: CGFloat = 0,
-        inlineCodeColor: NSColor? = nil,
-        inlineCodeBorderColor: NSColor? = nil,
-        horizontalRuleColor: NSColor? = nil,
+        bodyDesign: NSFontDescriptor.SystemDesign? = nil, headingDesign: NSFontDescriptor.SystemDesign? = nil,
+        bodyFontName: String? = nil, headingFontName: String? = nil, codeFontName: String? = nil,
+        headingLetterSpacing: CGFloat = 0, bodyLetterSpacing: CGFloat = 0,
+        inlineCodeColor: NSColor? = nil, inlineCodeBorderColor: NSColor? = nil, horizontalRuleColor: NSColor? = nil,
         headingUseSerifFont: Bool? = nil,
-        heading1Scale: CGFloat = 1.65,
-        heading2Scale: CGFloat = 1.38,
-        heading3Scale: CGFloat = 1.20,
-        heading4Scale: CGFloat = 1.10,
-        heading5Scale: CGFloat = 1.03,
-        headingWeight: NSFont.Weight = .bold,
-        heading1Weight: NSFont.Weight? = nil,
-        heading2Weight: NSFont.Weight? = nil,
-        heading3Weight: NSFont.Weight? = nil,
-        headingColor: NSColor? = nil,
-        headingRuleColor: NSColor? = nil,
-        headingSpacingBeforeH1: CGFloat = 10,
-        headingSpacingBeforeH2: CGFloat = 8,
-        headingSpacingAfter: CGFloat = 6,
+        heading1Scale: CGFloat = 1.65, heading2Scale: CGFloat = 1.38, heading3Scale: CGFloat = 1.20,
+        heading4Scale: CGFloat = 1.08, heading5Scale: CGFloat = 1.02, heading6Scale: CGFloat = 1.00,
+        headingWeight: NSFont.Weight = .bold, heading1Weight: NSFont.Weight? = nil,
+        heading2Weight: NSFont.Weight? = nil, heading3Weight: NSFont.Weight? = nil,
+        headingColor: NSColor? = nil, headingRuleColor: NSColor? = nil,
+        headingSpacingBeforeH1: CGFloat = 10, headingSpacingBeforeH2: CGFloat = 8, headingSpacingAfter: CGFloat = 6,
         heading1Alignment: ReadingHeadingAlignment = .leading,
-        heading1RuleStyle: ReadingHeadingStyle = .none,
-        heading2RuleStyle: ReadingHeadingStyle = .none,
-        blockquoteBackgroundColor: NSColor? = nil,
-        blockquoteBorderColor: NSColor? = nil,
-        blockquoteRuleWidth: CGFloat = 3,
-        blockquoteCornerRadius: CGFloat = 7,
-        blockquoteItalic: Bool = false,
-        listMarkerColor: NSColor? = nil,
-        linkUnderlinePolicy: NotesLinkUnderlinePolicy? = nil,
-        calmInternalLinks: Bool = false
+        heading1RuleStyle: ReadingHeadingStyle = .none, heading2RuleStyle: ReadingHeadingStyle = .none,
+        blockquoteBackgroundColor: NSColor? = nil, blockquoteBorderColor: NSColor? = nil,
+        blockquoteRuleWidth: CGFloat = 3, blockquoteCornerRadius: CGFloat = 7, blockquoteItalic: Bool = false,
+        listMarkerColor: NSColor? = nil, linkUnderlinePolicy: NotesLinkUnderlinePolicy? = nil, calmInternalLinks: Bool = false
     ) {
         let resolvedBodyDesign = bodyDesign ?? (useSerifFont ? .serif : .default)
         let resolvedHeadingUseSerif = headingUseSerifFont ?? useSerifFont
@@ -188,6 +169,7 @@ struct LeafspanLiveMarkdownTheme {
         self.heading3Scale = heading3Scale
         self.heading4Scale = heading4Scale
         self.heading5Scale = heading5Scale
+        self.heading6Scale = heading6Scale
         self.headingWeight = headingWeight
         self.heading1Weight = heading1Weight ?? headingWeight
         self.heading2Weight = heading2Weight ?? headingWeight
@@ -590,7 +572,8 @@ enum MacLiveMarkdownBlockStyler {
         case 2: theme.heading2Scale
         case 3: theme.heading3Scale
         case 4: theme.heading4Scale
-        default: theme.heading5Scale
+        case 5: theme.heading5Scale
+        default: theme.heading6Scale
         }
         let resolvedWeight = headingWeight(for: level, theme: theme)
         let font = LiveMarkdownFontCache.font(

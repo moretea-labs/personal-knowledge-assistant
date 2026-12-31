@@ -99,7 +99,11 @@ struct LeafspanCodeBlockView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .relativeLineSpacing(.em(0.24))
                         .markdownTextStyle {
-                            FontFamilyVariant(.monospaced)
+                            if let customCode = theme.codeFontName {
+                                FontFamily(.custom(customCode))
+                            } else {
+                                FontFamilyVariant(.monospaced)
+                            }
                             FontSize(.em(theme.codeBlockScale))
                         }
                         .padding(codePadding)

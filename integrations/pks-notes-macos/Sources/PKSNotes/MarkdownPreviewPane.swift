@@ -1301,21 +1301,21 @@ extension Theme {
             }
             .heading4 { configuration in
                 LeafspanReadingSubheadingView(
-                    configuration: configuration, theme: theme, level: 4, scale: 1,
+                    configuration: configuration, theme: theme, level: 4, scale: theme.heading4Scale,
                     topMarginRem: 1.5, bottomMarginRem: 1,
                     useHeadingColor: false, headingSectionID: headingSectionID, isTracked: trackedHeadingLevels.contains(4)
                 )
             }
             .heading5 { configuration in
                 LeafspanReadingSubheadingView(
-                    configuration: configuration, theme: theme, level: 5, scale: 0.83,
+                    configuration: configuration, theme: theme, level: 5, scale: theme.heading5Scale,
                     topMarginRem: 1.5, bottomMarginRem: 1,
                     useHeadingColor: false, headingSectionID: headingSectionID, isTracked: trackedHeadingLevels.contains(5)
                 )
             }
             .heading6 { configuration in
                 LeafspanReadingSubheadingView(
-                    configuration: configuration, theme: theme, level: 6, scale: 0.67,
+                    configuration: configuration, theme: theme, level: 6, scale: theme.heading6Scale,
                     topMarginRem: 1.5, bottomMarginRem: 1,
                     useHeadingColor: false, headingSectionID: headingSectionID, isTracked: trackedHeadingLevels.contains(6)
                 )

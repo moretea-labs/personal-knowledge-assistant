@@ -324,7 +324,8 @@ enum MacLiveMarkdownStyler {
             case 2: theme.heading2Scale
             case 3: theme.heading3Scale
             case 4: theme.heading4Scale
-            default: theme.heading5Scale
+            case 5: theme.heading5Scale
+            default: theme.heading6Scale
             }
             return (theme.bodyFontSize * scale).rounded()
         }

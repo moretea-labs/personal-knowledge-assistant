@@ -47,6 +47,37 @@ extension NotesTheme {
         return .system(size: size, design: typography.design)
     }
 
+    func resolvedHeadingFont(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
+        if let customHeading = headingFontName {
+            return .custom(customHeading, size: size).weight(weight)
+        }
+        return .system(size: size, weight: weight, design: headingDesign)
+    }
+
+    var heading4Scale: Double {
+        if case .community(let package) = self,
+           let value = package.typography.heading4 {
+            return min(max(value, 1.0), 1.6)
+        }
+        return 1.08
+    }
+
+    var heading5Scale: Double {
+        if case .community(let package) = self,
+           let value = package.typography.heading5 {
+            return min(max(value, 0.95), 1.4)
+        }
+        return 1.02
+    }
+
+    var heading6Scale: Double {
+        if case .community(let package) = self,
+           let value = package.typography.heading6 {
+            return min(max(value, 0.9), 1.3)
+        }
+        return 1.00
+    }
+
     func bulletMarkerColor(forLevel level: Int) -> Color {
         min(max(level, 1), 3) == 3 ? listMarkerColor.opacity(0.85) : listMarkerColor
     }
