@@ -384,4 +384,60 @@ final class ProPurchasesCoreTests: XCTestCase {
         XCTAssertFalse(taskCancelledRestore.busy)
         XCTAssertEqual(taskCancelledRestore.statusMessage, .restoreCancelled)
     }
+
+    func testPaywallCopyUsesUnifiedFolderZeroLockInRemovesStaleV15BadgesAndProvidesTrustLinks() {
+        for language in LeafspanStudyLanguage.allCases {
+            let subheadline = LeafspanProAccess.heroSubheadline(language: language)
+            XCTAssertFalse(subheadline.localizedCaseInsensitiveContains("100% local"))
+            XCTAssertFalse(subheadline.contains("100%ローカル"))
+            XCTAssertFalse(LeafspanProAccess.purchaseDisclosure(language: language).isEmpty)
+            XCTAssertFalse(LeafspanProAccess.privacyLinkTitle(language: language).isEmpty)
+            XCTAssertFalse(LeafspanProAccess.supportLinkTitle(language: language).isEmpty)
+            XCTAssertFalse(LeafspanProAccess.refreshEntitlementTitle(language: language).isEmpty)
+        }
+
+        XCTAssertEqual(LeafspanProAccess.privacyPolicyURL.scheme, "https")
+        XCTAssertEqual(LeafspanProAccess.supportURL.scheme, "https")
+
+        for item in LeafspanProAccess.trustHighlights {
+            XCTAssertFalse(item.titleEN.localizedCaseInsensitiveContains("100% local"))
+        }
+
+        for benefit in LeafspanProAccess.benefits {
+            for language in LeafspanStudyLanguage.allCases {
+                if let badge = benefit.badge(language: language) {
+                    XCTAssertFalse(badge.localizedCaseInsensitiveContains("v1.5"))
+                }
+            }
+        }
+    }
+
+    func testVerifyEntitlementStatusReportsActiveOrInactiveAndRespectsLocalQA() async {
+        final class EntitlementState: @unchecked Sendable {
+            var entitled = false
+        }
+        let state = EntitlementState()
+        let store = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(checkEntitlement: { state.entitled })
+        )
+
+        await store.verifyEntitlementStatus()
+        XCTAssertFalse(store.busy)
+        XCTAssertFalse(store.unlocked)
+        XCTAssertEqual(store.statusMessage, .entitlementNotActive)
+
+        state.entitled = true
+        await store.verifyEntitlementStatus()
+        XCTAssertFalse(store.busy)
+        XCTAssertTrue(store.unlocked)
+        XCTAssertEqual(store.statusMessage, .entitlementUpToDate)
+
+        let qaStore = LeafspanProPurchases(
+            isLocalQA: true,
+            backend: makeBackend(checkEntitlement: { false })
+        )
+        await qaStore.verifyEntitlementStatus()
+        XCTAssertNil(qaStore.statusMessage)
+    }
 }

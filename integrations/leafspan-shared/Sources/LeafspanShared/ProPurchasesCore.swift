@@ -268,9 +268,44 @@ public enum LeafspanProAccess {
 
     public static func heroSubheadline(language: LeafspanStudyLanguage) -> String {
         switch language {
-        case .english: return "No subscriptions. No accounts. Your Markdown, PDF, and ink files always stay 100% local."
-        case .simplifiedChinese: return "无订阅、无账号绑定。您的原始 Markdown、PDF 与手写文件始终自由读写。"
-        case .japanese: return "サブスクなし・アカウント不要。Markdown・PDF・手書きファイルは常に100%ローカルで自由に読み書きできます。"
+        case .english: return "No subscriptions. No accounts. Your Markdown, PDF, and ink files stay in any folder you choose—never locked in."
+        case .simplifiedChinese: return "无订阅、无账号绑定。您的 Markdown、PDF 与手写文件始终存于您自选的任意文件夹，零锁定自由读写。"
+        case .japanese: return "サブスクなし・アカウント不要。Markdown・PDF・手書きファイルは常に任意のフォルダで自由に読み書きでき、ロックインされません。"
+        }
+    }
+
+    public static let privacyPolicyURL = URL(string: "https://github.com/moretea-labs/personal-knowledge-assistant/blob/main/PRIVACY.md")!
+    public static let supportURL = URL(string: "https://moretea-lab.tech/leafspan/support/")!
+
+    public static func purchaseDisclosure(language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Universal Purchase for Mac, iPad & iPhone. Supports App Store Family Sharing."
+        case .simplifiedChinese: return "支持 Mac、iPad 与 iPhone 通用购买，并支持 App Store 家人共享。"
+        case .japanese: return "Mac・iPad・iPhone 共通のユニバーサル購入対応。App Store のファミリー共有にも対応しています。"
+        }
+    }
+
+    public static func privacyLinkTitle(language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Privacy Policy"
+        case .simplifiedChinese: return "隐私政策"
+        case .japanese: return "プライバシーポリシー"
+        }
+    }
+
+    public static func supportLinkTitle(language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Support"
+        case .simplifiedChinese: return "技术支持"
+        case .japanese: return "サポート"
+        }
+    }
+
+    public static func refreshEntitlementTitle(language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Check Pro Status"
+        case .simplifiedChinese: return "刷新权益状态"
+        case .japanese: return "Pro 状態を再確認"
         }
     }
 
@@ -343,9 +378,9 @@ public enum LeafspanProAccess {
                 headlineEN: "Unlock Multi-Folder Full-Text Search",
                 headlineZH: "解锁多目录离线全文检索",
                 headlineJA: "複数フォルダの全文検索を解除",
-                bodyEN: "Your active workspace is always free to search. Add unlimited extra local folders on Mac to Leafspan's instant offline index.",
-                bodyZH: "当前工作区始终免费搜索；升级 Pro 可在 Mac 端添加更多本地资料库目录，实现毫秒级离线跨库全文检索。",
-                bodyJA: "現在のワークスペース検索はずっと無料です。Pro では Mac 版で任意の追加ローカルフォルダをオフライン全文インデックスへ無制限に登録できます。"
+                bodyEN: "Your active workspace is always free to search. Add unlimited extra folders on Mac to Leafspan's instant offline index.",
+                bodyZH: "当前工作区始终免费搜索；升级 Pro 可在 Mac 端添加更多文件夹，实现毫秒级离线跨库全文检索。",
+                bodyJA: "現在のワークスペース検索はずっと無料です。Pro では Mac 版で任意の追加フォルダをオフライン全文インデックスへ無制限に登録できます。"
             )
         }
     }
@@ -380,9 +415,9 @@ public enum LeafspanProAccess {
         LeafspanProTrustHighlight(
             id: "localFirst",
             symbol: "folder.fill",
-            titleEN: "100% Local Files",
-            titleZH: "纯本地文件",
-            titleJA: "100% ローカル"
+            titleEN: "Zero Lock-In",
+            titleZH: "任意文件夹零锁定",
+            titleJA: "ロックインなし"
         )
     ]
 
@@ -410,10 +445,7 @@ public enum LeafspanProAccess {
             titleJA: "PDF 範囲抜粋・復習ノート・注釈書き出し",
             detailEN: "Crop formulas and passages with clickable [p.N] backlinks, organize review decks, and export all PDF highlights to Markdown.",
             detailZH: "框选 PDF 题目与公式生成可点击 [p.N] 回链、一键收集错题本，并将整份 PDF 批注汇总导出为结构化 Markdown。",
-            detailJA: "数式や問題を範囲選択してクリック可能な [p.N] 逆リンクを生成し、復習ノート整理や全ハイライトの Markdown 書き出しが行えます。",
-            badgeEN: "v1.5",
-            badgeZH: "v1.5 新功能",
-            badgeJA: "v1.5 新機能"
+            detailJA: "数式や問題を範囲選択してクリック可能な [p.N] 逆リンクを生成し、復習ノート整理や全ハイライトの Markdown 書き出しが行えます。"
         ),
         LeafspanProBenefit(
             id: "whiteboardStudio",
@@ -424,10 +456,7 @@ public enum LeafspanProAccess {
             titleJA: "ホワイトボードスタジオ・図表変換・OCR",
             detailEN: "Convert Mermaid diagrams into draggable canvases in one click, recognize handwriting to Markdown, and export HD PNG/PDF.",
             detailZH: "一键将 Mermaid 流程图转为可拖拽交互式画布，支持手写识别转 Markdown 与高清 PNG/PDF 导出。",
-            detailJA: "Mermaid 図をワンクリックで操作可能なホワイトボードへ変換し、手書きの Markdown 文字認識と高精細 PNG/PDF 書き出しに対応します。",
-            badgeEN: "v1.5",
-            badgeZH: "v1.5 新功能",
-            badgeJA: "v1.5 新機能"
+            detailJA: "Mermaid 図をワンクリックで操作可能なホワイトボードへ変換し、手書きの Markdown 文字認識と高精細 PNG/PDF 書き出しに対応します。"
         ),
         LeafspanProBenefit(
             id: "relationships",
@@ -447,9 +476,9 @@ public enum LeafspanProAccess {
             titleEN: "Multi-Folder Full-Text Search (Mac)",
             titleZH: "多目录离线全文检索（Mac）",
             titleJA: "複数フォルダ全文検索（Mac）",
-            detailEN: "Index additional local folders into Leafspan's instant offline full-text and PDF search on macOS.",
-            detailZH: "在 Mac 端将更多本地资料库目录纳入嵌入式离线全文与 PDF 索引，毫秒级跨库检索。",
-            detailJA: "macOS 版で追加のローカルフォルダを登録し、オフラインの全文・PDF 検索対象を瞬時に横断できます。"
+            detailEN: "Index additional folders into Leafspan's instant offline full-text and PDF search on macOS.",
+            detailZH: "在 Mac 端将更多文件夹纳入嵌入式离线全文与 PDF 索引，毫秒级跨库检索。",
+            detailJA: "macOS 版で追加フォルダを登録し、オフラインの全文・PDF 検索対象を瞬時に横断できます。"
         )
     ]
 
@@ -469,9 +498,9 @@ public enum LeafspanProAccess {
         ),
         LeafspanProComparisonRow(
             id: "localFiles",
-            capabilityEN: "Local / iCloud Files, PDF Reader & Basic Ink",
-            capabilityZH: "本地 / iCloud 原文件、PDF 精读与基础手写",
-            capabilityJA: "ローカル / iCloud ファイル、PDF 閲覧＆基本手書き",
+            capabilityEN: "Any Folder Files, PDF Reader & Basic Ink",
+            capabilityZH: "任意文件夹原文件、PDF 精读与基础手写",
+            capabilityJA: "任意フォルダのファイル、PDF 閲覧＆基本手書き",
             freeTierEN: "Free",
             freeTierZH: "免费",
             freeTierJA: "無料",
@@ -563,6 +592,8 @@ public enum LeafspanProPurchaseStatusMessage: String, CaseIterable, Equatable, S
     case restoreCancelled = "Restore cancelled."
     case noPurchaseFound = "No Pro purchase found for this Apple Account."
     case restoreFailed = "Could not restore purchases. Try again when online."
+    case entitlementUpToDate = "Pro status is active on this device."
+    case entitlementNotActive = "No active Pro entitlement found on this device. Try Restore Purchases if you bought Pro on another device."
 
     private static let translations: [Self: (zh: String, ja: String)] = [
         .transactionUnverified: ("交易无法验证。", "取引を検証できませんでした。"),
@@ -578,7 +609,9 @@ public enum LeafspanProPurchaseStatusMessage: String, CaseIterable, Equatable, S
         .purchaseRestored: ("已恢复 Pro 购买。", "Pro の購入を復元しました。"),
         .restoreCancelled: ("已取消恢复购买。", "購入の復元がキャンセルされました。"),
         .noPurchaseFound: ("此 Apple 账户未找到 Pro 购买记录。", "この Apple Account の Pro 購入履歴が見つかりません。"),
-        .restoreFailed: ("无法恢复购买，请联网后重试。", "購入を復元できませんでした。オンラインで再試行してください。")
+        .restoreFailed: ("无法恢复购买，请联网后重试。", "購入を復元できませんでした。オンラインで再試行してください。"),
+        .entitlementUpToDate: ("当前设备已激活 Pro 权益。", "このデバイスで Pro の権利が有効です。"),
+        .entitlementNotActive: ("当前设备未检测到有效 Pro 权益；如已在其他设备购买，请尝试「恢复购买」。", "このデバイスで有効な Pro の権利が見つかりませんでした。別のデバイスで購入済みの場合は「購入を復元」をお試しください。")
     ]
 
     public func localized(language: LeafspanStudyLanguage) -> String {
@@ -802,22 +835,31 @@ public final class LeafspanProPurchases: ObservableObject {
             case .productUnavailable, .productLoadFailed, .transactionUnverified,
                  .verificationFailed, .purchasePending, .purchaseCancelled,
                  .unexpectedPurchaseResult, .purchaseFailed, .restoreCancelled,
-                 .noPurchaseFound, .restoreFailed:
+                 .noPurchaseFound, .restoreFailed, .entitlementNotActive:
                 statusMessage = nil
-            case .proUnlocked, .purchaseRestored, .purchaseProcessing, nil:
+            case .proUnlocked, .purchaseRestored, .purchaseProcessing, .entitlementUpToDate, nil:
                 break
             }
         } else {
             switch statusMessage {
-            case .proUnlocked, .purchaseRestored, .purchaseProcessing:
+            case .proUnlocked, .purchaseRestored, .purchaseProcessing, .entitlementUpToDate:
                 statusMessage = nil
             case .productUnavailable, .productLoadFailed, .transactionUnverified,
                  .verificationFailed, .purchasePending, .purchaseCancelled,
                  .unexpectedPurchaseResult, .purchaseFailed, .restoreCancelled,
-                 .noPurchaseFound, .restoreFailed, nil:
+                 .noPurchaseFound, .restoreFailed, .entitlementNotActive, nil:
                 break
             }
         }
+    }
+
+    public func verifyEntitlementStatus() async {
+        guard !isLocalQA, !busy else { return }
+        busy = true
+        defer { busy = false }
+        statusMessage = nil
+        await refreshEntitlement()
+        statusMessage = unlocked ? .entitlementUpToDate : .entitlementNotActive
     }
 
     static func shouldHandleTransactionUpdate(

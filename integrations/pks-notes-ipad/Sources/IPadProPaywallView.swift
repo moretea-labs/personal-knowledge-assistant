@@ -327,12 +327,43 @@ struct IPadProPaywallView: View {
             }
 
             if !purchases.isLocalQA {
-                Button(String(localized: "Restore Purchases")) {
-                    Task { await purchases.restore() }
+                HStack(spacing: 16) {
+                    Button(String(localized: "Restore Purchases")) {
+                        Task { await purchases.restore() }
+                    }
+                    .font(.footnote)
+                    .disabled(purchases.busy)
+                    .accessibilityIdentifier("leafspan.ipad.pro.restore")
+
+                    Button(LeafspanProAccess.refreshEntitlementTitle(language: language)) {
+                        Task { await purchases.verifyEntitlementStatus() }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(appearance.theme.secondaryInk)
+                    .disabled(purchases.busy)
+                    .accessibilityIdentifier("leafspan.ipad.pro.refreshStatus")
                 }
-                .font(.footnote)
-                .disabled(purchases.busy)
-                .accessibilityIdentifier("leafspan.ipad.pro.restore")
+            }
+
+            VStack(spacing: 4) {
+                Text(LeafspanProAccess.purchaseDisclosure(language: language))
+                    .font(.caption2)
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 14) {
+                    Link(
+                        LeafspanProAccess.privacyLinkTitle(language: language),
+                        destination: LeafspanProAccess.privacyPolicyURL
+                    )
+                    .font(.caption2)
+                    .accessibilityIdentifier("leafspan.ipad.pro.privacyLink")
+                    Link(
+                        LeafspanProAccess.supportLinkTitle(language: language),
+                        destination: LeafspanProAccess.supportURL
+                    )
+                    .font(.caption2)
+                    .accessibilityIdentifier("leafspan.ipad.pro.supportLink")
+                }
             }
 
             if let message = purchases.localizedMessage(language: language) {

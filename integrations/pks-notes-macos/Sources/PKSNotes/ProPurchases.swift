@@ -100,6 +100,12 @@ final class ProPurchases: ObservableObject {
         mirrorCoreState()
     }
 
+    func verifyEntitlementStatus() async {
+        busy = true
+        await core.verifyEntitlementStatus()
+        mirrorCoreState()
+    }
+
     func purchase() async {
         busy = true
         await core.purchase()
@@ -428,6 +434,15 @@ struct ProSettingsView: View {
                 Spacer(minLength: 0)
 
                 if !ProAccess.isLocalQA {
+                    Button(LeafspanProAccess.refreshEntitlementTitle(language: studyLanguage)) {
+                        Task { await purchases.verifyEntitlementStatus() }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .disabled(purchases.busy)
+                    .accessibilityIdentifier("pks-refresh-pro-status")
+
                     Button(language.text("Restore Purchases")) {
                         Task { await purchases.restore() }
                     }
@@ -446,6 +461,26 @@ struct ProSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            HStack(spacing: 10) {
+                Text(LeafspanProAccess.purchaseDisclosure(language: studyLanguage))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Link(
+                    LeafspanProAccess.privacyLinkTitle(language: studyLanguage),
+                    destination: LeafspanProAccess.privacyPolicyURL
+                )
+                .font(.caption2)
+                .accessibilityIdentifier("pks-pro-privacy-link")
+                Link(
+                    LeafspanProAccess.supportLinkTitle(language: studyLanguage),
+                    destination: LeafspanProAccess.supportURL
+                )
+                .font(.caption2)
+                .accessibilityIdentifier("pks-pro-support-link")
             }
 
             if let localizedMessage = purchases.localizedMessage(language: studyLanguage) {
