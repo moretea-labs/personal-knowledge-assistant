@@ -210,8 +210,24 @@ struct IPadLibraryCategoryRail: View {
         }
     }
 
+    static func shouldShowAllTagsHeaderButton(
+        hasTagsOrFrontmatter: Bool,
+        hasAction: Bool
+    ) -> Bool {
+        hasTagsOrFrontmatter && hasAction
+    }
+
+    static func shouldShowAllTagsFooterButton(
+        tagCount: Int,
+        hasFrontmatterKeys: Bool,
+        hasAction: Bool
+    ) -> Bool {
+        hasAction && (tagCount > 16 || hasFrontmatterKeys)
+    }
+
     private func railTagsSection(tags: [LeafspanTagSummary]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let hasTagsOrFrontmatter = !workspace.tagIndex.tags.isEmpty || !workspace.tagIndex.frontmatterKeys.isEmpty
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(String(localized: "Tags"))
                     .font(.caption2.weight(.semibold))
@@ -219,12 +235,16 @@ struct IPadLibraryCategoryRail: View {
                     .tracking(0.6)
                     .foregroundStyle(appearance.theme.mutedInk)
                 Spacer(minLength: 4)
-                if let onShowAllTags,
-                   workspace.tagIndex.tags.count > 16 || !workspace.tagIndex.frontmatterKeys.isEmpty {
+                if Self.shouldShowAllTagsHeaderButton(
+                    hasTagsOrFrontmatter: hasTagsOrFrontmatter,
+                    hasAction: onShowAllTags != nil
+                ), let onShowAllTags {
                     Button(action: onShowAllTags) {
                         Image(systemName: "line.3.horizontal.decrease.circle")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(selectedFrontmatterFilter != nil ? appearance.theme.accent : appearance.theme.secondaryInk)
+                            .frame(minWidth: 28, minHeight: 28)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "All Tags & Properties…"))
@@ -257,35 +277,14 @@ struct IPadLibraryCategoryRail: View {
             }
 
             ForEach(tags) { summary in
-                let isSelected = selectedTag == summary.name && !isSearchActive
-                Button {
-                    onSelectTag(summary.name)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "number")
-                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
-                            .frame(width: 20, alignment: .center)
-                        Text(summary.name)
-                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.84))
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("\(summary.documentCount)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(appearance.theme.mutedInk)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .frame(minHeight: 36, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : Color.clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                railTagRow(summary)
             }
 
-            if let onShowAllTags,
-               workspace.tagIndex.tags.count > 16 || !workspace.tagIndex.frontmatterKeys.isEmpty {
+            if Self.shouldShowAllTagsFooterButton(
+                tagCount: workspace.tagIndex.tags.count,
+                hasFrontmatterKeys: !workspace.tagIndex.frontmatterKeys.isEmpty,
+                hasAction: onShowAllTags != nil
+            ), let onShowAllTags {
                 Button(action: onShowAllTags) {
                     HStack(spacing: 10) {
                         Image(systemName: "ellipsis.circle")
@@ -308,6 +307,34 @@ struct IPadLibraryCategoryRail: View {
             }
         }
     }
+
+    private func railTagRow(_ summary: LeafspanTagSummary) -> some View {
+        let isSelected = selectedTag == summary.name && !isSearchActive
+        return Button {
+            onSelectTag(summary.name)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "number")
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
+                    .frame(width: 20, alignment: .center)
+                Text(summary.name)
+                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.84))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(summary.documentCount)")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(appearance.theme.mutedInk)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(minHeight: 36, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 /// Full searchable tag hierarchy & YAML frontmatter property filter sheet for iPadOS / iPhone.
@@ -322,6 +349,7 @@ struct IPadAllTagsSheet: View {
     let selectedFrontmatterFilter: LeafspanFrontmatterFilter?
     let onSelectTag: (String) -> Void
     let onSelectFrontmatter: (LeafspanFrontmatterFilter) -> Void
+    var isNoteProtected: (URL) -> Bool = { _ in false }
     var onVaultTagMutated: ((LeafspanVaultTagOperation, LeafspanVaultTagMutationReport, String) -> Void)? = nil
 
     @State private var searchQuery = ""
@@ -670,22 +698,25 @@ struct IPadAllTagsSheet: View {
         isMutatingTag = true
         mutationFeedback = nil
         mutationFeedbackIsError = false
-        let candidatePaths = workspace.tagIndex.paths(matchingTag: sourceTag, includeChildren: true).sorted()
+        let candidateURLs = workspace.tagIndex.paths(matchingTag: sourceTag, includeChildren: true)
+            .sorted()
+            .map { URL(fileURLWithPath: $0).standardizedFileURL }
         let studyLanguage = LeafspanStudyLanguage.resolve(locale: locale)
 
         Task {
-            let report = await Task.detached(priority: .userInitiated) {
-                LeafspanVaultTagMutator.apply(operation, in: capturedRoot, candidatePaths: candidatePaths)
-            }.value
+            let report = await IPadVaultTagMutationRunner.run(
+                operation: operation,
+                expectedRoot: capturedRoot,
+                candidateURLs: candidateURLs,
+                currentRoot: { workspace.root },
+                isContentProtected: isNoteProtected
+            )
 
-            guard !Task.isCancelled,
+            guard let report,
+                  !Task.isCancelled,
                   LeafspanWorkspacePathUtilities.isSamePath(workspace.root, capturedRoot) else {
                 isMutatingTag = false
                 return
-            }
-
-            for path in report.updatedPaths {
-                IPadMarkdownMemoryCache.shared.invalidate(url: URL(fileURLWithPath: path))
             }
 
             let summary = report.summary(language: studyLanguage)

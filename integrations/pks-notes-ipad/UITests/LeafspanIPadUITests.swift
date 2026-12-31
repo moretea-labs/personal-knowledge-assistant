@@ -4201,4 +4201,50 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertFalse(exitFocus.exists)
         try saveShot("focus_mode_exited.png")
     }
+
+    @MainActor
+    func testAllTagsHeaderButtonVisibleWithTwoNestedTagsAndOpensSheet() throws {
+        let taggedURL = vaultURL.appendingPathComponent("SprintTags.md")
+        try "---\ntags: [work/ios, work/design]\n---\n\n# Sprint Notes\n\nBody #work/ios\n".write(
+            to: taggedURL,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let allTagsHeader = app.buttons["leafspan.library.allTagsHeaderButton"]
+        XCTAssertTrue(
+            allTagsHeader.waitForExistence(timeout: 12),
+            "All Tags & Properties header button must appear even when <=16 tags and 0 non-tag frontmatter keys exist"
+        )
+        XCTAssertTrue(allTagsHeader.isHittable)
+        try saveShot("rail_with_tags_header.png")
+
+        allTagsHeader.tap()
+
+        let doneButton = app.buttons["Done"]
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 6), "All Tags & Properties sheet must open")
+        XCTAssertTrue(app.staticTexts["work"].waitForExistence(timeout: 4))
+        try saveShot("all_tags_sheet.png")
+
+        doneButton.tap()
+        XCTAssertTrue(allTagsHeader.waitForExistence(timeout: 5))
+    }
 }

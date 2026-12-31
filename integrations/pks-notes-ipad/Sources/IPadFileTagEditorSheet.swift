@@ -78,6 +78,190 @@ private final class IPadTagEditorCancellationToken: @unchecked Sendable {
     }
 }
 
+/// Coordinates vault-wide tag mutations on iPadOS so dirty editor buffers are flushed
+/// first, writes serialize through `IPadMarkdownSaveCoordinator`, caches invalidate, and
+/// open Markdown editors/readers reload modified notes via `.leafspanDocumentDidRestore`.
+enum IPadVaultTagMutationRunner {
+    @MainActor
+    static func run(
+        operation: LeafspanVaultTagOperation,
+        expectedRoot: URL,
+        candidateURLs: [URL],
+        currentRoot: @escaping @MainActor () -> URL?,
+        isContentProtected: @escaping @MainActor (URL) -> Bool,
+        flushPendingEdits: @escaping @MainActor (URL) async -> Void = { url in
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(forURL: url, kind: .markdown)
+        },
+        serializedMutate: @escaping @MainActor (
+            URL,
+            @escaping @MainActor () -> Bool,
+            @escaping @Sendable (URL) throws -> Bool
+        ) async throws -> Bool = { url, canExecute, op in
+            try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
+                at: url,
+                shouldExecute: canExecute,
+                operation: op
+            )
+        },
+        postDidRestore: @escaping @MainActor (URL) -> Void = { url in
+            NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: url)
+        }
+    ) async -> LeafspanVaultTagMutationReport? {
+        let standardizedRoot = expectedRoot.standardizedFileURL
+        let canonicalRoot = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL
+        let uniqueTargets = deduplicatedEligibleTargets(
+            candidateURLs,
+            rootPrefix: normalizedPrefix(standardizedRoot.path),
+            canonicalPrefix: normalizedPrefix(canonicalRoot.path),
+            isContentProtected: isContentProtected
+        )
+
+        @MainActor
+        func isSameWorkspace() -> Bool {
+            LeafspanWorkspacePathUtilities.isSamePath(currentRoot(), standardizedRoot)
+        }
+
+        for url in uniqueTargets {
+            guard !Task.isCancelled, isSameWorkspace() else { return nil }
+            await flushPendingEdits(url)
+        }
+        guard !Task.isCancelled, isSameWorkspace() else { return nil }
+
+        var updatedPaths: [String] = []
+        var skippedCloudPaths: [String] = []
+        var failedFiles: [LeafspanVaultTagMutationFailure] = []
+
+        for url in uniqueTargets {
+            guard !Task.isCancelled, isSameWorkspace() else { return nil }
+            let outcome = await mutateSingleTarget(
+                url,
+                operation: operation,
+                isSameWorkspace: isSameWorkspace,
+                isContentProtected: isContentProtected,
+                serializedMutate: serializedMutate,
+                postDidRestore: postDidRestore
+            )
+            switch outcome {
+            case .aborted:
+                return nil
+            case .unchanged, .skippedProtected:
+                break
+            case .updated:
+                updatedPaths.append(url.path)
+            case .skippedCloud:
+                skippedCloudPaths.append(url.path)
+            case .failed(let message):
+                failedFiles.append(LeafspanVaultTagMutationFailure(path: url.path, message: message))
+            }
+        }
+
+        return LeafspanVaultTagMutationReport(
+            updatedPaths: updatedPaths,
+            skippedCloudPaths: skippedCloudPaths,
+            failedFiles: failedFiles
+        )
+    }
+
+    private enum TargetOutcome {
+        case aborted
+        case unchanged
+        case skippedProtected
+        case updated
+        case skippedCloud
+        case failed(String)
+    }
+
+    @MainActor
+    private static func mutateSingleTarget(
+        _ url: URL,
+        operation: LeafspanVaultTagOperation,
+        isSameWorkspace: @escaping @MainActor () -> Bool,
+        isContentProtected: @escaping @MainActor (URL) -> Bool,
+        serializedMutate: @MainActor (
+            URL,
+            @escaping @MainActor () -> Bool,
+            @escaping @Sendable (URL) throws -> Bool
+        ) async throws -> Bool,
+        postDidRestore: @MainActor (URL) -> Void
+    ) async -> TargetOutcome {
+        guard !isContentProtected(url), !LeafspanPathSecurity.isSymbolicLink(at: url) else {
+            return .skippedProtected
+        }
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) {
+            return .skippedCloud
+        }
+        let canExecute: @MainActor () -> Bool = {
+            !Task.isCancelled && isSameWorkspace() && !isContentProtected(url)
+        }
+        do {
+            let changed = try await serializedMutate(url, canExecute) { targetURL in
+                try transformAndWrite(targetURL: targetURL, operation: operation)
+            }
+            if changed {
+                postDidRestore(url)
+                return .updated
+            }
+            return .unchanged
+        } catch is CancellationError {
+            return (!Task.isCancelled && isSameWorkspace()) ? .skippedProtected : .aborted
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private static func deduplicatedEligibleTargets(
+        _ urls: [URL],
+        rootPrefix: String,
+        canonicalPrefix: String,
+        isContentProtected: @MainActor (URL) -> Bool
+    ) -> [URL] {
+        var seen = Set<String>()
+        var result: [URL] = []
+        for url in urls {
+            let standardized = url.standardizedFileURL
+            guard seen.insert(standardized.path).inserted else { continue }
+            guard isContained(standardized, rootPrefix: rootPrefix, canonicalPrefix: canonicalPrefix),
+                  !LeafspanPathSecurity.isSymbolicLink(at: standardized),
+                  !isContentProtected(standardized) else {
+                continue
+            }
+            result.append(standardized)
+        }
+        return result
+    }
+
+    private static func transformAndWrite(
+        targetURL: URL,
+        operation: LeafspanVaultTagOperation
+    ) throws -> Bool {
+        let rawData = try LeafspanCoordinatedFileIO.coordinatedRead(from: targetURL)
+        let decoded = try LeafspanTextEncodingPolicy.decode(rawData).get()
+        let transformed = LeafspanVaultTagMutator.transform(
+            markdown: decoded.textNormalizedLF,
+            operation: operation
+        )
+        guard transformed.changed else { return false }
+        let outputData = LeafspanTextEncodingPolicy.encode(
+            transformed.markdown,
+            preservingLineEnding: decoded.originalLineEnding,
+            encoding: decoded.encoding
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(outputData, to: targetURL)
+        return true
+    }
+
+    private static func normalizedPrefix(_ path: String) -> String {
+        path.hasSuffix("/") ? path : path + "/"
+    }
+
+    private static func isContained(_ url: URL, rootPrefix: String, canonicalPrefix: String) -> Bool {
+        let stdPath = url.standardizedFileURL.path
+        if stdPath.hasPrefix(rootPrefix) { return true }
+        return url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(canonicalPrefix)
+    }
+}
+
 enum IPadFileTagEditorSaveRunner {
     @MainActor
     static func save(

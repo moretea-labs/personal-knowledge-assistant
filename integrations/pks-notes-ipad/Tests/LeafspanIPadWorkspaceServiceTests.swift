@@ -930,4 +930,100 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         let afterMarkdown = try String(contentsOf: mindMapURL, encoding: .utf8)
         XCTAssertEqual(afterMarkdown, originalMarkdown)
     }
+
+    @MainActor
+    func testAllTagsReachabilityAndVaultTagMutationLifecycle() async throws {
+        // 1. Header "All Tags & Properties" button remains reachable even for <=16 tags & 0 frontmatter keys.
+        XCTAssertTrue(
+            IPadLibraryCategoryRail.shouldShowAllTagsHeaderButton(
+                hasTagsOrFrontmatter: true,
+                hasAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryCategoryRail.shouldShowAllTagsFooterButton(
+                tagCount: 3,
+                hasFrontmatterKeys: false,
+                hasAction: true
+            )
+        )
+        XCTAssertTrue(
+            IPadLibraryCategoryRail.shouldShowAllTagsFooterButton(
+                tagCount: 17,
+                hasFrontmatterKeys: false,
+                hasAction: true
+            )
+        )
+
+        let rootA = try makeTempWorkspace()
+        let rootB = try makeTempWorkspace()
+        let openNoteURL = rootA.appendingPathComponent("OpenNote.md").standardizedFileURL
+        let lockedNoteURL = rootA.appendingPathComponent("LockedNote.md").standardizedFileURL
+        let outsideNoteURL = rootB.appendingPathComponent("OutsideNote.md").standardizedFileURL
+
+        try "---\ntags: [work/ios]\n---\n\nInitial body #work/ios\n".write(
+            to: openNoteURL,
+            atomically: true,
+            encoding: .utf8
+        )
+        try "---\ntags: [work/ios]\n---\n\nSecret body #work/ios\n".write(
+            to: lockedNoteURL,
+            atomically: true,
+            encoding: .utf8
+        )
+        try "---\ntags: [work/ios]\n---\n\nOutside body\n".write(
+            to: outsideNoteURL,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        // 2. Dirty buffer flush preserves unsaved body edits, skips protected notes & outside root,
+        //    and emits restore notification for modified notes only.
+        var activeRoot: URL? = rootA
+        var protectedPaths: Set<String> = []
+        var restoredURLs: [URL] = []
+        let report = await IPadVaultTagMutationRunner.run(
+            operation: .rename(from: "work", to: "studio", includeChildren: true),
+            expectedRoot: rootA,
+            candidateURLs: [openNoteURL, lockedNoteURL, outsideNoteURL],
+            currentRoot: { activeRoot },
+            isContentProtected: { protectedPaths.contains($0.standardizedFileURL.path) },
+            flushPendingEdits: { url in
+                if url == openNoteURL {
+                    try? "---\ntags: [work/ios]\n---\n\nFlushed unsaved edit #work/ios\n"
+                        .write(to: openNoteURL, atomically: true, encoding: .utf8)
+                    // Simulate note becoming protected during flush.
+                    protectedPaths.insert(lockedNoteURL.path)
+                }
+            },
+            postDidRestore: { restoredURLs.append($0) }
+        )
+
+        XCTAssertEqual(report?.updatedPaths, [openNoteURL.path])
+        XCTAssertTrue(report?.failedFiles.isEmpty == true)
+        XCTAssertEqual(restoredURLs, [openNoteURL])
+        let openContent = try String(contentsOf: openNoteURL, encoding: .utf8)
+        XCTAssertTrue(openContent.contains("Flushed unsaved edit #studio/ios"))
+        XCTAssertTrue(openContent.contains("studio/ios"))
+        let lockedContent = try String(contentsOf: lockedNoteURL, encoding: .utf8)
+        XCTAssertTrue(lockedContent.contains("work/ios"))
+        let outsideContent = try String(contentsOf: outsideNoteURL, encoding: .utf8)
+        XCTAssertTrue(outsideContent.contains("work/ios"))
+
+        // 3. Workspace switch during flush aborts without mutating files or emitting restore notifications.
+        restoredURLs.removeAll()
+        protectedPaths.removeAll()
+        let abortedReport = await IPadVaultTagMutationRunner.run(
+            operation: .delete(tag: "studio", includeChildren: true),
+            expectedRoot: rootA,
+            candidateURLs: [openNoteURL],
+            currentRoot: { activeRoot },
+            isContentProtected: { _ in false },
+            flushPendingEdits: { _ in activeRoot = rootB },
+            postDidRestore: { restoredURLs.append($0) }
+        )
+        XCTAssertNil(abortedReport)
+        XCTAssertTrue(restoredURLs.isEmpty)
+        XCTAssertTrue(try String(contentsOf: openNoteURL, encoding: .utf8).contains("studio/ios"))
+    }
 }

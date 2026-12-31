@@ -393,6 +393,7 @@ struct IPadLibraryHubView: View {
                     selectedFrontmatterFilter = (selectedFrontmatterFilter == filter) ? nil : filter
                     folderStack = []
                 },
+                isNoteProtected: { appLock.isNoteContentProtected($0) },
                 onVaultTagMutated: { operation, report, summary in
                     selectedTag = LeafspanVaultTagMutator.rewriteSelectedTag(selectedTag, for: operation)
                     if !report.updatedPaths.isEmpty || report.hasWarnings {
