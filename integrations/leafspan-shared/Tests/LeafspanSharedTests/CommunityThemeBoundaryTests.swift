@@ -110,7 +110,9 @@ final class CommunityThemeBoundaryTests: XCTestCase {
 
     func testValidationErrorCoversFormatVersionIdentifierNameAndOptionalPalettes() {
         XCTAssertNotNil(makeTheme(formatVersion: 1).validationError())
-        XCTAssertNotNil(makeTheme(formatVersion: 3).validationError())
+        XCTAssertNil(makeTheme(formatVersion: 2).validationError())
+        XCTAssertNil(makeTheme(formatVersion: 3).validationError())
+        XCTAssertNotNil(makeTheme(formatVersion: 4).validationError())
 
         XCTAssertTrue(LeafspanCommunityThemeStore.isValidIdentifier("a"))
         XCTAssertTrue(LeafspanCommunityThemeStore.isValidIdentifier("a" + String(repeating: "0", count: 39)))
@@ -163,6 +165,74 @@ final class CommunityThemeBoundaryTests: XCTestCase {
         XCTAssertFalse(LeafspanCommunityTheme.Blocks(quoteOpacity: 0.54).isValid)
         XCTAssertFalse(LeafspanCommunityTheme.Blocks(inlineCodeScale: 0.74).isValid)
         XCTAssertFalse(LeafspanCommunityTheme.Blocks(codeBlockScale: 1.11).isValid)
+    }
+
+    func testV3TyporaParityTokensValidateRoundTripAndRejectInvalidValues() throws {
+        let v3Theme = makeTheme(
+            formatVersion: 3,
+            id: "lapis-v3",
+            name: "Lapis v3",
+            typography: .init(
+                fontDesign: "default",
+                bodySize: 17,
+                heading1: 2.1,
+                heading2: 1.5,
+                heading3: 1.2,
+                headingWeight: "semibold",
+                headingFontName: "PingFang SC",
+                bodyFontName: "SF Pro Text",
+                codeFontName: "SF Mono",
+                headingLetterSpacing: -0.02,
+                bodyLetterSpacing: 0.01,
+                heading1Alignment: "center",
+                heading1Weight: "bold",
+                heading2Weight: "semibold",
+                heading3Weight: "medium",
+                heading4: 1.1,
+                heading5: 1.05,
+                heading6: 1.0
+            ),
+            blocks: .init(
+                quoteRuleWidth: 3,
+                quoteOpacity: 0.85,
+                quoteItalic: false,
+                inlineCodeScale: 0.9,
+                codeBlockScale: 0.88,
+                headingColor: .init(light: "#214A7B", dark: "#9AC2F5"),
+                heading1RuleStyle: "underlined",
+                heading2RuleStyle: "accentBar",
+                headingRuleColor: .init(light: "#2F5F98", dark: "#7FB2F0"),
+                blockquoteBackground: .init(light: "#EEF2F7", dark: "#1E2633"),
+                blockquoteBorderColor: .init(light: "#2F5F98", dark: "#7FB2F0"),
+                blockquoteCornerRadius: 8,
+                inlineCodeColor: .init(light: "#214A7B", dark: "#9AC2F5"),
+                inlineCodeBorder: .init(light: "#D0D9E6", dark: "#2D394B"),
+                tableHeaderBackground: .init(light: "#EEF2F7", dark: "#1E2633"),
+                tableStripeBackground: .init(light: "#F5F7FA", dark: "#19202B"),
+                tableBorderColor: .init(light: "#D8DFE8", dark: "#2C3545"),
+                horizontalRuleColor: .init(light: "#D0D7E2", dark: "#303A4A"),
+                listMarkerColor: .init(light: "#2F5F98", dark: "#7FB2F0"),
+                linkUnderlinePolicy: "hoverOnly"
+            )
+        )
+        XCTAssertNil(v3Theme.validationError())
+        let data = try encodeTheme(v3Theme)
+        let decoded = try LeafspanCommunityThemeStore.decode(data)
+        XCTAssertEqual(decoded, v3Theme)
+
+        XCTAssertFalse(LeafspanCommunityTheme.Typography(headingFontName: "Bad\u{0007}Font").isValid)
+        XCTAssertFalse(LeafspanCommunityTheme.Typography(headingLetterSpacing: 0.5).isValid)
+        XCTAssertFalse(LeafspanCommunityTheme.Typography(heading1Alignment: "justify").isValid)
+        XCTAssertFalse(LeafspanCommunityTheme.Typography(heading1Weight: "black").isValid)
+        XCTAssertFalse(LeafspanCommunityTheme.Blocks(heading2RuleStyle: "doubleLine").isValid)
+        XCTAssertFalse(LeafspanCommunityTheme.Blocks(linkUnderlinePolicy: "dotted").isValid)
+        XCTAssertFalse(LeafspanCommunityTheme.Blocks(blockquoteCornerRadius: 30).isValid)
+
+        let lowContrastHeading = makeTheme(
+            formatVersion: 3,
+            blocks: .init(headingColor: .init(light: "#EEEEEE", dark: "#111111"))
+        )
+        XCTAssertNotNil(lowContrastHeading.validationError())
     }
 
     func testDecodeHandlesEncodingsRejectsUnknownKeysSizeLimitAndNulBytes() throws {

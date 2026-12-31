@@ -1,8 +1,11 @@
 import Foundation
 
-/// Portable `.leafspan-theme` v2 community reading theme shared across macOS and iPadOS.
+/// Portable `.leafspan-theme` v2/v3 community reading theme shared across macOS and iPadOS.
+/// Backward-compatible: v2 packages remain fully valid; v3 unlocks Typora-level typography and block ornaments.
 public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable {
     public static let currentFormatVersion = 2
+    public static let latestFormatVersion = 3
+    public static let supportedFormatVersions: Set<Int> = [2, 3]
     public static let fileExtension = "leafspan-theme"
 
     public let formatVersion: Int
@@ -146,6 +149,10 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
     }
 
     public struct Typography: Codable, Hashable, Sendable {
+        public static let allowedDesigns: Set<String> = ["default", "serif", "rounded", "monospaced"]
+        public static let allowedWeights: Set<String> = ["regular", "medium", "semibold", "bold"]
+        public static let allowedAlignments: Set<String> = ["leading", "center"]
+
         public let fontDesign: String
         public let bodySize: Double
         public let heading1: Double
@@ -160,6 +167,19 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
         public let codePadding: Double
         public let codeCorner: Double
         public let listSpacing: Double
+        // Optional v3 Typora-parity typography tokens (all optional for v2 backward compatibility).
+        public let headingFontName: String?
+        public let bodyFontName: String?
+        public let codeFontName: String?
+        public let headingLetterSpacing: Double?
+        public let bodyLetterSpacing: Double?
+        public let heading1Alignment: String?
+        public let heading1Weight: String?
+        public let heading2Weight: String?
+        public let heading3Weight: String?
+        public let heading4: Double?
+        public let heading5: Double?
+        public let heading6: Double?
 
         public init(
             fontDesign: String = "default",
@@ -175,7 +195,19 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
             quoteInset: Double = 14,
             codePadding: Double = 14,
             codeCorner: Double = 8,
-            listSpacing: Double = 0.25
+            listSpacing: Double = 0.25,
+            headingFontName: String? = nil,
+            bodyFontName: String? = nil,
+            codeFontName: String? = nil,
+            headingLetterSpacing: Double? = nil,
+            bodyLetterSpacing: Double? = nil,
+            heading1Alignment: String? = nil,
+            heading1Weight: String? = nil,
+            heading2Weight: String? = nil,
+            heading3Weight: String? = nil,
+            heading4: Double? = nil,
+            heading5: Double? = nil,
+            heading6: Double? = nil
         ) {
             self.fontDesign = fontDesign
             self.bodySize = bodySize
@@ -191,53 +223,163 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
             self.codePadding = codePadding
             self.codeCorner = codeCorner
             self.listSpacing = listSpacing
+            self.headingFontName = headingFontName
+            self.bodyFontName = bodyFontName
+            self.codeFontName = codeFontName
+            self.headingLetterSpacing = headingLetterSpacing
+            self.bodyLetterSpacing = bodyLetterSpacing
+            self.heading1Alignment = heading1Alignment
+            self.heading1Weight = heading1Weight
+            self.heading2Weight = heading2Weight
+            self.heading3Weight = heading3Weight
+            self.heading4 = heading4
+            self.heading5 = heading5
+            self.heading6 = heading6
+        }
+
+        private static func isValidOptionalFontName(_ value: String?) -> Bool {
+            guard let value else { return true }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty
+                && value.count <= 80
+                && value.rangeOfCharacter(from: .controlCharacters) == nil
         }
 
         public var isValid: Bool {
-            ["default", "serif", "rounded", "monospaced"].contains(fontDesign)
-                && ["regular", "medium", "semibold", "bold"].contains(headingWeight)
-                && (14...24).contains(bodySize)
-                && (1.5...3.0).contains(heading1)
-                && (1.2...2.3).contains(heading2)
-                && (1.05...1.8).contains(heading3)
-                && heading1 > heading2 && heading2 > heading3
-                && (0.08...0.8).contains(lineSpacing)
-                && (0.6...2.5).contains(paragraphSpacing)
-                && (0.6...3.0).contains(headingSpacing)
-                && (560...1100).contains(pageWidth)
-                && (4...28).contains(quoteInset)
-                && (6...30).contains(codePadding)
-                && (0...16).contains(codeCorner)
-                && (0.08...0.8).contains(listSpacing)
+            guard Self.allowedDesigns.contains(fontDesign),
+                  Self.allowedWeights.contains(headingWeight),
+                  (14...24).contains(bodySize),
+                  (1.5...3.0).contains(heading1),
+                  (1.2...2.3).contains(heading2),
+                  (1.05...1.8).contains(heading3),
+                  heading1 > heading2 && heading2 > heading3,
+                  (0.08...0.8).contains(lineSpacing),
+                  (0.6...2.5).contains(paragraphSpacing),
+                  (0.6...3.0).contains(headingSpacing),
+                  (560...1100).contains(pageWidth),
+                  (4...28).contains(quoteInset),
+                  (6...30).contains(codePadding),
+                  (0...16).contains(codeCorner),
+                  (0.08...0.8).contains(listSpacing) else {
+                return false
+            }
+            guard Self.isValidOptionalFontName(headingFontName),
+                  Self.isValidOptionalFontName(bodyFontName),
+                  Self.isValidOptionalFontName(codeFontName) else {
+                return false
+            }
+            if let headingLetterSpacing, !(-0.08...0.20).contains(headingLetterSpacing) { return false }
+            if let bodyLetterSpacing, !(-0.05...0.15).contains(bodyLetterSpacing) { return false }
+            if let heading1Alignment, !Self.allowedAlignments.contains(heading1Alignment) { return false }
+            if let heading1Weight, !Self.allowedWeights.contains(heading1Weight) { return false }
+            if let heading2Weight, !Self.allowedWeights.contains(heading2Weight) { return false }
+            if let heading3Weight, !Self.allowedWeights.contains(heading3Weight) { return false }
+            if let heading4, !(1.0...1.6).contains(heading4) { return false }
+            if let heading5, !(0.95...1.4).contains(heading5) { return false }
+            if let heading6, !(0.9...1.3).contains(heading6) { return false }
+            return true
         }
     }
 
     public struct Blocks: Codable, Hashable, Sendable {
+        public static let allowedHeading1Rules: Set<String> = ["none", "underlined"]
+        public static let allowedHeading2Rules: Set<String> = ["none", "underlined", "accentBar"]
+        public static let allowedLinkUnderlinePolicies: Set<String> = ["none", "hoverOnly", "subtle", "always"]
+
         public let quoteRuleWidth: Double
         public let quoteOpacity: Double
         public let quoteItalic: Bool
         public let inlineCodeScale: Double
         public let codeBlockScale: Double
+        // Optional v3 Typora-parity surface & ornament tokens (all optional for v2 backward compatibility).
+        public let headingColor: ColorPair?
+        public let heading1RuleStyle: String?
+        public let heading2RuleStyle: String?
+        public let headingRuleColor: ColorPair?
+        public let blockquoteBackground: ColorPair?
+        public let blockquoteBorderColor: ColorPair?
+        public let blockquoteCornerRadius: Double?
+        public let inlineCodeColor: ColorPair?
+        public let inlineCodeBorder: ColorPair?
+        public let tableHeaderBackground: ColorPair?
+        public let tableStripeBackground: ColorPair?
+        public let tableBorderColor: ColorPair?
+        public let horizontalRuleColor: ColorPair?
+        public let listMarkerColor: ColorPair?
+        public let linkUnderlinePolicy: String?
 
         public init(
             quoteRuleWidth: Double = 3,
             quoteOpacity: Double = 0.82,
             quoteItalic: Bool = false,
             inlineCodeScale: Double = 0.9,
-            codeBlockScale: Double = 0.88
+            codeBlockScale: Double = 0.88,
+            headingColor: ColorPair? = nil,
+            heading1RuleStyle: String? = nil,
+            heading2RuleStyle: String? = nil,
+            headingRuleColor: ColorPair? = nil,
+            blockquoteBackground: ColorPair? = nil,
+            blockquoteBorderColor: ColorPair? = nil,
+            blockquoteCornerRadius: Double? = nil,
+            inlineCodeColor: ColorPair? = nil,
+            inlineCodeBorder: ColorPair? = nil,
+            tableHeaderBackground: ColorPair? = nil,
+            tableStripeBackground: ColorPair? = nil,
+            tableBorderColor: ColorPair? = nil,
+            horizontalRuleColor: ColorPair? = nil,
+            listMarkerColor: ColorPair? = nil,
+            linkUnderlinePolicy: String? = nil
         ) {
             self.quoteRuleWidth = quoteRuleWidth
             self.quoteOpacity = quoteOpacity
             self.quoteItalic = quoteItalic
             self.inlineCodeScale = inlineCodeScale
             self.codeBlockScale = codeBlockScale
+            self.headingColor = headingColor
+            self.heading1RuleStyle = heading1RuleStyle
+            self.heading2RuleStyle = heading2RuleStyle
+            self.headingRuleColor = headingRuleColor
+            self.blockquoteBackground = blockquoteBackground
+            self.blockquoteBorderColor = blockquoteBorderColor
+            self.blockquoteCornerRadius = blockquoteCornerRadius
+            self.inlineCodeColor = inlineCodeColor
+            self.inlineCodeBorder = inlineCodeBorder
+            self.tableHeaderBackground = tableHeaderBackground
+            self.tableStripeBackground = tableStripeBackground
+            self.tableBorderColor = tableBorderColor
+            self.horizontalRuleColor = horizontalRuleColor
+            self.listMarkerColor = listMarkerColor
+            self.linkUnderlinePolicy = linkUnderlinePolicy
         }
 
         public var isValid: Bool {
-            (1...5).contains(quoteRuleWidth)
-                && (0.55...1).contains(quoteOpacity)
-                && (0.75...1.1).contains(inlineCodeScale)
-                && (0.75...1.1).contains(codeBlockScale)
+            guard (1...5).contains(quoteRuleWidth),
+                  (0.55...1).contains(quoteOpacity),
+                  (0.75...1.1).contains(inlineCodeScale),
+                  (0.75...1.1).contains(codeBlockScale) else {
+                return false
+            }
+            if let heading1RuleStyle, !Self.allowedHeading1Rules.contains(heading1RuleStyle) { return false }
+            if let heading2RuleStyle, !Self.allowedHeading2Rules.contains(heading2RuleStyle) { return false }
+            if let linkUnderlinePolicy, !Self.allowedLinkUnderlinePolicies.contains(linkUnderlinePolicy) { return false }
+            if let blockquoteCornerRadius, !(0...24).contains(blockquoteCornerRadius) { return false }
+            let optionalPairs = [
+                headingColor,
+                headingRuleColor,
+                blockquoteBackground,
+                blockquoteBorderColor,
+                inlineCodeColor,
+                inlineCodeBorder,
+                tableHeaderBackground,
+                tableStripeBackground,
+                tableBorderColor,
+                horizontalRuleColor,
+                listMarkerColor,
+            ]
+            for pair in optionalPairs {
+                if let pair, !pair.isValid { return false }
+            }
+            return true
         }
     }
 
@@ -246,8 +388,8 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
     }
 
     public func validationError() -> String? {
-        guard formatVersion == Self.currentFormatVersion else {
-            return "Unsupported formatVersion \(formatVersion). Expected formatVersion: \(Self.currentFormatVersion)."
+        guard Self.supportedFormatVersions.contains(formatVersion) else {
+            return "Unsupported formatVersion \(formatVersion). Expected formatVersion: 2 or 3."
         }
         guard id.range(of: "^[a-z][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
             return "Invalid id '\(id)'. Use lowercase letters, digits, and hyphens (1-40 chars, starting with a-z)."
@@ -270,6 +412,15 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
         }
         guard blocks.isValid else {
             return "Theme block values are outside supported bounds."
+        }
+        if let headingColor = blocks.headingColor {
+            for dark in [false, true] {
+                let canvasColor = dark ? colors.canvas.dark : colors.canvas.light
+                let heading = dark ? headingColor.dark : headingColor.light
+                guard ColorPair.contrast(canvasColor, heading) >= 3.0 else {
+                    return "Theme headingColor failed minimum 3:1 contrast against canvas."
+                }
+            }
         }
         return nil
     }

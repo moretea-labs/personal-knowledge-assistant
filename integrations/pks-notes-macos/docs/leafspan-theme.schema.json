@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Leafspan Whole-App Theme (v2)",
+  "title": "Leafspan Whole-App Theme (v2/v3)",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,7 +14,10 @@
   "properties": {
     "formatVersion": {
       "type": "integer",
-      "const": 2
+      "enum": [
+        2,
+        3
+      ]
     },
     "id": {
       "type": "string",
@@ -194,6 +197,80 @@
           "type": "number",
           "minimum": 0.08,
           "maximum": 0.8
+        },
+        "headingFontName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "bodyFontName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "codeFontName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "headingLetterSpacing": {
+          "type": "number",
+          "minimum": -0.08,
+          "maximum": 0.2
+        },
+        "bodyLetterSpacing": {
+          "type": "number",
+          "minimum": -0.05,
+          "maximum": 0.15
+        },
+        "heading1Alignment": {
+          "type": "string",
+          "enum": [
+            "leading",
+            "center"
+          ]
+        },
+        "heading1Weight": {
+          "type": "string",
+          "enum": [
+            "regular",
+            "medium",
+            "semibold",
+            "bold"
+          ]
+        },
+        "heading2Weight": {
+          "type": "string",
+          "enum": [
+            "regular",
+            "medium",
+            "semibold",
+            "bold"
+          ]
+        },
+        "heading3Weight": {
+          "type": "string",
+          "enum": [
+            "regular",
+            "medium",
+            "semibold",
+            "bold"
+          ]
+        },
+        "heading4": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 1.6
+        },
+        "heading5": {
+          "type": "number",
+          "minimum": 0.95,
+          "maximum": 1.4
+        },
+        "heading6": {
+          "type": "number",
+          "minimum": 0.9,
+          "maximum": 1.3
         }
       }
     },
@@ -229,6 +306,68 @@
           "type": "number",
           "minimum": 0.75,
           "maximum": 1.1
+        },
+        "headingColor": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "heading1RuleStyle": {
+          "type": "string",
+          "enum": [
+            "none",
+            "underlined"
+          ]
+        },
+        "heading2RuleStyle": {
+          "type": "string",
+          "enum": [
+            "none",
+            "underlined",
+            "accentBar"
+          ]
+        },
+        "headingRuleColor": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "blockquoteBackground": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "blockquoteBorderColor": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "blockquoteCornerRadius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 24
+        },
+        "inlineCodeColor": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "inlineCodeBorder": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "tableHeaderBackground": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "tableStripeBackground": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "tableBorderColor": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "horizontalRuleColor": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "listMarkerColor": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "linkUnderlinePolicy": {
+          "type": "string",
+          "enum": [
+            "none",
+            "hoverOnly",
+            "subtle",
+            "always"
+          ]
         }
       }
     }
