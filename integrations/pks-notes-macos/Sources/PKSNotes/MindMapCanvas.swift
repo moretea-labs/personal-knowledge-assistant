@@ -1686,7 +1686,7 @@ struct MindMapCanvas: View {
         if let pathBreadcrumb, !pathBreadcrumb.isEmpty {
             LeafspanHoverContainer { isHovered in
                 HStack(spacing: 3) {
-                    Text(pathBreadcrumb)
+                    Text(WorkspacePathPresentation.compactBreadcrumb(from: pathBreadcrumb))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

@@ -77,6 +77,38 @@ final class WorkspacePathPresentationTests: XCTestCase {
         XCTAssertNil(NoteNavigationStore.relativePath(root, in: root))
     }
 
+    func testCompactBreadcrumbCollapsesMiddleFoldersAtSegmentBoundariesForCJKAndDeepPaths() throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let directory = root.appendingPathComponent("01-后端/02-微服务/05-Spring Batch", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("Overview.md")
+        try "# Overview".write(to: file, atomically: true, encoding: .utf8)
+
+        let presentation = try XCTUnwrap(
+            WorkspacePathPresentation.make(file: file, in: root, workspaceName: "技术笔记")
+        )
+
+        XCTAssertEqual(presentation.breadcrumb, "技术笔记 › 01-后端 › 02-微服务 › 05-Spring Batch")
+        XCTAssertEqual(
+            presentation.compactBreadcrumb(maxDisplayUnits: 30),
+            "技术笔记 › … › 05-Spring Batch"
+        )
+        XCTAssertEqual(
+            presentation.compactBreadcrumb(maxDisplayUnits: 64),
+            presentation.breadcrumb
+        )
+    }
+
+    func testCompactBreadcrumbFallsBackToTailSegmentWhenTwoLongSegmentsExceedBudget() {
+        let compact = WorkspacePathPresentation.compactBreadcrumb(
+            from: "Personal Knowledge Studio › 05-Spring Batch",
+            maxDisplayUnits: 24
+        )
+        XCTAssertEqual(compact, "… › 05-Spring Batch")
+    }
+
     func testFileOutsideWorkspaceHasNoPathPresentation() throws {
         let root = try makeWorkspace()
         let outside = root.deletingLastPathComponent()

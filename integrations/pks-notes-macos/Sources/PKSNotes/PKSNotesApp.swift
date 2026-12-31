@@ -1417,11 +1417,11 @@ struct NotesWindow: View {
                         if !showingMindMap, let path = documentPathPresentation {
                             LeafspanHoverContainer { isPathHovered in
                                 HStack(spacing: 4) {
-                                    Text(path.breadcrumb)
+                                    Text(path.compactBreadcrumb(maxDisplayUnits: isCompactToolbarTitle ? 48 : 30))
                                         .font(.system(size: 9.5, weight: .medium))
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
-                                        .truncationMode(.head)
+                                        .truncationMode(.middle)
                                         .layoutPriority(-1)
                                         .help(path.fullPath)
                                         .accessibilityLabel(path.breadcrumb)
@@ -4894,7 +4894,7 @@ struct NotesWindow: View {
                                         openInSplitPane(file)
                                     } label: {
                                         let item = NoteItem(url: file, children: nil)
-                                        Label(item.name, systemImage: item.iconName)
+                                        Label(WorkspaceDisplayTitle.formatted(for: file), systemImage: item.iconName)
                                     }
                                 }
                             }
@@ -6525,7 +6525,7 @@ struct NotesWindow: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 16)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(note.deletingPathExtension().lastPathComponent)
+                                Text(WorkspaceDisplayTitle.formatted(for: note))
                                     .font(.system(size: 12.5, weight: model.selected == note ? .semibold : .medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)

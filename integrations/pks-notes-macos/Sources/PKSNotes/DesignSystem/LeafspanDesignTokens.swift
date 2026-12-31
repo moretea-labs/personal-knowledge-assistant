@@ -91,7 +91,11 @@ enum LeafspanSemanticTokens {
     }
 
     static func controlActiveFill(for colorScheme: ColorScheme) -> Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.075)
+        Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14)
+    }
+
+    static func controlActiveBorder(for colorScheme: ColorScheme) -> Color {
+        Color.accentColor.opacity(colorScheme == .dark ? 0.40 : 0.26)
     }
 
     static func modeSelectionFill(for colorScheme: ColorScheme) -> Color {
@@ -116,8 +120,13 @@ enum LeafspanSemanticTokens {
         return .clear
     }
 
+    static func controlBorder(active: Bool, for colorScheme: ColorScheme) -> Color {
+        active ? controlActiveBorder(for: colorScheme) : .clear
+    }
+
     static func controlForeground(active: Bool, hovered: Bool) -> Color {
-        active || hovered ? .primary : .secondary
+        if active { return .accentColor }
+        return hovered ? .primary : .secondary
     }
 
     static func enabledOpacity(_ enabled: Bool) -> Double {
@@ -143,6 +152,11 @@ struct LeafspanChromeIconLabel: ViewModifier {
             .background(
                 LeafspanSemanticTokens.controlFill(active: active, hovered: hovered, for: colorScheme),
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(LeafspanSemanticTokens.controlBorder(active: active, for: colorScheme), lineWidth: 0.5)
+                    .allowsHitTesting(false)
             )
             .contentShape(Rectangle())
     }
@@ -224,6 +238,11 @@ struct LeafspanToolbarPillLabel: View {
         .background(
             LeafspanSemanticTokens.controlFill(active: active, hovered: hovered, for: colorScheme),
             in: RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.smallControl, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.smallControl, style: .continuous)
+                .strokeBorder(LeafspanSemanticTokens.controlBorder(active: active, for: colorScheme), lineWidth: 0.5)
+                .allowsHitTesting(false)
         )
         .contentShape(Rectangle())
     }

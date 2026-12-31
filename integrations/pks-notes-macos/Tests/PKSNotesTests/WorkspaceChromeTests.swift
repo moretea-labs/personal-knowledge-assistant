@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import PKSNotes
 
@@ -619,5 +620,22 @@ final class WorkspaceChromeTests: XCTestCase {
             WorkspaceDisplayTitle.formatted(for: URL(fileURLWithPath: "/vault/diagram.png")),
             "diagram.png"
         )
+    }
+
+    func testSemanticControlTokensDifferentiateActiveStateFromIdleAndHover() {
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            XCTAssertNotEqual(
+                LeafspanSemanticTokens.controlForeground(active: true, hovered: false),
+                LeafspanSemanticTokens.controlForeground(active: false, hovered: false)
+            )
+            XCTAssertNotEqual(
+                LeafspanSemanticTokens.controlBorder(active: true, for: scheme),
+                LeafspanSemanticTokens.controlBorder(active: false, for: scheme)
+            )
+            XCTAssertNotEqual(
+                LeafspanSemanticTokens.controlFill(active: true, hovered: false, for: scheme),
+                LeafspanSemanticTokens.controlFill(active: false, hovered: true, for: scheme)
+            )
+        }
     }
 }
