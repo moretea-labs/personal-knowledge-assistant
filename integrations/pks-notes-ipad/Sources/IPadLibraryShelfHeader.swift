@@ -8,6 +8,7 @@ struct IPadLibraryShelfHeader: View {
 
     let selectedSection: IPadLibrarySection
     let selectedTag: String?
+    var selectedFrontmatterFilter: LeafspanFrontmatterFilter? = nil
     @Binding var folderStack: [LeafspanDocument]
     let isSearchActive: Bool
     let isCompact: Bool
@@ -22,6 +23,7 @@ struct IPadLibraryShelfHeader: View {
     @Binding var showsAppearancePopover: Bool
 
     let onSelectTag: (String) -> Void
+    var onClearFrontmatterFilter: (() -> Void)? = nil
     let onToggleSelectionMode: () -> Void
     let onCreateNote: (URL?) -> Void
     let onQuickCapture: () -> Void
@@ -38,8 +40,12 @@ struct IPadLibraryShelfHeader: View {
     let onDropURLs: ([URL], URL?, String) -> Bool
 
     private var currentFolder: LeafspanDocument? {
-        guard selectedSection == .all, selectedTag == nil else { return nil }
-        return folderStack.last
+        IPadLibraryFeedControlsPolicy.effectiveCurrentFolder(
+            section: selectedSection,
+            selectedTag: selectedTag,
+            selectedFrontmatterFilter: selectedFrontmatterFilter,
+            folderStack: folderStack
+        )
     }
 
     var body: some View {
@@ -98,30 +104,29 @@ struct IPadLibraryShelfHeader: View {
 
     private var shelfTitleCluster: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if !folderStack.isEmpty && selectedSection == .all && selectedTag == nil && !isSearchActive {
+            if IPadLibraryFeedControlsPolicy.shouldShowFolderBreadcrumb(
+                section: selectedSection,
+                selectedTag: selectedTag,
+                selectedFrontmatterFilter: selectedFrontmatterFilter,
+                folderStack: folderStack,
+                isSearchActive: isSearchActive
+            ) {
                 breadcrumbBar
             } else if let selectedTag, !isSearchActive {
-                HStack(spacing: 8) {
-                    Text("#\(selectedTag)")
-                        .font(.system(size: isCompact ? 22 : 26, weight: .bold, design: appearance.fontStyle.fontDesign))
-                        .tracking(-0.3)
-                        .foregroundStyle(appearance.theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Button {
-                        onSelectTag(selectedTag)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(appearance.theme.mutedInk)
-                            .frame(
-                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Clear Tag Filter"))
+                filterHeaderTitle(
+                    "#\(selectedTag)",
+                    clearLabel: String(localized: "Clear Tag Filter"),
+                    clearIdentifier: "leafspan.library.clearTagFilter"
+                ) {
+                    onSelectTag(selectedTag)
+                }
+            } else if let selectedFrontmatterFilter, !isSearchActive {
+                filterHeaderTitle(
+                    IPadLibraryFeedControlsPolicy.frontmatterDisplayLabel(selectedFrontmatterFilter),
+                    clearLabel: String(localized: "Clear Filter"),
+                    clearIdentifier: "leafspan.library.clearFrontmatterFilter"
+                ) {
+                    onClearFrontmatterFilter?()
                 }
             } else {
                 Text(isSearchActive ? String(localized: "Search notes") : selectedSection.title)
@@ -131,6 +136,35 @@ struct IPadLibraryShelfHeader: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
+        }
+    }
+
+    private func filterHeaderTitle(
+        _ title: String,
+        clearLabel: String,
+        clearIdentifier: String,
+        onClear: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: isCompact ? 22 : 26, weight: .bold, design: appearance.fontStyle.fontDesign))
+                .tracking(-0.3)
+                .foregroundStyle(appearance.theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Button(action: onClear) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .frame(
+                        minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(clearLabel)
+            .accessibilityIdentifier(clearIdentifier)
         }
     }
 

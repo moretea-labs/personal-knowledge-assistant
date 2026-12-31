@@ -908,6 +908,103 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: true, displayedItemsCount: 0))
         XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: true, displayedItemsCount: 2))
         XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: false, displayedItemsCount: 0))
+
+        let fmKeyFilter = LeafspanFrontmatterFilter(key: "status", value: nil)
+        let fmValueFilter = LeafspanFrontmatterFilter(key: "status", value: "active")
+        XCTAssertEqual(IPadLibraryFeedControlsPolicy.frontmatterDisplayLabel(fmKeyFilter), "status:*")
+        XCTAssertEqual(IPadLibraryFeedControlsPolicy.frontmatterDisplayLabel(fmValueFilter), "status:active")
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: nil,
+                selectedFrontmatterFilter: fmValueFilter,
+                currentFolder: nil,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(
+                section: .shortNotes,
+                selectedTag: nil,
+                selectedFrontmatterFilter: fmValueFilter
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(
+                section: .recent,
+                selectedTag: nil,
+                selectedFrontmatterFilter: fmKeyFilter
+            )
+        )
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.effectiveCurrentFolder(
+                section: .all,
+                selectedTag: nil,
+                selectedFrontmatterFilter: nil,
+                folderStack: [dummyFolder]
+            )?.id,
+            dummyFolder.id
+        )
+        XCTAssertNil(
+            IPadLibraryFeedControlsPolicy.effectiveCurrentFolder(
+                section: .all,
+                selectedTag: nil,
+                selectedFrontmatterFilter: fmValueFilter,
+                folderStack: [dummyFolder]
+            )
+        )
+        XCTAssertTrue(
+            IPadLibraryFeedControlsPolicy.shouldShowFolderBreadcrumb(
+                section: .all,
+                selectedTag: nil,
+                selectedFrontmatterFilter: nil,
+                folderStack: [dummyFolder],
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.shouldShowFolderBreadcrumb(
+                section: .all,
+                selectedTag: nil,
+                selectedFrontmatterFilter: fmValueFilter,
+                folderStack: [dummyFolder],
+                isSearchActive: false
+            )
+        )
+        XCTAssertTrue(
+            IPadLibraryFeedControlsPolicy.isSectionActive(
+                .all,
+                selectedSection: .all,
+                selectedTag: nil,
+                selectedFrontmatterFilter: nil,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isSectionActive(
+                .all,
+                selectedSection: .all,
+                selectedTag: nil,
+                selectedFrontmatterFilter: fmValueFilter,
+                isSearchActive: false
+            )
+        )
+        XCTAssertTrue(
+            IPadLibraryFeedControlsPolicy.isCompactTypeFilterActive(
+                selectedSection: .pdfs,
+                selectedTag: nil,
+                selectedFrontmatterFilter: nil,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isCompactTypeFilterActive(
+                selectedSection: .pdfs,
+                selectedTag: nil,
+                selectedFrontmatterFilter: fmValueFilter,
+                isSearchActive: false
+            )
+        )
     }
 
     func testRefreshShortNotesBumpsLibraryRevisionOnlyWhenShortNotesChange() async throws {

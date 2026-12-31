@@ -331,7 +331,13 @@ struct IPadLibraryCompactSectionStrip: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(IPadLibrarySection.compactCoreSections) { section in
-                    let isSelected = selectedSection == section && selectedTag == nil && !isSearchActive
+                    let isSelected = IPadLibraryFeedControlsPolicy.isSectionActive(
+                        section,
+                        selectedSection: selectedSection,
+                        selectedTag: selectedTag,
+                        selectedFrontmatterFilter: selectedFrontmatterFilter,
+                        isSearchActive: isSearchActive
+                    )
                     Button {
                         onSelectSection(section)
                     } label: {
@@ -360,7 +366,13 @@ struct IPadLibraryCompactSectionStrip: View {
                         Button {
                             onSelectSection(section)
                         } label: {
-                            if selectedSection == section && selectedTag == nil {
+                            if IPadLibraryFeedControlsPolicy.isSectionActive(
+                                section,
+                                selectedSection: selectedSection,
+                                selectedTag: selectedTag,
+                                selectedFrontmatterFilter: selectedFrontmatterFilter,
+                                isSearchActive: false
+                            ) {
                                 Label(section.title, systemImage: "checkmark")
                             } else {
                                 Label(section.title, systemImage: section.symbolName)
@@ -368,7 +380,12 @@ struct IPadLibraryCompactSectionStrip: View {
                         }
                     }
                 } label: {
-                    let typeActive = selectedSection.isCompactTypeFilter && selectedTag == nil && !isSearchActive
+                    let typeActive = IPadLibraryFeedControlsPolicy.isCompactTypeFilterActive(
+                        selectedSection: selectedSection,
+                        selectedTag: selectedTag,
+                        selectedFrontmatterFilter: selectedFrontmatterFilter,
+                        isSearchActive: isSearchActive
+                    )
                     Label(
                         typeActive ? selectedSection.title : String(localized: "Type"),
                         systemImage: typeActive ? selectedSection.symbolName : "line.3.horizontal.decrease.circle"
@@ -417,7 +434,7 @@ struct IPadLibraryCompactSectionStrip: View {
                         let activeLabel: String = {
                             if let selectedTag { return "#\(selectedTag)" }
                             if let fm = selectedFrontmatterFilter {
-                                return fm.value.map { "\(fm.key):\($0)" } ?? "\(fm.key):*"
+                                return IPadLibraryFeedControlsPolicy.frontmatterDisplayLabel(fm)
                             }
                             return String(localized: "Tags")
                         }()

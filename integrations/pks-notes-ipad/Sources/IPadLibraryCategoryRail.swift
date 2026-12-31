@@ -184,7 +184,13 @@ struct IPadLibraryCategoryRail: View {
                 .padding(.bottom, 2)
 
             ForEach(sections) { section in
-                let isSelected = selectedSection == section && selectedTag == nil && selectedFrontmatterFilter == nil && !isSearchActive
+                let isSelected = IPadLibraryFeedControlsPolicy.isSectionActive(
+                    section,
+                    selectedSection: selectedSection,
+                    selectedTag: selectedTag,
+                    selectedFrontmatterFilter: selectedFrontmatterFilter,
+                    isSearchActive: isSearchActive
+                )
                 Button {
                     onSelectSection(section)
                 } label: {
@@ -261,7 +267,7 @@ struct IPadLibraryCategoryRail: View {
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(appearance.theme.accent)
                             .frame(width: 20, alignment: .center)
-                        Text(fm.value.map { "\(fm.key):\($0)" } ?? "\(fm.key):*")
+                        Text(IPadLibraryFeedControlsPolicy.frontmatterDisplayLabel(fm))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(appearance.theme.ink)
                             .lineLimit(1)

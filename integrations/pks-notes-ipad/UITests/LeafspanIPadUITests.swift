@@ -4247,4 +4247,64 @@ final class LeafspanIPadUITests: XCTestCase {
         doneButton.tap()
         XCTAssertTrue(allTagsHeader.waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testFrontmatterFilterUpdatesShelfHeaderAndClearsCleanly() throws {
+        let projectDir = vaultURL.appendingPathComponent("Projects", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
+        try "# Inside Project\n".write(
+            to: projectDir.appendingPathComponent("Inside.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "---\nstatus: active\ntags: [work/ios]\n---\n\n# Active Spec\n".write(
+            to: vaultURL.appendingPathComponent("ActiveSpec.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let projectsFolder = app.staticTexts["Projects"].firstMatch
+        XCTAssertTrue(projectsFolder.waitForExistence(timeout: 12))
+        projectsFolder.tap()
+        let allFilesBreadcrumb = app.buttons["All Files"].firstMatch
+        XCTAssertTrue(allFilesBreadcrumb.waitForExistence(timeout: 6), "Folder breadcrumb must appear inside Projects")
+
+        let allTagsHeader = app.buttons["leafspan.library.allTagsHeaderButton"]
+        XCTAssertTrue(allTagsHeader.waitForExistence(timeout: 8))
+        allTagsHeader.tap()
+
+        let activeChip = app.buttons["active"].firstMatch
+        XCTAssertTrue(activeChip.waitForExistence(timeout: 6), "Frontmatter value chip 'active' must appear in All Tags & Properties")
+        activeChip.tap()
+
+        let clearFilterButton = app.buttons["leafspan.library.clearFrontmatterFilter"]
+        XCTAssertTrue(clearFilterButton.waitForExistence(timeout: 6), "Shelf header must show Clear Filter button for active frontmatter filter")
+        XCTAssertTrue(app.staticTexts["status:active"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(allFilesBreadcrumb.exists, "Stale folder breadcrumb must not hijack active frontmatter filter header")
+        XCTAssertTrue(app.staticTexts["ActiveSpec"].firstMatch.waitForExistence(timeout: 6))
+        try saveShot("frontmatter_filter_header.png")
+
+        clearFilterButton.tap()
+        XCTAssertFalse(clearFilterButton.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["All Notes"].firstMatch.waitForExistence(timeout: 6))
+        try saveShot("frontmatter_filter_cleared.png")
+    }
 }

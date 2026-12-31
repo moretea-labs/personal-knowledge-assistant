@@ -65,14 +65,19 @@ struct IPadLibraryHubView: View {
     private var isCompact: Bool { horizontalSizeClass == .compact }
 
     private var currentFolder: LeafspanDocument? {
-        guard selectedSection == .all, selectedTag == nil else { return nil }
-        return folderStack.last
+        IPadLibraryFeedControlsPolicy.effectiveCurrentFolder(
+            section: selectedSection,
+            selectedTag: selectedTag,
+            selectedFrontmatterFilter: selectedFrontmatterFilter,
+            folderStack: folderStack
+        )
     }
 
     private var isShortNotesFeedActive: Bool {
         IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
             section: selectedSection,
             selectedTag: selectedTag,
+            selectedFrontmatterFilter: selectedFrontmatterFilter,
             currentFolder: currentFolder,
             isSearchActive: isSearchActive
         )
@@ -298,7 +303,11 @@ struct IPadLibraryHubView: View {
 
     private func recomputeDisplayedItems() async {
         let base = baseItemsForCurrentScope()
-        if IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: selectedSection, selectedTag: selectedTag)
+        if IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(
+            section: selectedSection,
+            selectedTag: selectedTag,
+            selectedFrontmatterFilter: selectedFrontmatterFilter
+        )
             || sortOrder == .name {
             cachedDisplayedItems = base
             return
@@ -433,6 +442,7 @@ struct IPadLibraryHubView: View {
         .onChange(of: workspace.root) { _, _ in
             folderStack = []
             selectedTag = nil
+            selectedFrontmatterFilter = nil
             shortNotesFilter = .all
             tagEditorTarget = nil
             quickCapturePresentation = nil
@@ -470,6 +480,14 @@ struct IPadLibraryHubView: View {
         .onChange(of: workspace.libraryRevision) { _, _ in
             if let activeTag = selectedTag, workspace.documents(matchingTag: activeTag).isEmpty {
                 selectedTag = nil
+            }
+            if let activeFilter = selectedFrontmatterFilter,
+               IPadFrontmatterFilterMatcher.documents(
+                   matching: activeFilter,
+                   in: workspace,
+                   protectedPaths: appLock.contentProtectedNotePaths
+               ).isEmpty {
+                selectedFrontmatterFilter = nil
             }
             guard !folderStack.isEmpty else { return }
             let reconciled = folderStack.compactMap { workspace.document(withID: $0.id) }
@@ -636,6 +654,7 @@ struct IPadLibraryHubView: View {
         IPadLibraryShelfHeader(
             selectedSection: selectedSection,
             selectedTag: selectedTag,
+            selectedFrontmatterFilter: selectedFrontmatterFilter,
             folderStack: $folderStack,
             isSearchActive: isSearchActive,
             isCompact: isCompact,
@@ -649,6 +668,7 @@ struct IPadLibraryHubView: View {
             isCompactSearchExpanded: $isCompactSearchExpanded,
             showsAppearancePopover: $showsAppearancePopover,
             onSelectTag: selectTag,
+            onClearFrontmatterFilter: { selectedFrontmatterFilter = nil },
             onToggleSelectionMode: toggleSelectionMode,
             onCreateNote: onCreateNote,
             onQuickCapture: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: false) },

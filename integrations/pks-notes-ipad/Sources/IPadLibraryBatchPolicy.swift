@@ -13,10 +13,15 @@ enum IPadLibraryFeedControlsPolicy {
     static func isShortNotesFeedActive(
         section: IPadLibrarySection,
         selectedTag: String?,
+        selectedFrontmatterFilter: LeafspanFrontmatterFilter? = nil,
         currentFolder: LeafspanDocument?,
         isSearchActive: Bool
     ) -> Bool {
-        !isSearchActive && section == .shortNotes && selectedTag == nil && currentFolder == nil
+        !isSearchActive
+            && section == .shortNotes
+            && selectedTag == nil
+            && selectedFrontmatterFilter == nil
+            && currentFolder == nil
     }
 
     static func showsSortAndDisplayModeControls(isShortNotesFeedActive: Bool) -> Bool {
@@ -68,9 +73,65 @@ enum IPadLibraryFeedControlsPolicy {
 
     static func shouldPreserveNativeOrder(
         section: IPadLibrarySection,
-        selectedTag: String?
+        selectedTag: String?,
+        selectedFrontmatterFilter: LeafspanFrontmatterFilter? = nil
     ) -> Bool {
-        selectedTag == nil && (section == .recent || section == .shortNotes)
+        selectedTag == nil
+            && selectedFrontmatterFilter == nil
+            && (section == .recent || section == .shortNotes)
+    }
+
+    static func effectiveCurrentFolder(
+        section: IPadLibrarySection,
+        selectedTag: String?,
+        selectedFrontmatterFilter: LeafspanFrontmatterFilter?,
+        folderStack: [LeafspanDocument]
+    ) -> LeafspanDocument? {
+        guard section == .all, selectedTag == nil, selectedFrontmatterFilter == nil else { return nil }
+        return folderStack.last
+    }
+
+    static func shouldShowFolderBreadcrumb(
+        section: IPadLibrarySection,
+        selectedTag: String?,
+        selectedFrontmatterFilter: LeafspanFrontmatterFilter?,
+        folderStack: [LeafspanDocument],
+        isSearchActive: Bool
+    ) -> Bool {
+        !folderStack.isEmpty
+            && section == .all
+            && selectedTag == nil
+            && selectedFrontmatterFilter == nil
+            && !isSearchActive
+    }
+
+    static func isSectionActive(
+        _ candidate: IPadLibrarySection,
+        selectedSection: IPadLibrarySection,
+        selectedTag: String?,
+        selectedFrontmatterFilter: LeafspanFrontmatterFilter?,
+        isSearchActive: Bool
+    ) -> Bool {
+        selectedSection == candidate
+            && selectedTag == nil
+            && selectedFrontmatterFilter == nil
+            && !isSearchActive
+    }
+
+    static func isCompactTypeFilterActive(
+        selectedSection: IPadLibrarySection,
+        selectedTag: String?,
+        selectedFrontmatterFilter: LeafspanFrontmatterFilter?,
+        isSearchActive: Bool
+    ) -> Bool {
+        selectedSection.isCompactTypeFilter
+            && selectedTag == nil
+            && selectedFrontmatterFilter == nil
+            && !isSearchActive
+    }
+
+    static func frontmatterDisplayLabel(_ filter: LeafspanFrontmatterFilter) -> String {
+        filter.value.map { "\(filter.key):\($0)" } ?? "\(filter.key):*"
     }
 
     static func shouldExitSelectionMode(
