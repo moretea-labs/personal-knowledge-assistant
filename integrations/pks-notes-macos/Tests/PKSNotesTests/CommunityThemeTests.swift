@@ -700,6 +700,7 @@ final class CommunityThemeTests: XCTestCase {
 
         var typo = try XCTUnwrap(json["typography"] as? [String: Any])
         typo["codeFontName"] = "Menlo"
+        typo["codePadding"] = 20
         typo["codeCorner"] = 13
         json["typography"] = typo
 
@@ -715,6 +716,7 @@ final class CommunityThemeTests: XCTestCase {
 
         XCTAssertEqual(liveTheme.inlineCodeScale, 0.78, accuracy: 0.001)
         XCTAssertEqual(liveTheme.codeBlockScale, 0.80, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.codePadding, 20, accuracy: 0.001)
         XCTAssertEqual(liveTheme.codeCorner, 13, accuracy: 0.001)
 
         var expectedQuoteAlpha: CGFloat = 0
@@ -759,6 +761,10 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertEqual(codeBlockFont?.familyName, "Menlo")
         let codeCorner = storage.attribute(.leafspanCodeBlockCornerRadius, at: codeBodyIdx, effectiveRange: nil) as? CGFloat
         XCTAssertEqual(codeCorner ?? -1, 13, accuracy: 0.01)
+        let codeParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: codeBodyIdx, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(codeParagraph.firstLineHeadIndent, 20, accuracy: 0.01)
+        XCTAssertEqual(codeParagraph.headIndent, 20, accuracy: 0.01)
+        XCTAssertEqual(codeParagraph.tailIndent, -20, accuracy: 0.01)
 
         let quoteColor = storage.attribute(.foregroundColor, at: ns.range(of: "Quoted line").location, effectiveRange: nil) as? NSColor
         var actualQuoteAlpha: CGFloat = 0
@@ -792,5 +798,7 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertEqual(activeFenceFont?.pointSize ?? 0, (20 * 0.80).rounded(), accuracy: 0.01)
         let activeFenceCorner = storage.attribute(.leafspanCodeBlockCornerRadius, at: fenceRange.location, effectiveRange: nil) as? CGFloat
         XCTAssertEqual(activeFenceCorner ?? -1, 13, accuracy: 0.01)
+        let activeFenceParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: fenceRange.location, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(activeFenceParagraph.firstLineHeadIndent, 20, accuracy: 0.01)
     }
 }

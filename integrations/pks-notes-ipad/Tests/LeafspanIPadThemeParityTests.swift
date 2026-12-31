@@ -497,6 +497,7 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
             useSerifFont: false
         )
         XCTAssertEqual(liveTheme.codeBlockScale, 1.05, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.codePadding, 22, accuracy: 0.001)
         XCTAssertEqual(liveTheme.codeCorner, 4, accuracy: 0.001)
         XCTAssertEqual(liveTheme.blockquoteRuleWidth, 4.0, accuracy: 0.001)
 
@@ -519,6 +520,23 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(codeFont.pointSize, (20 * 1.05).rounded(), accuracy: 0.1)
         let codeCornerAttr = try XCTUnwrap(storage.attribute(.leafspanIPadCodeBlockCornerRadius, at: codeLoc, effectiveRange: nil) as? CGFloat)
         XCTAssertEqual(codeCornerAttr, 4, accuracy: 0.001)
+        let codeParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: codeLoc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(codeParagraph.firstLineHeadIndent, 22, accuracy: 0.01)
+        XCTAssertEqual(codeParagraph.headIndent, 22, accuracy: 0.01)
+        XCTAssertEqual(codeParagraph.tailIndent, -22, accuracy: 0.01)
+
+        let activeFenceLoc = ns.range(of: "```swift").location
+        let activeStorage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: activeStorage,
+            selection: NSRange(location: activeFenceLoc, length: 0),
+            theme: liveTheme,
+            isFocused: true
+        )
+        let activeFenceParagraph = try XCTUnwrap(activeStorage.attribute(.paragraphStyle, at: activeFenceLoc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(activeFenceParagraph.firstLineHeadIndent, 22, accuracy: 0.01)
+        XCTAssertEqual(activeFenceParagraph.headIndent, 22, accuracy: 0.01)
+        XCTAssertEqual(activeFenceParagraph.tailIndent, -22, accuracy: 0.01)
     }
 
     private func assertResolvedColorPair(

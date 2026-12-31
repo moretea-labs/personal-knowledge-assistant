@@ -367,6 +367,11 @@ enum IPadLiveMarkdownStyler {
         activeCodeLanguage = isOpeningFence ? IPadLiveMarkdownCodeSyntaxStyler.parseFenceLanguage(from: rawLine) : nil
 
         if isActive {
+            let codeInset = max(6, min(30, theme.codePadding))
+            let p = NSMutableParagraphStyle()
+            p.firstLineHeadIndent = codeInset
+            p.headIndent = codeInset
+            p.tailIndent = -codeInset
             let codeFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(
                 size: max(11, (theme.bodyFontSize * theme.codeBlockScale).rounded()),
                 weight: .regular,
@@ -376,13 +381,16 @@ enum IPadLiveMarkdownStyler {
                 .font: codeFont,
                 .foregroundColor: theme.syntaxRevealColor,
                 .leafspanIPadCodeBlockBackground: theme.codeBackgroundColor,
-                .leafspanIPadCodeBlockCornerRadius: theme.codeCorner
+                .leafspanIPadCodeBlockCornerRadius: theme.codeCorner,
+                .paragraphStyle: p
             ], range: line.fullLineRange)
         } else if isOpeningFence, let langRange = IPadLiveMarkdownCodeSyntaxStyler.fenceLanguageRange(in: rawLine, lineLocation: line.lineRange.location) {
             let badgeFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(10, theme.bodyFontSize - 4), weight: .semibold)
+            let codeInset = max(6, min(30, theme.codePadding))
             let p = NSMutableParagraphStyle()
-            p.firstLineHeadIndent = 10
-            p.headIndent = 10
+            p.firstLineHeadIndent = codeInset
+            p.headIndent = codeInset
+            p.tailIndent = -codeInset
             p.paragraphSpacingBefore = 6
             p.paragraphSpacing = 2
             storage.addAttributes([
@@ -419,10 +427,12 @@ enum IPadLiveMarkdownStyler {
         theme: IPadLiveMarkdownTheme,
         monoFont: UIFont
     ) {
+        let codeInset = max(6, min(30, theme.codePadding))
         let p = NSMutableParagraphStyle()
         p.lineSpacing = max(2, theme.lineSpacing * 0.45)
-        p.firstLineHeadIndent = 10
-        p.headIndent = 10
+        p.firstLineHeadIndent = codeInset
+        p.headIndent = codeInset
+        p.tailIndent = -codeInset
         let codeFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(
             size: max(11, (theme.bodyFontSize * theme.codeBlockScale).rounded()),
             weight: .regular,

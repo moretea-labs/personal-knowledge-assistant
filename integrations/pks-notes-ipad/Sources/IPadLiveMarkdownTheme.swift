@@ -21,6 +21,7 @@ struct IPadLiveMarkdownTheme {
     let inlineCodeBorderColor: UIColor?
     let inlineCodeScale: CGFloat
     let codeBlockScale: CGFloat
+    let codePadding: CGFloat
     let codeCorner: CGFloat
     let highlightBackgroundColor: UIColor
     let headingColor: UIColor
@@ -70,6 +71,7 @@ struct IPadLiveMarkdownTheme {
         inlineCodeBorderColor: UIColor? = nil,
         inlineCodeScale: CGFloat = 0.9,
         codeBlockScale: CGFloat = 0.88,
+        codePadding: CGFloat = 10,
         codeCorner: CGFloat = 8,
         headingColor: UIColor? = nil,
         headingRuleColor: UIColor? = nil,
@@ -117,6 +119,7 @@ struct IPadLiveMarkdownTheme {
         self.inlineCodeBorderColor = inlineCodeBorderColor
         self.inlineCodeScale = inlineCodeScale
         self.codeBlockScale = codeBlockScale
+        self.codePadding = codePadding
         self.codeCorner = codeCorner
         self.highlightBackgroundColor = highlightBackgroundColor
         self.headingColor = headingColor ?? inkColor

@@ -86,6 +86,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             inlineCodeBorderColor: theme.inlineCodeBorder.map(UIColor.init),
             inlineCodeScale: theme.inlineCodeScale,
             codeBlockScale: theme.codeBlockScale,
+            codePadding: theme.codePadding,
             codeCorner: theme.codeCorner,
             headingColor: UIColor(theme.headingColor),
             headingRuleColor: UIColor(theme.headingRuleColor),

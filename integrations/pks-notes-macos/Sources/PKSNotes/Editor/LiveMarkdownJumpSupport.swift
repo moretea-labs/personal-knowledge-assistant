@@ -155,6 +155,7 @@ enum LiveMarkdownCoordinatorSupport {
             horizontalRuleColor: NSColor(theme.horizontalRuleColor),
             inlineCodeScale: CGFloat(theme.inlineCodeScale),
             codeBlockScale: CGFloat(theme.codeBlockScale),
+            codePadding: theme.typography.codePadding,
             codeCorner: theme.typography.codeCorner,
             headingUseSerifFont: theme.headingDesign == .serif,
             heading1Scale: min(1.94, max(1.45, CGFloat(typo.heading1) * 0.86)),

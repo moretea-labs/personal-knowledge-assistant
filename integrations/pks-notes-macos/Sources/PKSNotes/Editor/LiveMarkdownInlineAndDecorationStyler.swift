@@ -83,6 +83,7 @@ struct LeafspanLiveMarkdownTheme {
     let inlineCodeBorderColor: NSColor?
     let inlineCodeScale: CGFloat
     let codeBlockScale: CGFloat
+    let codePadding: CGFloat
     let codeCorner: CGFloat
     let horizontalRuleColor: NSColor?
     let highlightBackgroundColor: NSColor
@@ -132,7 +133,7 @@ struct LeafspanLiveMarkdownTheme {
         bodyFontName: String? = nil, headingFontName: String? = nil, codeFontName: String? = nil,
         headingLetterSpacing: CGFloat = 0, bodyLetterSpacing: CGFloat = 0,
         inlineCodeColor: NSColor? = nil, inlineCodeBorderColor: NSColor? = nil, horizontalRuleColor: NSColor? = nil,
-        inlineCodeScale: CGFloat = 0.9, codeBlockScale: CGFloat = 0.88, codeCorner: CGFloat = 8,
+        inlineCodeScale: CGFloat = 0.9, codeBlockScale: CGFloat = 0.88, codePadding: CGFloat = 12, codeCorner: CGFloat = 8,
         headingUseSerifFont: Bool? = nil,
         heading1Scale: CGFloat = 1.65, heading2Scale: CGFloat = 1.38, heading3Scale: CGFloat = 1.20,
         heading4Scale: CGFloat = 1.08, heading5Scale: CGFloat = 1.02, heading6Scale: CGFloat = 1.00,
@@ -169,6 +170,7 @@ struct LeafspanLiveMarkdownTheme {
         self.inlineCodeBorderColor = inlineCodeBorderColor
         self.inlineCodeScale = inlineCodeScale
         self.codeBlockScale = codeBlockScale
+        self.codePadding = codePadding
         self.codeCorner = codeCorner
         self.horizontalRuleColor = horizontalRuleColor
         self.highlightBackgroundColor = highlightBackgroundColor
@@ -607,12 +609,13 @@ enum MacLiveMarkdownBlockStyler {
         theme: LeafspanLiveMarkdownTheme,
         hiddenFont: NSFont
     ) {
+        let codeInset = max(6, min(30, theme.codePadding))
         if isActive {
-            let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeFence:active") {
+            let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeFence:active:\(Int(codeInset.rounded()))") {
                 let p = NSMutableParagraphStyle()
-                p.firstLineHeadIndent = 12
-                p.headIndent = 12
-                p.tailIndent = -12
+                p.firstLineHeadIndent = codeInset
+                p.headIndent = codeInset
+                p.tailIndent = -codeInset
                 return p
             }
             storage.addAttributes([
@@ -626,14 +629,14 @@ enum MacLiveMarkdownBlockStyler {
             ], range: line.fullLineRange)
         } else if isOpeningFence,
                   let langRange = MacLiveMarkdownInlineStyler.fenceLanguageRange(in: nsText.substring(with: line.lineRange), lineLocation: line.lineRange.location) {
-            let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeFence:openLang") {
+            let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeFence:openLang:\(Int(codeInset.rounded()))") {
                 let p = NSMutableParagraphStyle()
                 p.lineSpacing = 1
                 p.paragraphSpacing = 3
                 p.paragraphSpacingBefore = 8
-                p.firstLineHeadIndent = 12
-                p.headIndent = 12
-                p.tailIndent = -12
+                p.firstLineHeadIndent = codeInset
+                p.headIndent = codeInset
+                p.tailIndent = -codeInset
                 return p
             }
             storage.addAttributes([
@@ -674,12 +677,13 @@ enum MacLiveMarkdownBlockStyler {
         to storage: NSTextStorage,
         theme: LeafspanLiveMarkdownTheme
     ) {
-        let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeBody:\(theme.lineSpacing)") {
+        let codeInset = max(6, min(30, theme.codePadding))
+        let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeBody:\(theme.lineSpacing):\(Int(codeInset.rounded()))") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = max(2, theme.lineSpacing * 0.45)
-            p.firstLineHeadIndent = 12
-            p.headIndent = 12
-            p.tailIndent = -12
+            p.firstLineHeadIndent = codeInset
+            p.headIndent = codeInset
+            p.tailIndent = -codeInset
             return p
         }
         var attrs: [NSAttributedString.Key: Any] = [
