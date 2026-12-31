@@ -344,6 +344,7 @@ enum IPadLiveMarkdownStyler {
                 depth: depthInt,
                 color: theme.blockquoteBorderColor,
                 backgroundColor: theme.blockquoteBackgroundColor,
+                width: theme.blockquoteRuleWidth,
                 cornerRadius: theme.blockquoteCornerRadius
             ),
             range: line.fullLineRange
@@ -366,10 +367,16 @@ enum IPadLiveMarkdownStyler {
         activeCodeLanguage = isOpeningFence ? IPadLiveMarkdownCodeSyntaxStyler.parseFenceLanguage(from: rawLine) : nil
 
         if isActive {
+            let codeFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(
+                size: max(11, (theme.bodyFontSize * theme.codeBlockScale).rounded()),
+                weight: .regular,
+                fontName: theme.codeFontName
+            )
             storage.addAttributes([
-                .font: monoFont,
+                .font: codeFont,
                 .foregroundColor: theme.syntaxRevealColor,
-                .leafspanIPadCodeBlockBackground: theme.codeBackgroundColor
+                .leafspanIPadCodeBlockBackground: theme.codeBackgroundColor,
+                .leafspanIPadCodeBlockCornerRadius: theme.codeCorner
             ], range: line.fullLineRange)
         } else if isOpeningFence, let langRange = IPadLiveMarkdownCodeSyntaxStyler.fenceLanguageRange(in: rawLine, lineLocation: line.lineRange.location) {
             let badgeFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(10, theme.bodyFontSize - 4), weight: .semibold)
@@ -382,6 +389,7 @@ enum IPadLiveMarkdownStyler {
                 .font: hiddenFont,
                 .foregroundColor: UIColor.clear,
                 .leafspanIPadCodeBlockBackground: theme.codeBackgroundColor,
+                .leafspanIPadCodeBlockCornerRadius: theme.codeCorner,
                 .paragraphStyle: p
             ], range: line.fullLineRange)
             storage.addAttributes([
@@ -415,10 +423,16 @@ enum IPadLiveMarkdownStyler {
         p.lineSpacing = max(2, theme.lineSpacing * 0.45)
         p.firstLineHeadIndent = 10
         p.headIndent = 10
+        let codeFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(
+            size: max(11, (theme.bodyFontSize * theme.codeBlockScale).rounded()),
+            weight: .regular,
+            fontName: theme.codeFontName
+        )
         var attrs: [NSAttributedString.Key: Any] = [
-            .font: monoFont,
+            .font: codeFont,
             .foregroundColor: theme.codeTextColor,
             .leafspanIPadCodeBlockBackground: theme.codeBackgroundColor,
+            .leafspanIPadCodeBlockCornerRadius: theme.codeCorner,
             .paragraphStyle: p
         ]
         if theme.bodyLetterSpacing != 0 {

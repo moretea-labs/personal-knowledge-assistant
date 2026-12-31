@@ -73,6 +73,8 @@ struct IPadActiveTheme: Equatable {
     let blockquoteBackground: Color
     let blockquoteCornerRadius: CGFloat
     let blockquoteItalic: Bool
+    let quoteRuleWidth: CGFloat
+    let quoteOpacity: Double
     let tableHeaderBackground: Color
     let tableStripeBackground: Color
     let tableBorderColor: Color
@@ -81,6 +83,9 @@ struct IPadActiveTheme: Equatable {
     let inlineCodeColor: Color
     let inlineCodeBorder: Color?
     let inlineCodeScale: CGFloat
+    let codeBlockScale: CGFloat
+    let codePadding: CGFloat
+    let codeCorner: CGFloat
     let headingFontName: String?
     let bodyFontName: String?
     let codeFontName: String?
@@ -129,6 +134,8 @@ struct IPadActiveTheme: Equatable {
             blockquoteBackground: preset.blockquoteBackground,
             blockquoteCornerRadius: 12,
             blockquoteItalic: preset.blockquoteItalic,
+            quoteRuleWidth: preset.quoteRuleWidth,
+            quoteOpacity: preset.quoteOpacity,
             tableHeaderBackground: preset.surface,
             tableStripeBackground: preset.surface.opacity(0.45),
             tableBorderColor: preset.hairline,
@@ -137,6 +144,9 @@ struct IPadActiveTheme: Equatable {
             inlineCodeColor: preset.inlineCodeColor,
             inlineCodeBorder: nil,
             inlineCodeScale: (preset == .midnight || preset == .graphite) ? 0.94 : 0.88,
+            codeBlockScale: preset.codeBlockScale,
+            codePadding: preset.codePadding,
+            codeCorner: preset.codeCorner,
             headingFontName: nil,
             bodyFontName: nil,
             codeFontName: nil,
@@ -198,6 +208,8 @@ struct IPadActiveTheme: Equatable {
             blockquoteBackground: pairColor(blocks.blockquoteBackground) ?? surface,
             blockquoteCornerRadius: CGFloat(blocks.blockquoteCornerRadius ?? 12).clamped(to: 0...24),
             blockquoteItalic: blocks.quoteItalic,
+            quoteRuleWidth: CGFloat(blocks.quoteRuleWidth).clamped(to: 1.0...5.0),
+            quoteOpacity: blocks.quoteOpacity.clamped(to: 0.55...1.0),
             tableHeaderBackground: pairColor(blocks.tableHeaderBackground) ?? surface,
             tableStripeBackground: pairColor(blocks.tableStripeBackground) ?? surface.opacity(0.45),
             tableBorderColor: pairColor(blocks.tableBorderColor) ?? hairline,
@@ -206,6 +218,9 @@ struct IPadActiveTheme: Equatable {
             inlineCodeColor: pairColor(blocks.inlineCodeColor) ?? ink,
             inlineCodeBorder: pairColor(blocks.inlineCodeBorder),
             inlineCodeScale: CGFloat(blocks.inlineCodeScale).clamped(to: 0.75...1.1),
+            codeBlockScale: CGFloat(blocks.codeBlockScale).clamped(to: 0.75...1.1),
+            codePadding: CGFloat(typo.codePadding).clamped(to: 6.0...30.0),
+            codeCorner: CGFloat(typo.codeCorner).clamped(to: 0.0...16.0),
             headingFontName: resolvedCustomFontName(typo.headingFontName),
             bodyFontName: resolvedCustomFontName(typo.bodyFontName),
             codeFontName: resolvedCustomFontName(typo.codeFontName),
@@ -343,6 +358,8 @@ struct IPadActiveTheme: Equatable {
             headingWeight: Self.fontWeightName(headingWeight),
             lineSpacing: Double(readingScale.lineSpacing / max(readingScale.bodyPointSize, 1.0)).clamped(to: 0.08...0.8),
             pageWidth: Double(readingScale.maxReadingWidth).clamped(to: 560.0...1100.0),
+            codePadding: Double(codePadding).clamped(to: 6.0...30.0),
+            codeCorner: Double(codeCorner).clamped(to: 0.0...16.0),
             headingFontName: headingFontName,
             bodyFontName: bodyFontName,
             codeFontName: codeFontName,
@@ -370,11 +387,11 @@ struct IPadActiveTheme: Equatable {
         case .none: "none"
         }
         return LeafspanCommunityTheme.Blocks(
-            quoteRuleWidth: 3.0,
-            quoteOpacity: 0.82,
+            quoteRuleWidth: Double(quoteRuleWidth).clamped(to: 1.0...5.0),
+            quoteOpacity: quoteOpacity.clamped(to: 0.55...1.0),
             quoteItalic: blockquoteItalic,
             inlineCodeScale: Double(inlineCodeScale).clamped(to: 0.75...1.1),
-            codeBlockScale: 0.88,
+            codeBlockScale: Double(codeBlockScale).clamped(to: 0.75...1.1),
             headingColor: safeHeadingPair,
             heading1RuleStyle: h1Rule,
             heading2RuleStyle: h2Rule,

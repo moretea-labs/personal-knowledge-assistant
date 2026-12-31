@@ -1484,6 +1484,17 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
             inlineCodeScale: active.inlineCodeScale
         )
         XCTAssertEqual(scaledHeading, (20 * active.heading1Scale).rounded() * 0.78, accuracy: 0.01)
+
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.codeBlockFontSize(bodyPointSize: 20, codeBlockScale: 0.80),
+            16,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.codeBlockFontSize(bodyPointSize: 12, codeBlockScale: 0.75),
+            11,
+            accuracy: 0.01
+        )
     }
 
     private func appSnippetsCount(_ snippets: [String]) -> Int {

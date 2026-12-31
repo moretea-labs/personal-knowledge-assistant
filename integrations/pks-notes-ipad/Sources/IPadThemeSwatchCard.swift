@@ -120,7 +120,7 @@ struct IPadThemeSwatchCard: View {
                 HStack(spacing: 3) {
                     RoundedRectangle(cornerRadius: 1)
                         .fill(theme.quoteBar)
-                        .frame(width: 2, height: 6)
+                        .frame(width: max(1.5, min(2.5, theme.quoteRuleWidth)), height: 6)
                     RoundedRectangle(cornerRadius: 1)
                         .fill(theme.ink.opacity(previewSpec.showsBlockquoteItalicAccent ? 0.30 : 0.24))
                         .frame(width: 34, height: 2)

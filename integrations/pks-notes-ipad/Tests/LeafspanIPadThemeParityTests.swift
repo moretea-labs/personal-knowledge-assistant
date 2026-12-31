@@ -442,6 +442,85 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(v3Spec.quoteCornerRadius, 2.5, accuracy: 0.001)
     }
 
+    func testCodeBlockAndBlockquoteTokensPropagateThroughLiveEditorAndExport() throws {
+        let midnight = IPadActiveTheme.from(preset: .midnight)
+        XCTAssertEqual(midnight.codeBlockScale, 0.92, accuracy: 0.001)
+        XCTAssertEqual(midnight.codePadding, 14, accuracy: 0.001)
+        XCTAssertEqual(midnight.codeCorner, 8, accuracy: 0.001)
+        XCTAssertEqual(midnight.quoteRuleWidth, 2.5, accuracy: 0.001)
+        XCTAssertEqual(midnight.quoteOpacity, 0.80, accuracy: 0.001)
+
+        let newsprint = IPadActiveTheme.from(preset: .newsprint)
+        XCTAssertEqual(newsprint.codeBlockScale, 0.86, accuracy: 0.001)
+        XCTAssertEqual(newsprint.codePadding, 18, accuracy: 0.001)
+        XCTAssertEqual(newsprint.codeCorner, 6, accuracy: 0.001)
+        XCTAssertEqual(newsprint.quoteRuleWidth, 2.0, accuracy: 0.001)
+        XCTAssertEqual(newsprint.quoteOpacity, 0.84, accuracy: 0.001)
+
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let custom = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "code-quote-parity-test",
+            name: "Code Quote Parity",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                codePadding: 22,
+                codeCorner: 4
+            ),
+            blocks: LeafspanCommunityTheme.Blocks(
+                quoteRuleWidth: 4.0,
+                quoteOpacity: 0.92,
+                codeBlockScale: 1.05
+            )
+        )
+        let active = IPadActiveTheme.from(community: custom)
+        XCTAssertEqual(active.codeBlockScale, 1.05, accuracy: 0.001)
+        XCTAssertEqual(active.codePadding, 22, accuracy: 0.001)
+        XCTAssertEqual(active.codeCorner, 4, accuracy: 0.001)
+        XCTAssertEqual(active.quoteRuleWidth, 4.0, accuracy: 0.001)
+        XCTAssertEqual(active.quoteOpacity, 0.92, accuracy: 0.001)
+
+        let exported = active.sharedExportTheme()
+        XCTAssertEqual(exported.typography.codePadding, 22, accuracy: 0.001)
+        XCTAssertEqual(exported.typography.codeCorner, 4, accuracy: 0.001)
+        XCTAssertEqual(exported.blocks.quoteRuleWidth, 4.0, accuracy: 0.001)
+        XCTAssertEqual(exported.blocks.quoteOpacity, 0.92, accuracy: 0.001)
+        XCTAssertEqual(exported.blocks.codeBlockScale, 1.05, accuracy: 0.001)
+        XCTAssertNil(exported.validationError())
+
+        let liveTheme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: active,
+            fontSize: 20,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(liveTheme.codeBlockScale, 1.05, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.codeCorner, 4, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.blockquoteRuleWidth, 4.0, accuracy: 0.001)
+
+        let sample = "> Quote body\n\n```swift\nlet x = 1\n```\n"
+        let ns = sample as NSString
+        let storage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: storage.length, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+
+        let quoteLoc = ns.range(of: "Quote body").location
+        let bar = try XCTUnwrap(storage.attribute(.leafspanIPadBlockquoteBar, at: quoteLoc, effectiveRange: nil) as? IPadLiveMarkdownBlockquoteBar)
+        XCTAssertEqual(bar.width, 4.0, accuracy: 0.001)
+
+        let codeLoc = ns.range(of: "let x = 1").location
+        let codeFont = try XCTUnwrap(storage.attribute(.font, at: codeLoc, effectiveRange: nil) as? UIFont)
+        XCTAssertEqual(codeFont.pointSize, (20 * 1.05).rounded(), accuracy: 0.1)
+        let codeCornerAttr = try XCTUnwrap(storage.attribute(.leafspanIPadCodeBlockCornerRadius, at: codeLoc, effectiveRange: nil) as? CGFloat)
+        XCTAssertEqual(codeCornerAttr, 4, accuracy: 0.001)
+    }
+
     private func assertResolvedColorPair(
         _ color: Color,
         lightHex: String,

@@ -20,6 +20,8 @@ struct IPadLiveMarkdownTheme {
     let codeTextColor: UIColor
     let inlineCodeBorderColor: UIColor?
     let inlineCodeScale: CGFloat
+    let codeBlockScale: CGFloat
+    let codeCorner: CGFloat
     let highlightBackgroundColor: UIColor
     let headingColor: UIColor
     let headingRuleColor: UIColor?
@@ -39,6 +41,7 @@ struct IPadLiveMarkdownTheme {
     let heading2RuleStyle: IPadHeadingRuleStyle
     let blockquoteBackgroundColor: UIColor?
     let blockquoteBorderColor: UIColor
+    let blockquoteRuleWidth: CGFloat
     let blockquoteCornerRadius: CGFloat
     let blockquoteItalic: Bool
     let listMarkerColor: UIColor?
@@ -66,6 +69,8 @@ struct IPadLiveMarkdownTheme {
         bodyLetterSpacing: CGFloat = 0,
         inlineCodeBorderColor: UIColor? = nil,
         inlineCodeScale: CGFloat = 0.9,
+        codeBlockScale: CGFloat = 0.88,
+        codeCorner: CGFloat = 8,
         headingColor: UIColor? = nil,
         headingRuleColor: UIColor? = nil,
         headingDesign: UIFontDescriptor.SystemDesign? = nil,
@@ -84,6 +89,7 @@ struct IPadLiveMarkdownTheme {
         heading2RuleStyle: IPadHeadingRuleStyle = .none,
         blockquoteBackgroundColor: UIColor? = nil,
         blockquoteBorderColor: UIColor? = nil,
+        blockquoteRuleWidth: CGFloat = 2.5,
         blockquoteCornerRadius: CGFloat = 7,
         blockquoteItalic: Bool = false,
         listMarkerColor: UIColor? = nil,
@@ -110,6 +116,8 @@ struct IPadLiveMarkdownTheme {
         self.codeTextColor = codeTextColor
         self.inlineCodeBorderColor = inlineCodeBorderColor
         self.inlineCodeScale = inlineCodeScale
+        self.codeBlockScale = codeBlockScale
+        self.codeCorner = codeCorner
         self.highlightBackgroundColor = highlightBackgroundColor
         self.headingColor = headingColor ?? inkColor
         self.headingRuleColor = headingRuleColor
@@ -129,6 +137,7 @@ struct IPadLiveMarkdownTheme {
         self.heading2RuleStyle = heading2RuleStyle
         self.blockquoteBackgroundColor = blockquoteBackgroundColor
         self.blockquoteBorderColor = blockquoteBorderColor ?? accentColor.withAlphaComponent(0.55)
+        self.blockquoteRuleWidth = blockquoteRuleWidth
         self.blockquoteCornerRadius = blockquoteCornerRadius
         self.blockquoteItalic = blockquoteItalic
         self.listMarkerColor = listMarkerColor

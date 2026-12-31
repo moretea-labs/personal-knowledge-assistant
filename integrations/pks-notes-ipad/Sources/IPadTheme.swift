@@ -369,6 +369,34 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     var blockquoteItalic: Bool {
         self == .warm || self == .newsprint
     }
+
+    var codeBlockScale: CGFloat {
+        (self == .midnight || self == .graphite) ? 0.92 : 0.86
+    }
+
+    var codePadding: CGFloat {
+        switch self {
+        case .newsprint, .paper, .warm, .solarized: 18
+        case .midnight: 14
+        default: 16
+        }
+    }
+
+    var codeCorner: CGFloat {
+        switch self {
+        case .newsprint: 6
+        case .leafspan, .lapis, .matcha, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian: 9
+        default: 8
+        }
+    }
+
+    var quoteRuleWidth: CGFloat {
+        (self == .warm || self == .newsprint) ? 2.0 : 2.5
+    }
+
+    var quoteOpacity: Double {
+        (self == .warm || self == .newsprint) ? 0.84 : 0.80
+    }
 }
 
 enum IPadReadingFontStyle: String, CaseIterable, Identifiable {

@@ -54,7 +54,10 @@ struct IPadCodeBlockCard: View {
             .background(appearance.theme.hairline.opacity(0.45))
 
             ScrollView(.horizontal, showsIndicators: false) {
-                let codePointSize = max(13, appearance.readingScale.bodyPointSize - 2.5)
+                let codePointSize = IPadEditorialMarkdownReader.codeBlockFontSize(
+                    bodyPointSize: appearance.readingScale.bodyPointSize,
+                    codeBlockScale: appearance.theme.codeBlockScale
+                )
                 Text(IPadCodeSyntaxHighlighter.highlight(code, language: language, theme: appearance.theme))
                     .font(
                         appearance.theme.codeFontName.map { Font.custom($0, size: codePointSize) }
@@ -62,19 +65,19 @@ struct IPadCodeBlockCard: View {
                     )
                     .lineSpacing(4)
                     .textSelection(.enabled)
-                    .padding(16)
+                    .padding(appearance.theme.codePadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: appearance.theme.codeCorner, style: .continuous)
                 .fill(appearance.theme.codeBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: appearance.theme.codeCorner, style: .continuous)
                 .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: appearance.theme.codeCorner, style: .continuous))
     }
 }
 

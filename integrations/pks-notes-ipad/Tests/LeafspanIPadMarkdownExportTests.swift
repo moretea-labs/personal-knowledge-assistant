@@ -485,8 +485,13 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
 
         let newsprint = IPadActiveTheme.from(preset: .newsprint).sharedExportTheme(fontStyle: .sans, readingScale: .small)
         XCTAssertEqual(newsprint.typography.bodySize, 14.0)
+        XCTAssertEqual(newsprint.typography.codePadding, 18.0, accuracy: 0.001)
+        XCTAssertEqual(newsprint.typography.codeCorner, 6.0, accuracy: 0.001)
         XCTAssertEqual(newsprint.blocks.heading1RuleStyle, "underlined")
         XCTAssertEqual(newsprint.blocks.heading2RuleStyle, "underlined")
+        XCTAssertEqual(newsprint.blocks.quoteRuleWidth, 2.0, accuracy: 0.001)
+        XCTAssertEqual(newsprint.blocks.quoteOpacity, 0.84, accuracy: 0.001)
+        XCTAssertEqual(newsprint.blocks.codeBlockScale, 0.86, accuracy: 0.001)
         XCTAssertTrue(newsprint.blocks.quoteItalic)
     }
 

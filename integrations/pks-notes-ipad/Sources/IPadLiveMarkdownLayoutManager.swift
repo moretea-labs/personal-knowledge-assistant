@@ -6,6 +6,7 @@ extension NSAttributedString.Key {
     static let leafspanIPadBlockquoteBar = NSAttributedString.Key("leafspan.ipad.liveMarkdown.blockquoteBar")
     static let leafspanIPadHorizontalRule = NSAttributedString.Key("leafspan.ipad.liveMarkdown.horizontalRule")
     static let leafspanIPadCodeBlockBackground = NSAttributedString.Key("leafspan.ipad.liveMarkdown.codeBlockBackground")
+    static let leafspanIPadCodeBlockCornerRadius = NSAttributedString.Key("leafspan.ipad.liveMarkdown.codeBlockCornerRadius")
     static let leafspanIPadInlineCodeBackground = NSAttributedString.Key("leafspan.ipad.liveMarkdown.inlineCodeBackground")
     static let leafspanIPadInlineCodeBorder = NSAttributedString.Key("leafspan.ipad.liveMarkdown.inlineCodeBorder")
     static let leafspanIPadHeadingDecoration = NSAttributedString.Key("leafspan.ipad.liveMarkdown.headingDecoration")
@@ -47,12 +48,20 @@ final class IPadLiveMarkdownBlockquoteBar: NSObject {
     let depth: Int
     let color: UIColor
     let backgroundColor: UIColor?
+    let width: CGFloat
     let cornerRadius: CGFloat
 
-    init(depth: Int, color: UIColor, backgroundColor: UIColor? = nil, cornerRadius: CGFloat = 7) {
+    init(
+        depth: Int,
+        color: UIColor,
+        backgroundColor: UIColor? = nil,
+        width: CGFloat = 2.5,
+        cornerRadius: CGFloat = 7
+    ) {
         self.depth = depth
         self.color = color
         self.backgroundColor = backgroundColor
+        self.width = width
         self.cornerRadius = cornerRadius
     }
 
@@ -61,6 +70,7 @@ final class IPadLiveMarkdownBlockquoteBar: NSObject {
         return depth == other.depth
             && color == other.color
             && backgroundColor == other.backgroundColor
+            && width == other.width
             && cornerRadius == other.cornerRadius
     }
 
@@ -69,6 +79,7 @@ final class IPadLiveMarkdownBlockquoteBar: NSObject {
         hasher.combine(depth)
         hasher.combine(color)
         hasher.combine(backgroundColor)
+        hasher.combine(width)
         hasher.combine(cornerRadius)
         return hasher.finalize()
     }
@@ -175,6 +186,7 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
                   let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
                 return
             }
+            let cornerRadius = (storage.attribute(.leafspanIPadCodeBlockCornerRadius, at: attrRange.location, effectiveRange: nil) as? CGFloat) ?? 8
             var rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
             let cardWidth = max(rect.width, container.size.width)
             rect = CGRect(
@@ -183,7 +195,7 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
                 width: cardWidth,
                 height: rect.height + 4
             )
-            let path = UIBezierPath(roundedRect: rect, cornerRadius: 8)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius)
             ctx.setFillColor(color.cgColor)
             ctx.addPath(path.cgPath)
             ctx.fillPath()
@@ -432,7 +444,7 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
             let rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
             let top = origin.y + rect.minY + 1
             let height = max(12, rect.height - 2)
-            let barWidth: CGFloat = 2.5
+            let barWidth = max(1.0, bar.width)
 
             ctx.setFillColor(bar.color.cgColor)
             for idx in 0..<max(1, bar.depth) {

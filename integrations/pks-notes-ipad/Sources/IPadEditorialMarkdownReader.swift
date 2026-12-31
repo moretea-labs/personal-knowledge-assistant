@@ -428,12 +428,12 @@ struct IPadEditorialMarkdownReader: View {
         HStack(alignment: .top, spacing: 14) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(appearance.theme.quoteBar)
-                .frame(width: 3)
+                .frame(width: appearance.theme.quoteRuleWidth)
 
             Text(inlineAttributed(text))
                 .font(appearance.theme.blockquoteItalic ? appearance.bodyFont().italic() : appearance.bodyFont())
                 .tracking(appearance.theme.bodyLetterSpacing * appearance.readingScale.bodyPointSize)
-                .foregroundStyle(appearance.theme.secondaryInk)
+                .foregroundStyle(appearance.theme.ink.opacity(appearance.theme.quoteOpacity))
                 .lineSpacing(appearance.readingScale.lineSpacing)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -529,6 +529,13 @@ struct IPadEditorialMarkdownReader: View {
             return max(11, (bodyPointSize * headingScale).rounded() * inlineCodeScale)
         }
         return max(10, bodyPointSize * inlineCodeScale)
+    }
+
+    static func codeBlockFontSize(
+        bodyPointSize: CGFloat,
+        codeBlockScale: CGFloat = 0.88
+    ) -> CGFloat {
+        max(11, (bodyPointSize * codeBlockScale).rounded())
     }
 
     private func inlineAttributed(
