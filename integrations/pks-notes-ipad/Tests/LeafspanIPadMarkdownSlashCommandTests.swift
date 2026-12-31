@@ -165,4 +165,107 @@ final class LeafspanIPadMarkdownSlashCommandTests: XCTestCase {
         tv.unmarkText()
         XCTAssertFalse(bridge.hasActiveMarkedText)
     }
+
+    func testWikiLinkHeadingResolutionPrefersActiveDraftAndDecodesUTF16CRLFNotes() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanIPadWikiLinkHeadingTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let subDir = tempRoot.appendingPathComponent("Specs", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+
+        let activeURL = tempRoot.appendingPathComponent("Current.md")
+        try Data("# Disk Heading\n".utf8).write(to: activeURL)
+
+        let utf16URL = subDir.appendingPathComponent("Roadmap.md")
+        let utf16Body = "# Phase One\r\n\r\n## Architecture Review\r\n"
+        let utf16Data = try XCTUnwrap(utf16Body.data(using: .utf16LittleEndian))
+        var bomPayload = Data([0xFF, 0xFE])
+        bomPayload.append(utf16Data)
+        try bomPayload.write(to: utf16URL)
+
+        let symlinkURL = tempRoot.appendingPathComponent("Alias.md")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: utf16URL)
+
+        let docs = [
+            LeafspanDocument(url: activeURL, kind: .markdown),
+            LeafspanDocument(url: utf16URL, kind: .markdown),
+            LeafspanDocument(url: symlinkURL, kind: .markdown),
+        ]
+
+        let liveHeadings = IPadWikiLinkAutocompleteSupport.headings(
+            forNoteQuery: "Current",
+            documents: docs,
+            workspaceRoot: tempRoot,
+            protectedPaths: [],
+            activeNoteURL: activeURL,
+            activeDraft: "# Live Draft Heading\n\n## Unsaved Section\n"
+        )
+        XCTAssertEqual(liveHeadings, ["Live Draft Heading", "Unsaved Section"])
+
+        let decodedHeadings = IPadWikiLinkAutocompleteSupport.headings(
+            forNoteQuery: "Specs/Roadmap.md",
+            documents: docs,
+            workspaceRoot: tempRoot,
+            protectedPaths: []
+        )
+        XCTAssertEqual(decodedHeadings, ["Phase One", "Architecture Review"])
+
+        let symlinkHeadings = IPadWikiLinkAutocompleteSupport.headings(
+            forNoteQuery: "Alias",
+            documents: docs,
+            workspaceRoot: tempRoot,
+            protectedPaths: []
+        )
+        XCTAssertEqual(symlinkHeadings, [])
+    }
+
+    func testWikiLinkApplyingHeadingIgnoresNonMarkdownCandidatesAndStripsMarkdownExtension() {
+        let candidates = [
+            LeafspanWikiLinkCandidate(
+                title: "Report",
+                relativePath: "Report.pdf",
+                linkTarget: "Report.pdf",
+                symbolName: "doc.richtext"
+            ),
+            LeafspanWikiLinkCandidate(
+                title: "Report",
+                relativePath: "Notes/Report.md",
+                linkTarget: "Notes/Report",
+                symbolName: "doc.text"
+            ),
+        ]
+
+        let titleInput = "See [[Report#Sum"
+        let titleQuery = LeafspanWikiLinkParser.activeQuery(in: titleInput, caretUTF16Offset: (titleInput as NSString).length)!
+        let titleApplied = IPadWikiLinkSuggestionBar.applyingHeading(
+            "Summary",
+            for: titleQuery,
+            candidates: candidates,
+            in: titleInput
+        )
+        XCTAssertEqual(titleApplied?.updated, "See [[Notes/Report#Summary]]")
+
+        let pathInput = "See [[Notes/Report.md#Sum|Alias]]"
+        let pathCaret = (pathInput as NSString).range(of: "|Alias]]").location
+        let pathQuery = LeafspanWikiLinkParser.activeQuery(in: pathInput, caretUTF16Offset: pathCaret)!
+        let pathApplied = IPadWikiLinkSuggestionBar.applyingHeading(
+            "Summary",
+            for: pathQuery,
+            candidates: candidates,
+            in: pathInput
+        )
+        XCTAssertEqual(pathApplied?.updated, "See [[Notes/Report#Summary|Alias]]")
+
+        let sameDocInput = "Jump [[#Sum"
+        let sameDocQuery = LeafspanWikiLinkParser.activeQuery(in: sameDocInput, caretUTF16Offset: (sameDocInput as NSString).length)!
+        let sameDocApplied = IPadWikiLinkSuggestionBar.applyingHeading(
+            "Summary",
+            for: sameDocQuery,
+            candidates: candidates,
+            in: sameDocInput
+        )
+        XCTAssertEqual(sameDocApplied?.updated, "Jump [[#Summary]]")
+    }
 }

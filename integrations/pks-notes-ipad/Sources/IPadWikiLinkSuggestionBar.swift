@@ -184,24 +184,54 @@ struct IPadWikiLinkSuggestionBar: View {
         commitEdit(before: before, after: result.updated, nextCaretUTF16: result.nextCaretUTF16)
     }
 
-    private func insertHeading(_ heading: String, for query: LeafspanWikiLinkQuery) {
-        guard !hasMarkedText else { return }
-        let before = text
-        let resolvedTarget: String?
-        if query.isSameDocumentHeading {
-            resolvedTarget = nil
-        } else if let matched = candidates.first(where: {
-            $0.title.caseInsensitiveCompare(query.noteQuery) == .orderedSame
-                || $0.linkTarget.caseInsensitiveCompare(query.noteQuery) == .orderedSame
-        }) {
-            resolvedTarget = matched.linkTarget
-        } else {
-            resolvedTarget = query.noteQuery
+    static func resolvedHeadingTargetLink(
+        forNoteQuery noteQuery: String,
+        candidates: [LeafspanWikiLinkCandidate]
+    ) -> String {
+        let trimmed = noteQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return noteQuery }
+        let markdownCandidates = candidates.filter { candidate in
+            let ext = (candidate.relativePath as NSString).pathExtension.lowercased()
+            return ext == "md" || ext == "markdown"
         }
-        guard let result = LeafspanWikiLinkApplier.applyHeading(
+        if let exactPathMatch = markdownCandidates.first(where: {
+            $0.linkTarget.caseInsensitiveCompare(trimmed) == .orderedSame
+                || $0.relativePath.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            return exactPathMatch.linkTarget
+        }
+        if let titleMatch = markdownCandidates.first(where: {
+            $0.title.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            return titleMatch.linkTarget
+        }
+        return trimmed
+    }
+
+    static func applyingHeading(
+        _ heading: String,
+        for query: LeafspanWikiLinkQuery,
+        candidates: [LeafspanWikiLinkCandidate],
+        in text: String
+    ) -> (updated: String, nextCaretUTF16: Int)? {
+        let resolvedTarget: String? = query.isSameDocumentHeading
+            ? nil
+            : resolvedHeadingTargetLink(forNoteQuery: query.noteQuery, candidates: candidates)
+        return LeafspanWikiLinkApplier.applyHeading(
             heading,
             targetLink: resolvedTarget,
             for: query,
+            in: text
+        )
+    }
+
+    private func insertHeading(_ heading: String, for query: LeafspanWikiLinkQuery) {
+        guard !hasMarkedText else { return }
+        let before = text
+        guard let result = Self.applyingHeading(
+            heading,
+            for: query,
+            candidates: candidates,
             in: before
         ) else { return }
         commitEdit(before: before, after: result.updated, nextCaretUTF16: result.nextCaretUTF16)
@@ -334,24 +364,52 @@ enum IPadWikiLinkAutocompleteSupport {
     static func headings(
         forNoteQuery noteQuery: String,
         workspace: IPadWorkspaceCoordinator,
-        protectedPaths: Set<String>
+        protectedPaths: Set<String>,
+        activeNoteURL: URL? = nil,
+        activeDraft: String? = nil
+    ) -> [String] {
+        headings(
+            forNoteQuery: noteQuery,
+            documents: workspace.flattenedOpenableDocuments,
+            workspaceRoot: workspace.root,
+            protectedPaths: protectedPaths,
+            activeNoteURL: activeNoteURL,
+            activeDraft: activeDraft
+        )
+    }
+
+    static func headings(
+        forNoteQuery noteQuery: String,
+        documents: [LeafspanDocument],
+        workspaceRoot: URL?,
+        protectedPaths: Set<String>,
+        activeNoteURL: URL? = nil,
+        activeDraft: String? = nil
     ) -> [String] {
         let trimmed = noteQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let visibleDocs = IPadLockedNotePrivacyPolicy.filterDocuments(
-            workspace.flattenedOpenableDocuments,
+        let visibleMarkdown = IPadLockedNotePrivacyPolicy.filterDocuments(
+            documents,
             protectedPaths: protectedPaths
-        )
-        guard let matched = visibleDocs.first(where: { doc in
-            guard doc.kind == .markdown else { return false }
-            let candidate = LeafspanWikiLinkCandidate(document: doc, workspaceRoot: workspace.root)
-            return candidate.title.caseInsensitiveCompare(trimmed) == .orderedSame
-                || candidate.linkTarget.caseInsensitiveCompare(trimmed) == .orderedSame
+        ).filter { $0.kind == .markdown }
+
+        let matched = visibleMarkdown.first { doc in
+            let candidate = LeafspanWikiLinkCandidate(document: doc, workspaceRoot: workspaceRoot)
+            return candidate.linkTarget.caseInsensitiveCompare(trimmed) == .orderedSame
                 || candidate.relativePath.caseInsensitiveCompare(trimmed) == .orderedSame
-        }) else {
-            return []
+        } ?? visibleMarkdown.first { doc in
+            let candidate = LeafspanWikiLinkCandidate(document: doc, workspaceRoot: workspaceRoot)
+            return candidate.title.caseInsensitiveCompare(trimmed) == .orderedSame
         }
+        guard let matched else { return [] }
+
         let targetURL = matched.url.standardizedFileURL
+        if let activeNoteURL,
+           targetURL == activeNoteURL.standardizedFileURL,
+           let activeDraft {
+            return LeafspanMarkdownParser.headings(in: activeDraft).map(\.title)
+        }
+
         guard !LeafspanPathSecurity.isSymbolicLink(at: targetURL),
               !LeafspanCloudFileInspector.isDataless(targetURL),
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL) else {
@@ -362,11 +420,11 @@ enum IPadWikiLinkAutocompleteSupport {
            size.intValue > 512 * 1024 {
             return []
         }
-        guard let data = try? Data(contentsOf: targetURL),
-              let content = String(data: data, encoding: .utf8) else {
+        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: targetURL),
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
             return []
         }
-        return LeafspanMarkdownParser.headings(in: content).map(\.title)
+        return LeafspanMarkdownParser.headings(in: decoded.textNormalizedLF).map(\.title)
     }
 
     @MainActor

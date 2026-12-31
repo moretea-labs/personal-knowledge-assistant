@@ -163,7 +163,9 @@ struct IPadMarkdownEditorSurface: View {
                 IPadWikiLinkAutocompleteSupport.headings(
                     forNoteQuery: $0,
                     workspace: workspace,
-                    protectedPaths: appLock.contentProtectedNotePaths
+                    protectedPaths: appLock.contentProtectedNotePaths,
+                    activeNoteURL: url,
+                    activeDraft: draft
                 )
             },
             onCreateWikiLinkNote: {
