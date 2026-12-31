@@ -301,4 +301,35 @@ final class AccessibilityIdentifierTests: XCTestCase {
             )
         }
     }
+
+    func testAppearanceSettingsAndScrollOutlineExposeReadableAXLabels() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let settingsURL = packageRoot.appendingPathComponent("Sources/PKSNotes/NotesAppearanceSettings.swift")
+        let settingsSource = try String(contentsOf: settingsURL, encoding: .utf8)
+        for required in [
+            ".accessibilityLabel(label)\n                .accessibilityIdentifier(identifier)",
+            ".accessibilityLabel(language.text(\"Editor Engine\"))\n                    .accessibilityIdentifier(\"pks-editor-engine-setting\")",
+            ".accessibilityLabel(language.text(\"List presentation\"))\n                    .accessibilityIdentifier(\"pks-list-presentation-setting\")",
+            ".accessibilityIdentifier(\"pks-theme-classic-disclosure\")",
+            ".accessibilityIdentifier(\"pks-theme-tint-chrome-toggle\")",
+        ] {
+            XCTAssertTrue(
+                settingsSource.contains(required),
+                "NotesAppearanceSettings.swift missing readable AX label contract: \(required)"
+            )
+        }
+
+        XCTAssertTrue(settingsSource.contains("en: \"More Classic Themes"))
+        XCTAssertTrue(settingsSource.contains("en: \"Tint window chrome with theme\""))
+
+        let outlineURL = packageRoot.appendingPathComponent("Sources/PKSNotes/MarkdownScrollOutline.swift")
+        let outlineSource = try String(contentsOf: outlineURL, encoding: .utf8)
+        XCTAssertTrue(
+            outlineSource.contains(".accessibilityLabel(AppLanguage.current.text(\"Outline\"))\n        .accessibilityIdentifier(\"pks-markdown-scroll-outline\")"),
+            "MarkdownScrollOutline.swift missing readable AX label for scroll outline container"
+        )
+    }
 }

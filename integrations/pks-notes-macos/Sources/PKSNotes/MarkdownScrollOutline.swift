@@ -141,6 +141,7 @@ struct MarkdownScrollOutline: View {
             recentlyScrolled = false
         }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(AppLanguage.current.text("Outline"))
         .accessibilityIdentifier("pks-markdown-scroll-outline")
     }
 

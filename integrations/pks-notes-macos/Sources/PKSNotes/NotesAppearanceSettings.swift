@@ -191,6 +191,11 @@ struct NotesAppearanceSettings: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 }
+                .accessibilityLabel(language.localized(
+                    en: "More Classic Themes (\(NotesTheme.classicCases.count))",
+                    zh: "更多经典内置主题（\(NotesTheme.classicCases.count)）",
+                    ja: "その他のクラシックテーマ（\(NotesTheme.classicCases.count)）"
+                ))
                 .accessibilityIdentifier("pks-theme-classic-disclosure")
 
                 Divider().opacity(0.6)
@@ -214,6 +219,11 @@ struct NotesAppearanceSettings: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .accessibilityLabel(language.localized(
+                    en: "Tint window chrome with theme",
+                    zh: "界面色调跟随主题",
+                    ja: "ウィンドウ外観にもテーマ色を適用"
+                ))
                 .accessibilityIdentifier("pks-theme-tint-chrome-toggle")
 
                 if let themeMessage {
@@ -383,6 +393,7 @@ struct NotesAppearanceSettings: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .frame(width: 96, alignment: .leading)
             Slider(value: value, in: range)
+                .accessibilityLabel(label)
                 .accessibilityIdentifier(identifier)
             Text(readout)
                 .font(.system(size: 12))
@@ -407,6 +418,7 @@ struct NotesAppearanceSettings: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                    .accessibilityLabel(language.text("Editor Engine"))
                     .accessibilityIdentifier("pks-editor-engine-setting")
                 }
 
@@ -421,6 +433,7 @@ struct NotesAppearanceSettings: View {
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 220)
+                    .accessibilityLabel(language.text("List presentation"))
                     .accessibilityIdentifier("pks-list-presentation-setting")
                     Spacer(minLength: 0)
                 }
