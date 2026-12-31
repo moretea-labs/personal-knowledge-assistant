@@ -16,6 +16,7 @@ enum LeafspanMarkdownHTMLThemeCSS {
         let inkHex: String
         let mutedHex: String
         let accentHex: String
+        let linkHex: String
         let hairlineHex: String
         let headingHex: String
         let headingRuleHex: String
@@ -30,53 +31,53 @@ enum LeafspanMarkdownHTMLThemeCSS {
         let listMarkerHex: String
     }
 
+    private struct ResolvedMetrics {
+        let bodyFont: String
+        let headingFont: String
+        let codeFont: String
+        let bodySize: Double
+        let lineHeight: Double
+        let pageWidth: Int
+        let h1Scale: Double
+        let h2Scale: Double
+        let h3Scale: Double
+        let h4Scale: Double
+        let h5Scale: Double
+        let h6Scale: Double
+        let defaultHeadingWeight: Int
+        let h1Weight: Int
+        let h2Weight: Int
+        let h3Weight: Int
+        let bodyTrackingDecl: String
+        let headingTrackingDecl: String
+        let h1RuleCSS: String
+        let h2RuleCSS: String
+        let h1AlignCSS: String
+        let headingTransformCSS: String
+        let pMarginEm: Double
+        let headingTopMarginEm: Double
+        let listItemMarginEm: Double
+        let quotePaddingCSS: String
+        let quoteWidth: Double
+        let quoteRadius: Double
+        let quoteItalicCSS: String
+        let quoteColorCSS: String
+        let inlineCodeScale: Double
+        let codeBlockScale: Double
+        let codeCorner: Double
+        let codePad: Double
+        let inlineCodeBorderCSS: String
+        let tableStripeCSS: String
+        let linkCSS: String
+        let printCSS: String
+    }
+
     static func buildStylesheet(
         theme: LeafspanCommunityTheme?,
         isDark: Bool
     ) -> Output {
         let p = resolvePalette(theme: theme, isDark: isDark)
-        let typo = theme?.typography
-        let blocks = theme?.blocks
-
-        let bodyFont = bodyFontStack(typography: typo)
-        let headingFont = headingFontStack(typography: typo, fallbackBodyStack: bodyFont)
-        let codeFont = codeFontStack(typography: typo)
-
-        let bodySize = typo.map { clamped($0.bodySize, to: 14...24) } ?? 15.0
-        let lineHeight = typo.map { 1.25 + clamped($0.lineSpacing, to: 0.08...0.8) } ?? 1.72
-        let pageWidth = Int((typo.map { clamped($0.pageWidth, to: 560...1100) } ?? 780.0).rounded())
-
-        let h1Scale = typo.map { clamped($0.heading1, to: 1.5...3.0) } ?? 1.95
-        let h2Scale = typo.map { clamped($0.heading2, to: 1.2...2.3) } ?? 1.45
-        let h3Scale = typo.map { clamped($0.heading3, to: 1.05...1.8) } ?? 1.20
-
-        let defaultHeadingWeight = cssWeight(typo?.headingWeight) ?? 680
-        let h1Weight = cssWeight(typo?.heading1Weight) ?? defaultHeadingWeight
-        let h2Weight = cssWeight(typo?.heading2Weight) ?? defaultHeadingWeight
-        let h3Weight = cssWeight(typo?.heading3Weight) ?? defaultHeadingWeight
-
-        let bodyLetterSpacing = typo?.bodyLetterSpacing
-            .map { String(format: "%.3fem", clamped($0, to: -0.05...0.15)) }
-        let headingLetterSpacing = typo?.headingLetterSpacing
-            .map { String(format: "%.3fem", clamped($0, to: -0.08...0.20)) }
-
-        let h1RuleCSS = heading1RuleCSS(theme: theme, blocks: blocks)
-        let h2RuleCSS = heading2RuleCSS(blocks: blocks)
-        let h1AlignCSS = (typo?.heading1Alignment == "center") ? " text-align: center;" : ""
-
-        let quoteWidth = blocks.map { clamped($0.quoteRuleWidth, to: 1...5) } ?? 3.0
-        let quoteRadius = blocks?.blockquoteCornerRadius.map { clamped($0, to: 0...24) } ?? 8.0
-        let quoteItalicCSS = (blocks?.quoteItalic == true) ? " font-style: italic;" : ""
-
-        let codeCorner = typo.map { clamped($0.codeCorner, to: 0...16) } ?? 9.0
-        let codePad = typo.map { clamped($0.codePadding, to: 6...30) } ?? 14.0
-        let inlineCodeBorderCSS = p.inlineCodeBorderHex.map { " border: 1px solid \($0);" } ?? ""
-        let tableStripeCSS = p.tableStripeHex.map { "tbody tr:nth-child(even) td { background: \($0); }" } ?? ""
-        let linkCSS = linkRuleCSS(policy: blocks?.linkUnderlinePolicy)
-        let printCSS = printMediaCSS(isDark: isDark)
-
-        let bodyTrackingDecl = bodyLetterSpacing.map { "\n  letter-spacing: \($0);" } ?? ""
-        let headingTrackingDecl = headingLetterSpacing.map { "\n  letter-spacing: \($0);" } ?? ""
+        let m = resolveMetrics(theme: theme, palette: p, isDark: isDark)
 
         let css = """
         :root {
@@ -85,6 +86,7 @@ enum LeafspanMarkdownHTMLThemeCSS {
           --ink: \(p.inkHex);
           --muted: \(p.mutedHex);
           --accent: \(p.accentHex);
+          --link-color: \(p.linkHex);
           --hairline: \(p.hairlineHex);
           --heading-color: \(p.headingHex);
           --heading-rule: \(p.headingRuleHex);
@@ -102,30 +104,33 @@ enum LeafspanMarkdownHTMLThemeCSS {
           padding: 0;
           background: var(--bg);
           color: var(--ink);
-          font-family: \(bodyFont);
-          font-size: \(formatNumber(bodySize))px;
-          line-height: \(formatNumber(lineHeight));\(bodyTrackingDecl)
+          font-family: \(m.bodyFont);
+          font-size: \(formatNumber(m.bodySize))px;
+          line-height: \(formatNumber(m.lineHeight));\(m.bodyTrackingDecl)
           -webkit-font-smoothing: antialiased;
         }
         main.leafspan-doc {
-          max-width: \(pageWidth)px;
+          max-width: \(m.pageWidth)px;
           margin: 0 auto;
           padding: 40px 36px 56px;
         }
         h1, h2, h3, h4, h5, h6 {
-          font-family: \(headingFont);
+          font-family: \(m.headingFont);
           line-height: 1.3;
-          font-weight: \(defaultHeadingWeight);
-          margin: 1.45em 0 0.55em;
-          color: var(--heading-color);\(headingTrackingDecl)
+          font-weight: \(m.defaultHeadingWeight);
+          margin: \(formatNumber(m.headingTopMarginEm))em 0 0.55em;
+          color: var(--heading-color);\(m.headingTrackingDecl)
           page-break-after: avoid;
           break-after: avoid;
         }
-        h1 { font-size: \(formatNumber(h1Scale))em; font-weight: \(h1Weight); margin-top: 0;\(h1AlignCSS)\(h1RuleCSS) }
-        h2 { font-size: \(formatNumber(h2Scale))em; font-weight: \(h2Weight);\(h2RuleCSS) }
-        h3 { font-size: \(formatNumber(h3Scale))em; font-weight: \(h3Weight); }
-        p { margin: 0.75em 0; }
-        \(linkCSS)
+        h1 { font-size: \(formatNumber(m.h1Scale))em; font-weight: \(m.h1Weight); margin-top: 0;\(m.headingTransformCSS)\(m.h1AlignCSS)\(m.h1RuleCSS) }
+        h2 { font-size: \(formatNumber(m.h2Scale))em; font-weight: \(m.h2Weight);\(m.headingTransformCSS)\(m.h2RuleCSS) }
+        h3 { font-size: \(formatNumber(m.h3Scale))em; font-weight: \(m.h3Weight);\(m.headingTransformCSS) }
+        h4 { font-size: \(formatNumber(m.h4Scale))em; }
+        h5 { font-size: \(formatNumber(m.h5Scale))em; }
+        h6 { font-size: \(formatNumber(m.h6Scale))em; }
+        p { margin: \(formatNumber(m.pMarginEm))em 0; }
+        \(m.linkCSS)
         .wikilink {
           color: var(--accent);
           background: color-mix(in srgb, var(--accent) 10%, transparent);
@@ -143,34 +148,34 @@ enum LeafspanMarkdownHTMLThemeCSS {
         }
         blockquote {
           margin: 1em 0;
-          padding: 0.5em 1em;
-          border-left: \(formatNumber(quoteWidth))px solid var(--bq-border);
+          padding: \(m.quotePaddingCSS);
+          border-left: \(formatNumber(m.quoteWidth))px solid var(--bq-border);
           background: var(--bq-bg);
-          border-radius: 0 \(formatNumber(quoteRadius))px \(formatNumber(quoteRadius))px 0;
-          color: var(--muted);\(quoteItalicCSS)
+          border-radius: 0 \(formatNumber(m.quoteRadius))px \(formatNumber(m.quoteRadius))px 0;
+          color: \(m.quoteColorCSS);\(m.quoteItalicCSS)
         }
         blockquote p { margin: 0.35em 0; }
         code {
-          font-family: \(codeFont);
-          font-size: 0.88em;
+          font-family: \(m.codeFont);
+          font-size: \(formatNumber(m.inlineCodeScale))em;
           color: var(--inline-code-ink);
           background: var(--surface);
           padding: 0.15em 0.4em;
-          border-radius: 5px;\(inlineCodeBorderCSS)
+          border-radius: 5px;\(m.inlineCodeBorderCSS)
         }
         pre {
           margin: 1em 0;
-          padding: \(formatNumber(codePad))px 16px;
+          padding: \(formatNumber(m.codePad))px 16px;
           background: var(--surface);
           border: 1px solid var(--hairline);
-          border-radius: \(formatNumber(codeCorner))px;
+          border-radius: \(formatNumber(m.codeCorner))px;
           overflow-x: auto;
           line-height: 1.5;
           break-inside: avoid;
         }
-        pre code { background: transparent; color: var(--ink); border: none; padding: 0; font-size: 0.86em; }
+        pre code { background: transparent; color: var(--ink); border: none; padding: 0; font-size: \(formatNumber(m.codeBlockScale))em; }
         ul, ol { margin: 0.7em 0; padding-left: 1.65em; }
-        li { margin: 0.3em 0; }
+        li { margin: \(formatNumber(m.listItemMarginEm))em 0; }
         ul li::marker, ol li::marker { color: var(--list-marker); }
         li.task-item { list-style: none; margin-left: -1.3em; }
         li.task-item input[type="checkbox"] { margin-right: 0.5em; accent-color: var(--accent); }
@@ -189,7 +194,7 @@ enum LeafspanMarkdownHTMLThemeCSS {
           vertical-align: top;
         }
         th { background: var(--th-bg); font-weight: 600; }
-        \(tableStripeCSS)
+        \(m.tableStripeCSS)
         img { max-width: 100%; height: auto; border-radius: 6px; }
         .leafspan-meta {
           display: flex;
@@ -227,7 +232,7 @@ enum LeafspanMarkdownHTMLThemeCSS {
           size: auto;
           margin: 18mm 16mm;
         }
-        \(printCSS)
+        \(m.printCSS)
         """
 
         return Output(
@@ -238,12 +243,73 @@ enum LeafspanMarkdownHTMLThemeCSS {
         )
     }
 
+    private static func resolveMetrics(
+        theme: LeafspanCommunityTheme?,
+        palette p: ResolvedPalette,
+        isDark: Bool
+    ) -> ResolvedMetrics {
+        let typo = theme?.typography
+        let blocks = theme?.blocks
+        let bodyFont = bodyFontStack(typography: typo)
+        let defaultHeadingWeight = cssWeight(typo?.headingWeight) ?? 680
+        let bodyTracking = typo?.bodyLetterSpacing.map { String(format: "%.3fem", clamped($0, to: -0.05...0.15)) }
+        let headingTracking = typo?.headingLetterSpacing.map { String(format: "%.3fem", clamped($0, to: -0.08...0.20)) }
+
+        return ResolvedMetrics(
+            bodyFont: bodyFont,
+            headingFont: headingFontStack(typography: typo, fallbackBodyStack: bodyFont),
+            codeFont: codeFontStack(typography: typo),
+            bodySize: typo.map { clamped($0.bodySize, to: 14...24) } ?? 15.0,
+            lineHeight: typo.map { 1.25 + clamped($0.lineSpacing, to: 0.08...0.8) } ?? 1.72,
+            pageWidth: Int((typo.map { clamped($0.pageWidth, to: 560...1100) } ?? 780.0).rounded()),
+            h1Scale: typo.map { clamped($0.heading1, to: 1.5...3.0) } ?? 1.95,
+            h2Scale: typo.map { clamped($0.heading2, to: 1.2...2.3) } ?? 1.45,
+            h3Scale: typo.map { clamped($0.heading3, to: 1.05...1.8) } ?? 1.20,
+            h4Scale: typo?.heading4.map { clamped($0, to: 1.0...1.6) } ?? 1.08,
+            h5Scale: typo?.heading5.map { clamped($0, to: 0.95...1.4) } ?? 1.02,
+            h6Scale: typo?.heading6.map { clamped($0, to: 0.9...1.3) } ?? 1.00,
+            defaultHeadingWeight: defaultHeadingWeight,
+            h1Weight: cssWeight(typo?.heading1Weight) ?? defaultHeadingWeight,
+            h2Weight: cssWeight(typo?.heading2Weight) ?? defaultHeadingWeight,
+            h3Weight: cssWeight(typo?.heading3Weight) ?? defaultHeadingWeight,
+            bodyTrackingDecl: bodyTracking.map { "\n  letter-spacing: \($0);" } ?? "",
+            headingTrackingDecl: headingTracking.map { "\n  letter-spacing: \($0);" } ?? "",
+            h1RuleCSS: heading1RuleCSS(theme: theme, blocks: blocks),
+            h2RuleCSS: heading2RuleCSS(blocks: blocks),
+            h1AlignCSS: (typo?.heading1Alignment == "center") ? " text-align: center;" : "",
+            headingTransformCSS: (typo?.headingTransform == "uppercase") ? " text-transform: uppercase;" : "",
+            pMarginEm: typo.map { 0.75 * clamped($0.paragraphSpacing, to: 0.6...2.5) } ?? 0.75,
+            headingTopMarginEm: typo.map { clamped($0.headingSpacing, to: 0.6...3.0) } ?? 1.45,
+            listItemMarginEm: typo.map { clamped($0.listSpacing, to: 0.08...0.8) } ?? 0.30,
+            quotePaddingCSS: typo.map { "0.5em \(formatNumber(clamped($0.quoteInset, to: 4...28)))px" } ?? "0.5em 1em",
+            quoteWidth: blocks.map { clamped($0.quoteRuleWidth, to: 1...5) } ?? 3.0,
+            quoteRadius: blocks?.blockquoteCornerRadius.map { clamped($0, to: 0...24) } ?? 8.0,
+            quoteItalicCSS: (blocks?.quoteItalic == true) ? " font-style: italic;" : "",
+            quoteColorCSS: quoteColorRule(blocks: blocks),
+            inlineCodeScale: blocks.map { clamped($0.inlineCodeScale, to: 0.75...1.1) } ?? 0.88,
+            codeBlockScale: blocks.map { clamped($0.codeBlockScale, to: 0.75...1.1) } ?? 0.86,
+            codeCorner: typo.map { clamped($0.codeCorner, to: 0...16) } ?? 9.0,
+            codePad: typo.map { clamped($0.codePadding, to: 6...30) } ?? 14.0,
+            inlineCodeBorderCSS: p.inlineCodeBorderHex.map { " border: 1px solid \($0);" } ?? "",
+            tableStripeCSS: p.tableStripeHex.map { "tbody tr:nth-child(even) td { background: \($0); }" } ?? "",
+            linkCSS: linkRuleCSS(policy: blocks?.linkUnderlinePolicy),
+            printCSS: printMediaCSS(isDark: isDark)
+        )
+    }
+
+    private static func quoteColorRule(blocks: LeafspanCommunityTheme.Blocks?) -> String {
+        guard let blocks else { return "var(--muted)" }
+        let pct = Int((clamped(blocks.quoteOpacity, to: 0.55...1.0) * 100).rounded())
+        return pct >= 100 ? "var(--ink)" : "color-mix(in srgb, var(--ink) \(pct)%, transparent)"
+    }
+
     private static func resolvePalette(theme: LeafspanCommunityTheme?, isDark: Bool) -> ResolvedPalette {
         let bgHex = resolveColor(theme?.colors.canvas, isDark: isDark, fallback: isDark ? "#111318" : "#FFFFFF")
         let surfaceHex = resolveColor(theme?.colors.codeBackground, isDark: isDark, fallback: isDark ? "#1B1F27" : "#F6F8FA")
         let inkHex = resolveColor(theme?.colors.ink, isDark: isDark, fallback: isDark ? "#E6E8EC" : "#1F2328")
         let mutedHex = isDark ? "#9AA4B2" : "#59636E"
         let accentHex = resolveColor(theme?.chrome?.accent ?? theme?.colors.link, isDark: isDark, fallback: isDark ? "#7AA2F7" : "#2E7DE9")
+        let linkHex = resolveColor(theme?.colors.link ?? theme?.chrome?.accent, isDark: isDark, fallback: accentHex)
         let hairlineHex = isDark ? "#2D333B" : "#D8DEE4"
         let blocks = theme?.blocks
 
@@ -265,6 +331,7 @@ enum LeafspanMarkdownHTMLThemeCSS {
             inkHex: inkHex,
             mutedHex: mutedHex,
             accentHex: accentHex,
+            linkHex: linkHex,
             hairlineHex: hairlineHex,
             headingHex: headingHex,
             headingRuleHex: headingRuleHex,
@@ -391,11 +458,11 @@ enum LeafspanMarkdownHTMLThemeCSS {
     private static func linkRuleCSS(policy: String?) -> String {
         switch policy {
         case "none":
-            return "a { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: none; }"
+            return "a { color: var(--link-color); text-decoration: none; }\na:hover { text-decoration: none; }"
         case "subtle", "always":
-            return "a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }"
+            return "a { color: var(--link-color); text-decoration: underline; text-underline-offset: 2px; }"
         default:
-            return "a { color: var(--accent); text-decoration: none; }\na:hover { text-decoration: underline; }"
+            return "a { color: var(--link-color); text-decoration: none; }\na:hover { text-decoration: underline; }"
         }
     }
 
@@ -411,7 +478,7 @@ enum LeafspanMarkdownHTMLThemeCSS {
                 print-color-adjust: exact;
               }
               main.leafspan-doc { max-width: none; padding: 0; }
-              a { color: var(--accent); }
+              a { color: var(--link-color); }
             }
             """
         }

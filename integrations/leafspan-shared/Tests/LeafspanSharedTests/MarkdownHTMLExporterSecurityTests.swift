@@ -193,14 +193,25 @@ struct MarkdownHTMLExporterSecurityTests {
                 canvas: .init(light: "#FFFFFF", dark: "#111318"),
                 ink: .init(light: "#1F2328", dark: "#E6E8EC"),
                 codeBackground: .init(light: "#F6F8FA", dark: "#1B1F27"),
-                link: .init(light: "#2E7DE9", dark: "#7AA2F7")
+                link: .init(light: "javascript:alert(7)", dark: "#7AA2F7")
             ),
             typography: .init(
+                paragraphSpacing: 99,
+                headingSpacing: -5,
+                quoteInset: 400,
+                listSpacing: 12,
                 headingFontName: "Evil\"; } </style><script>alert(1)</script>",
                 bodyFontName: "Bad;background:url(javascript:alert(2))",
-                codeFontName: "Mono' onload='alert(3)"
+                codeFontName: "Mono' onload='alert(3)",
+                headingTransform: "uppercase;}</style>",
+                heading4: 8.5,
+                heading5: 0.2,
+                heading6: 4.0
             ),
             blocks: .init(
+                quoteOpacity: 0.05,
+                inlineCodeScale: 9.0,
+                codeBlockScale: 0.1,
                 headingColor: .init(light: "red;}</style>", dark: "expression(alert(4))"),
                 blockquoteBackground: .init(light: "url(https://evil.test)", dark: "#1E222A"),
                 inlineCodeBorder: .init(light: "#123456;alert(5)", dark: "#334455"),
@@ -217,9 +228,19 @@ struct MarkdownHTMLExporterSecurityTests {
         #expect(!html.contains("expression("))
         #expect(!html.contains("evil.test"))
         #expect(!html.contains("alert(5)"))
+        #expect(!html.contains("alert(7)"))
         #expect(!html.contains("onload="))
+        #expect(!html.contains("text-transform: uppercase"))
+        #expect(html.contains("--link-color: #2E7DE9;"))
         #expect(html.contains("--heading-color: #1F2328;"))
         #expect(html.contains("--bq-bg: #F6F8FA;"))
+        #expect(html.contains("h4 { font-size: 1.6em; }"))
+        #expect(html.contains("h5 { font-size: 0.95em; }"))
+        #expect(html.contains("h6 { font-size: 1.3em; }"))
+        #expect(html.contains("padding: 0.5em 28px;"))
+        #expect(html.contains("color: color-mix(in srgb, var(--ink) 55%, transparent);"))
+        #expect(html.contains("font-size: 1.1em;"))
+        #expect(html.contains("font-size: 0.75em;"))
         #expect(!html.contains("tbody tr:nth-child(even)"))
     }
 }

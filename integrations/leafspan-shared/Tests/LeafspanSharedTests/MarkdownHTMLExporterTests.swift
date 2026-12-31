@@ -628,7 +628,80 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         )
         XCTAssertTrue(darkHTML.contains("--bg: #151A22;"))
         XCTAssertTrue(darkHTML.contains("--heading-color: #9AC5F8;"))
+        XCTAssertTrue(darkHTML.contains("--link-color: #7FB2F0;"))
         XCTAssertTrue(darkHTML.contains("print-color-adjust: exact;"))
         XCTAssertFalse(darkHTML.contains("html, body { background: #FFFFFF; color: #1F2328;"))
+    }
+
+    func testV3HeadingTransformH4ToH6CodeScalesQuoteOpacitySpacingAndDistinctLinkColor() {
+        let customTheme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "editorial-parity",
+            name: "Editorial Parity",
+            colors: .init(
+                canvas: .init(light: "#FAF8F3", dark: "#181614"),
+                ink: .init(light: "#231F1B", dark: "#EAE3DA"),
+                codeBackground: .init(light: "#EFECE4", dark: "#25221E"),
+                link: .init(light: "#1E5F9E", dark: "#79B8FF")
+            ),
+            chrome: .init(
+                toolbarSurface: .init(light: "#F2EFE7", dark: "#141210"),
+                glassTint: .init(light: "#ECE8DF", dark: "#201D1A"),
+                accent: .init(light: "#A65E33", dark: "#E8B18C")
+            ),
+            typography: .init(
+                paragraphSpacing: 1.4,
+                headingSpacing: 1.85,
+                quoteInset: 20,
+                listSpacing: 0.45,
+                headingTransform: "uppercase",
+                heading4: 1.14,
+                heading5: 1.06,
+                heading6: 1.01
+            ),
+            blocks: .init(
+                quoteOpacity: 0.72,
+                inlineCodeScale: 0.82,
+                codeBlockScale: 0.94
+            )
+        )
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: "# One\n\n#### Four\n\n> Quoted\n\n`inline`\n\n```\nblock\n```\n\n- item",
+            options: LeafspanMarkdownExportOptions(
+                title: "Parity",
+                theme: customTheme,
+                isDark: false,
+                richAssetsDirectory: nil
+            )
+        )
+
+        XCTAssertTrue(html.contains("--accent: #A65E33;"))
+        XCTAssertTrue(html.contains("--link-color: #1E5F9E;"))
+        XCTAssertTrue(html.contains("a { color: var(--link-color);"))
+        XCTAssertTrue(html.contains("h1 { font-size: 1.9em; font-weight: 600; margin-top: 0; text-transform: uppercase; }"))
+        XCTAssertTrue(html.contains("h2 { font-size: 1.45em; font-weight: 600; text-transform: uppercase; }"))
+        XCTAssertTrue(html.contains("h3 { font-size: 1.2em; font-weight: 600; text-transform: uppercase; }"))
+        XCTAssertTrue(html.contains("h4 { font-size: 1.14em; }"))
+        XCTAssertTrue(html.contains("h5 { font-size: 1.06em; }"))
+        XCTAssertTrue(html.contains("h6 { font-size: 1.01em; }"))
+        XCTAssertFalse(html.contains("h4 { font-size: 1.14em; text-transform: uppercase;"))
+        XCTAssertTrue(html.contains("margin: 1.85em 0 0.55em;"))
+        XCTAssertTrue(html.contains("p { margin: 1.05em 0; }"))
+        XCTAssertTrue(html.contains("padding: 0.5em 20px;"))
+        XCTAssertTrue(html.contains("color: color-mix(in srgb, var(--ink) 72%, transparent);"))
+        XCTAssertTrue(html.contains("font-size: 0.82em;"))
+        XCTAssertTrue(html.contains("font-size: 0.94em;"))
+        XCTAssertTrue(html.contains("li { margin: 0.45em 0; }"))
+
+        let unthemedHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: "# Default\n\n> Quote",
+            options: LeafspanMarkdownExportOptions(title: "Default", theme: nil, isDark: false, richAssetsDirectory: nil)
+        )
+        XCTAssertTrue(unthemedHTML.contains("color: var(--muted);"))
+        XCTAssertTrue(unthemedHTML.contains("padding: 0.5em 1em;"))
+        XCTAssertTrue(unthemedHTML.contains("h4 { font-size: 1.08em; }"))
+        XCTAssertTrue(unthemedHTML.contains("h5 { font-size: 1.02em; }"))
+        XCTAssertTrue(unthemedHTML.contains("h6 { font-size: 1em; }"))
     }
 }
