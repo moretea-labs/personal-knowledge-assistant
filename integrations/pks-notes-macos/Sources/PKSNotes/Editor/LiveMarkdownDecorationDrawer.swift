@@ -92,7 +92,8 @@ enum LiveMarkdownDecorationDrawer {
                 height: (span.maxY - span.minY) + 8
             )
             guard cardRect.intersects(rect) else { return }
-            let path = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
+            let cornerRadius = (textStorage.attribute(.leafspanCodeBlockCornerRadius, at: effective.location, effectiveRange: nil) as? CGFloat) ?? 8
+            let path = NSBezierPath(roundedRect: cardRect, xRadius: cornerRadius, yRadius: cornerRadius)
             fillColor.setFill()
             path.fill()
             let strokeColor = fillColor.blended(withFraction: 0.12, of: .labelColor) ?? fillColor

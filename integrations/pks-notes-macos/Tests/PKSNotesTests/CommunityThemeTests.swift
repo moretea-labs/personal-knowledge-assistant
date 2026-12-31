@@ -692,4 +692,105 @@ final class CommunityThemeTests: XCTestCase {
         try assertColorsMatch(cellCodeRun.foregroundColor, updatedTheme.inlineCodeColor)
         XCTAssertEqual(cellCodeRun.font, NotesThemeInlineStyling.resolvedCodeFont(for: updatedTheme, size: 12, weight: .regular))
     }
+
+    func testV3InlineCodeScaleCodeBlockScaleCodeCornerAndQuoteOpacityFlowToLiveEditor() throws {
+        let raw = try Data(contentsOf: sampleURL)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        json["formatVersion"] = 3
+
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["codeFontName"] = "Menlo"
+        typo["codeCorner"] = 13
+        json["typography"] = typo
+
+        var blocks = try XCTUnwrap(json["blocks"] as? [String: Any])
+        blocks["inlineCodeScale"] = 0.78
+        blocks["codeBlockScale"] = 0.80
+        blocks["quoteOpacity"] = 0.64
+        json["blocks"] = blocks
+
+        let decoded = try CommunityThemeStore.decode(try JSONSerialization.data(withJSONObject: json))
+        let theme = NotesTheme.community(decoded)
+        let liveTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(theme, fontSize: 20, lineSpacing: 6)
+
+        XCTAssertEqual(liveTheme.inlineCodeScale, 0.78, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.codeBlockScale, 0.80, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.codeCorner, 13, accuracy: 0.001)
+
+        var expectedQuoteAlpha: CGFloat = 0
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            expectedQuoteAlpha = liveTheme.blockquoteTextColor.usingColorSpace(.sRGB)?.alphaComponent ?? 0
+        }
+        XCTAssertEqual(expectedQuoteAlpha, 0.64, accuracy: 0.02)
+
+        let source = """
+        ## Title `hcode`
+
+        Body `bcode` text.
+
+        > Quoted line
+
+        ```swift
+        let x = 1
+        ```
+        """
+        let ns = source as NSString
+        let storage = NSTextStorage(string: source)
+        let result = try XCTUnwrap(
+            MacLiveMarkdownStyler.applyLiveStyling(
+                to: storage,
+                selection: NSRange(location: 0, length: 0),
+                theme: liveTheme,
+                isFocused: false
+            )
+        )
+
+        let bodyCodeFont = storage.attribute(.font, at: ns.range(of: "bcode").location, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(bodyCodeFont?.pointSize ?? 0, (20 * 0.78).rounded(), accuracy: 0.01)
+        XCTAssertEqual(bodyCodeFont?.familyName, "Menlo")
+
+        let headingSize = (20 * liveTheme.heading2Scale).rounded()
+        let headingCodeFont = storage.attribute(.font, at: ns.range(of: "hcode").location, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(headingCodeFont?.pointSize ?? 0, (headingSize * 0.78).rounded(), accuracy: 0.01)
+
+        let codeBodyIdx = ns.range(of: "let x = 1").location
+        let codeBlockFont = storage.attribute(.font, at: codeBodyIdx, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(codeBlockFont?.pointSize ?? 0, (20 * 0.80).rounded(), accuracy: 0.01)
+        XCTAssertEqual(codeBlockFont?.familyName, "Menlo")
+        let codeCorner = storage.attribute(.leafspanCodeBlockCornerRadius, at: codeBodyIdx, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(codeCorner ?? -1, 13, accuracy: 0.01)
+
+        let quoteColor = storage.attribute(.foregroundColor, at: ns.range(of: "Quoted line").location, effectiveRange: nil) as? NSColor
+        var actualQuoteAlpha: CGFloat = 0
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            actualQuoteAlpha = quoteColor?.usingColorSpace(.sRGB)?.alphaComponent ?? 0
+        }
+        XCTAssertEqual(actualQuoteAlpha, 0.64, accuracy: 0.02)
+
+        // Built-in Newsprint also carries distinct codeCorner (6) and quoteTextOpacity (0.84).
+        let newsprintLive = LiveMarkdownCoordinatorSupport.makeLiveTheme(.newsprint, fontSize: 18, lineSpacing: 5)
+        XCTAssertEqual(newsprintLive.codeCorner, 6, accuracy: 0.01)
+        var newsprintQuoteAlpha: CGFloat = 0
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            newsprintQuoteAlpha = newsprintLive.blockquoteTextColor.usingColorSpace(.sRGB)?.alphaComponent ?? 0
+        }
+        XCTAssertEqual(newsprintQuoteAlpha, 0.84, accuracy: 0.02)
+
+        // Incremental selection reveal preserves codeBlockScale and codeCorner.
+        let fenceRange = ns.range(of: "```swift")
+        let handled = MacLiveMarkdownStyler.applySelectionChangeStyling(
+            to: storage,
+            document: result.document,
+            oldSelection: NSRange(location: 0, length: 0),
+            oldIsFocused: false,
+            newSelection: NSRange(location: fenceRange.location, length: 0),
+            newIsFocused: true,
+            theme: liveTheme
+        )
+        XCTAssertTrue(handled)
+        let activeFenceFont = storage.attribute(.font, at: fenceRange.location, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(activeFenceFont?.pointSize ?? 0, (20 * 0.80).rounded(), accuracy: 0.01)
+        let activeFenceCorner = storage.attribute(.leafspanCodeBlockCornerRadius, at: fenceRange.location, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(activeFenceCorner ?? -1, 13, accuracy: 0.01)
+    }
 }

@@ -543,7 +543,7 @@ private struct MacLiveInlineTableView: View, Equatable {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(theme.codeBackground.opacity(0.75))
+            .background(theme.tableHeaderBackground)
 
             Divider()
 
@@ -561,13 +561,13 @@ private struct MacLiveInlineTableView: View, Equatable {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(rowIdx % 2 == 1 ? theme.codeBackground.opacity(0.32) : Color.clear)
+                .background(rowIdx % 2 == 1 ? theme.tableStripeBackground : Color.clear)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(theme.ink.opacity(0.10), lineWidth: 0.75)
+                .strokeBorder(theme.tableBorderColor, lineWidth: 0.75)
         )
     }
 }

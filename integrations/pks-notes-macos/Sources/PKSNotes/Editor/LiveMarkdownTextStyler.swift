@@ -414,7 +414,7 @@ enum MacLiveMarkdownStyler {
         }
         var bqAttrs: [NSAttributedString.Key: Any] = [
             .paragraphStyle: p,
-            .foregroundColor: theme.mutedInkColor,
+            .foregroundColor: theme.blockquoteTextColor,
             .leafspanBlockquoteBar: LiveMarkdownBlockquoteBar(
                 depth: depthInt,
                 color: theme.blockquoteBorderColor ?? theme.accentColor.withAlphaComponent(0.52),
@@ -434,105 +434,6 @@ enum MacLiveMarkdownStyler {
         }
         storage.addAttributes(bqAttrs, range: line.lineRange)
         hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
-    }
-
-    private static func applyCodeFenceStyle(
-        _ line: LeafspanLiveMarkdownLine,
-        isOpeningFence: Bool,
-        nsText: NSString,
-        to storage: NSTextStorage,
-        isActive: Bool,
-        theme: LeafspanLiveMarkdownTheme,
-        monoFont: NSFont,
-        hiddenFont: NSFont
-    ) {
-        if isActive {
-            let p = cachedParagraph(key: "codeFence:active") {
-                let p = NSMutableParagraphStyle()
-                p.firstLineHeadIndent = 12
-                p.headIndent = 12
-                p.tailIndent = -12
-                return p
-            }
-            storage.addAttributes([
-                .font: monoFont,
-                .foregroundColor: theme.syntaxRevealColor,
-                .paragraphStyle: p
-            ], range: line.lineRange)
-            storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
-        } else if isOpeningFence,
-                  let langRange = fenceLanguageRange(in: nsText.substring(with: line.lineRange), lineLocation: line.lineRange.location) {
-            let p = cachedParagraph(key: "codeFence:openLang") {
-                let p = NSMutableParagraphStyle()
-                p.lineSpacing = 1
-                p.paragraphSpacing = 3
-                p.paragraphSpacingBefore = 8
-                p.firstLineHeadIndent = 12
-                p.headIndent = 12
-                p.tailIndent = -12
-                return p
-            }
-            storage.addAttributes([
-                .font: hiddenFont,
-                .foregroundColor: NSColor.clear,
-                .paragraphStyle: p
-            ], range: line.lineRange)
-            storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
-            storage.addAttributes([
-                .font: cachedMonoFont(size: 11, weight: .semibold),
-                .foregroundColor: theme.mutedInkColor.withAlphaComponent(0.75)
-            ], range: langRange)
-        } else {
-            let p = cachedParagraph(key: isOpeningFence ? "codeFence:openHidden" : "codeFence:closeHidden") {
-                let p = NSMutableParagraphStyle()
-                p.minimumLineHeight = 0.01
-                p.maximumLineHeight = 0.01
-                p.lineSpacing = 0
-                p.paragraphSpacing = isOpeningFence ? 2 : 6
-                p.paragraphSpacingBefore = isOpeningFence ? 4 : 0
-                return p
-            }
-            storage.addAttributes([
-                .font: hiddenFont,
-                .foregroundColor: NSColor.clear,
-                .paragraphStyle: p
-            ], range: line.lineRange)
-        }
-    }
-
-    private static func applyCodeBlockBodyStyle(
-        _ line: LeafspanLiveMarkdownLine,
-        nsText: NSString,
-        activeCodeLanguage: String?,
-        to storage: NSTextStorage,
-        theme: LeafspanLiveMarkdownTheme,
-        monoFont: NSFont
-    ) {
-        let p = cachedParagraph(key: "codeBody:\(theme.lineSpacing)") {
-            let p = NSMutableParagraphStyle()
-            p.lineSpacing = max(2, theme.lineSpacing * 0.45)
-            p.firstLineHeadIndent = 12
-            p.headIndent = 12
-            p.tailIndent = -12
-            return p
-        }
-        var attrs: [NSAttributedString.Key: Any] = [
-            .font: monoFont,
-            .foregroundColor: theme.codeTextColor,
-            .paragraphStyle: p
-        ]
-        if theme.bodyLetterSpacing != 0 {
-            attrs[.kern] = 0 as CGFloat
-        }
-        storage.addAttributes(attrs, range: line.lineRange)
-        storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
-        LiveMarkdownCodeSyntaxHighlighter.apply(
-            in: storage,
-            nsText: nsText,
-            lineRange: line.lineRange,
-            language: activeCodeLanguage ?? "",
-            theme: theme
-        )
     }
 
     private static func applyMathBlockBodyStyle(
@@ -577,24 +478,22 @@ enum MacLiveMarkdownStyler {
         case .calloutHeader(let kind):
             MacLiveMarkdownBlockStyler.applyCalloutHeaderStyle(line, kind: kind, to: storage, isActive: isActive, theme: theme, hiddenFont: hiddenFont)
         case .codeFence(let isOpeningFence):
-            applyCodeFenceStyle(
+            MacLiveMarkdownBlockStyler.applyCodeFenceStyle(
                 line,
                 isOpeningFence: isOpeningFence,
                 nsText: nsText,
                 to: storage,
                 isActive: isActive,
                 theme: theme,
-                monoFont: monoFont,
                 hiddenFont: hiddenFont
             )
         case .codeBlockBody:
-            applyCodeBlockBodyStyle(
+            MacLiveMarkdownBlockStyler.applyCodeBlockBodyStyle(
                 line,
                 nsText: nsText,
                 activeCodeLanguage: activeCodeLanguage,
                 to: storage,
-                theme: theme,
-                monoFont: monoFont
+                theme: theme
             )
         case .mathBlockDelimiter:
             storage.addAttributes([

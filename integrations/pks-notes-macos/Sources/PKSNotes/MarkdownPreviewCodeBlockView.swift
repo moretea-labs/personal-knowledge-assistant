@@ -111,9 +111,9 @@ struct LeafspanCodeBlockView: View {
             }
         }
         .background(theme.codeBackground)
-        .clipShape(RoundedRectangle(cornerRadius: max(8, codeCorner), style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: codeCorner, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: max(8, codeCorner), style: .continuous)
+            RoundedRectangle(cornerRadius: codeCorner, style: .continuous)
                 .strokeBorder(theme.ink.opacity(0.09), lineWidth: 0.5)
                 .allowsHitTesting(false)
         }

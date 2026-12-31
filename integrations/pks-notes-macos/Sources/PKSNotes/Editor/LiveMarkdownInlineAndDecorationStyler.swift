@@ -3,6 +3,7 @@ import LeafspanShared
 
 extension NSAttributedString.Key {
     static let leafspanCodeBlockBackground = NSAttributedString.Key("leafspan.liveMarkdown.codeBlockBackground")
+    static let leafspanCodeBlockCornerRadius = NSAttributedString.Key("leafspan.liveMarkdown.codeBlockCornerRadius")
     static let leafspanInlineCodeBackground = NSAttributedString.Key("leafspan.liveMarkdown.inlineCodeBackground")
     static let leafspanInlineCodeBorder = NSAttributedString.Key("leafspan.liveMarkdown.inlineCodeBorder")
     static let leafspanBulletMarker = NSAttributedString.Key("leafspan.liveMarkdown.bulletMarker")
@@ -80,6 +81,9 @@ struct LeafspanLiveMarkdownTheme {
     let codeTextColor: NSColor
     let inlineCodeColor: NSColor?
     let inlineCodeBorderColor: NSColor?
+    let inlineCodeScale: CGFloat
+    let codeBlockScale: CGFloat
+    let codeCorner: CGFloat
     let horizontalRuleColor: NSColor?
     let highlightBackgroundColor: NSColor
 
@@ -104,6 +108,7 @@ struct LeafspanLiveMarkdownTheme {
     let heading2RuleStyle: ReadingHeadingStyle
     let blockquoteBackgroundColor: NSColor?
     let blockquoteBorderColor: NSColor?
+    let blockquoteTextColor: NSColor
     let blockquoteRuleWidth: CGFloat
     let blockquoteCornerRadius: CGFloat
     let blockquoteItalic: Bool
@@ -127,6 +132,7 @@ struct LeafspanLiveMarkdownTheme {
         bodyFontName: String? = nil, headingFontName: String? = nil, codeFontName: String? = nil,
         headingLetterSpacing: CGFloat = 0, bodyLetterSpacing: CGFloat = 0,
         inlineCodeColor: NSColor? = nil, inlineCodeBorderColor: NSColor? = nil, horizontalRuleColor: NSColor? = nil,
+        inlineCodeScale: CGFloat = 0.9, codeBlockScale: CGFloat = 0.88, codeCorner: CGFloat = 8,
         headingUseSerifFont: Bool? = nil,
         heading1Scale: CGFloat = 1.65, heading2Scale: CGFloat = 1.38, heading3Scale: CGFloat = 1.20,
         heading4Scale: CGFloat = 1.08, heading5Scale: CGFloat = 1.02, heading6Scale: CGFloat = 1.00,
@@ -136,7 +142,7 @@ struct LeafspanLiveMarkdownTheme {
         headingSpacingBeforeH1: CGFloat = 10, headingSpacingBeforeH2: CGFloat = 8, headingSpacingAfter: CGFloat = 6,
         heading1Alignment: ReadingHeadingAlignment = .leading,
         heading1RuleStyle: ReadingHeadingStyle = .none, heading2RuleStyle: ReadingHeadingStyle = .none,
-        blockquoteBackgroundColor: NSColor? = nil, blockquoteBorderColor: NSColor? = nil,
+        blockquoteBackgroundColor: NSColor? = nil, blockquoteBorderColor: NSColor? = nil, blockquoteTextColor: NSColor? = nil,
         blockquoteRuleWidth: CGFloat = 3, blockquoteCornerRadius: CGFloat = 7, blockquoteItalic: Bool = false,
         listMarkerColor: NSColor? = nil, linkUnderlinePolicy: NotesLinkUnderlinePolicy? = nil, calmInternalLinks: Bool = false
     ) {
@@ -161,6 +167,9 @@ struct LeafspanLiveMarkdownTheme {
         self.codeTextColor = codeTextColor
         self.inlineCodeColor = inlineCodeColor
         self.inlineCodeBorderColor = inlineCodeBorderColor
+        self.inlineCodeScale = inlineCodeScale
+        self.codeBlockScale = codeBlockScale
+        self.codeCorner = codeCorner
         self.horizontalRuleColor = horizontalRuleColor
         self.highlightBackgroundColor = highlightBackgroundColor
         self.headingUseSerifFont = resolvedHeadingUseSerif || self.headingDesign == .serif
@@ -184,6 +193,7 @@ struct LeafspanLiveMarkdownTheme {
         self.heading2RuleStyle = heading2RuleStyle
         self.blockquoteBackgroundColor = blockquoteBackgroundColor
         self.blockquoteBorderColor = blockquoteBorderColor
+        self.blockquoteTextColor = blockquoteTextColor ?? mutedInkColor
         self.blockquoteRuleWidth = blockquoteRuleWidth
         self.blockquoteCornerRadius = blockquoteCornerRadius
         self.blockquoteItalic = blockquoteItalic
@@ -321,18 +331,13 @@ enum MacLiveMarkdownInlineStyler {
             storage.addAttribute(.backgroundColor, value: theme.highlightBackgroundColor, range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineCode(let content, let lead, let trail):
-            var codeAttrs: [NSAttributedString.Key: Any] = [
-                .font: spanMonoFont,
-                .foregroundColor: theme.inlineCodeColor ?? theme.codeTextColor,
-                .leafspanInlineCodeBackground: theme.codeBackgroundColor
-            ]
-            if let borderColor = theme.inlineCodeBorderColor {
-                codeAttrs[.leafspanInlineCodeBorder] = borderColor
-            }
-            if theme.bodyLetterSpacing != 0 {
-                codeAttrs[.kern] = 0 as CGFloat
-            }
-            storage.addAttributes(codeAttrs, range: content)
+            applyInlineCodeSpan(
+                content: content,
+                baseFontSize: baseFontSize,
+                preserveBold: preserveBold,
+                theme: theme,
+                in: storage
+            )
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
             let mathFont = LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: true, bold: preserveBold, italic: true)
@@ -365,6 +370,32 @@ enum MacLiveMarkdownInlineStyler {
             ], range: label)
             styleMarker(lead); styleMarker(trail)
         }
+    }
+
+    private static func applyInlineCodeSpan(
+        content: NSRange,
+        baseFontSize: CGFloat,
+        preserveBold: Bool,
+        theme: LeafspanLiveMarkdownTheme,
+        in storage: NSTextStorage
+    ) {
+        let inlineCodeFont = MacLiveMarkdownStyler.cachedMonoFont(
+            size: max(10, (baseFontSize * theme.inlineCodeScale).rounded()),
+            weight: preserveBold ? .semibold : .regular,
+            fontName: theme.codeFontName
+        )
+        var codeAttrs: [NSAttributedString.Key: Any] = [
+            .font: inlineCodeFont,
+            .foregroundColor: theme.inlineCodeColor ?? theme.codeTextColor,
+            .leafspanInlineCodeBackground: theme.codeBackgroundColor
+        ]
+        if let borderColor = theme.inlineCodeBorderColor {
+            codeAttrs[.leafspanInlineCodeBorder] = borderColor
+        }
+        if theme.bodyLetterSpacing != 0 {
+            codeAttrs[.kern] = 0 as CGFloat
+        }
+        storage.addAttributes(codeAttrs, range: content)
     }
 
     static func parseFenceLanguage(from rawLine: String) -> String {
@@ -557,6 +588,120 @@ enum MacLiveMarkdownBlockStyler {
         case 3: theme.heading3Weight
         default: .semibold
         }
+    }
+
+    static func codeBlockFont(for theme: LeafspanLiveMarkdownTheme) -> NSFont {
+        MacLiveMarkdownStyler.cachedMonoFont(
+            size: max(11, (theme.bodyFontSize * theme.codeBlockScale).rounded()),
+            weight: .regular,
+            fontName: theme.codeFontName
+        )
+    }
+
+    static func applyCodeFenceStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        isOpeningFence: Bool,
+        nsText: NSString,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: LeafspanLiveMarkdownTheme,
+        hiddenFont: NSFont
+    ) {
+        if isActive {
+            let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeFence:active") {
+                let p = NSMutableParagraphStyle()
+                p.firstLineHeadIndent = 12
+                p.headIndent = 12
+                p.tailIndent = -12
+                return p
+            }
+            storage.addAttributes([
+                .font: codeBlockFont(for: theme),
+                .foregroundColor: theme.syntaxRevealColor,
+                .paragraphStyle: p
+            ], range: line.lineRange)
+            storage.addAttributes([
+                .leafspanCodeBlockBackground: theme.codeBackgroundColor,
+                .leafspanCodeBlockCornerRadius: theme.codeCorner
+            ], range: line.fullLineRange)
+        } else if isOpeningFence,
+                  let langRange = MacLiveMarkdownInlineStyler.fenceLanguageRange(in: nsText.substring(with: line.lineRange), lineLocation: line.lineRange.location) {
+            let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeFence:openLang") {
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = 1
+                p.paragraphSpacing = 3
+                p.paragraphSpacingBefore = 8
+                p.firstLineHeadIndent = 12
+                p.headIndent = 12
+                p.tailIndent = -12
+                return p
+            }
+            storage.addAttributes([
+                .font: hiddenFont,
+                .foregroundColor: NSColor.clear,
+                .paragraphStyle: p
+            ], range: line.lineRange)
+            storage.addAttributes([
+                .leafspanCodeBlockBackground: theme.codeBackgroundColor,
+                .leafspanCodeBlockCornerRadius: theme.codeCorner
+            ], range: line.fullLineRange)
+            storage.addAttributes([
+                .font: MacLiveMarkdownStyler.cachedMonoFont(size: 11, weight: .semibold),
+                .foregroundColor: theme.mutedInkColor.withAlphaComponent(0.75)
+            ], range: langRange)
+        } else {
+            let p = MacLiveMarkdownStyler.cachedParagraph(key: isOpeningFence ? "codeFence:openHidden" : "codeFence:closeHidden") {
+                let p = NSMutableParagraphStyle()
+                p.minimumLineHeight = 0.01
+                p.maximumLineHeight = 0.01
+                p.lineSpacing = 0
+                p.paragraphSpacing = isOpeningFence ? 2 : 6
+                p.paragraphSpacingBefore = isOpeningFence ? 4 : 0
+                return p
+            }
+            storage.addAttributes([
+                .font: hiddenFont,
+                .foregroundColor: NSColor.clear,
+                .paragraphStyle: p
+            ], range: line.lineRange)
+        }
+    }
+
+    static func applyCodeBlockBodyStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        nsText: NSString,
+        activeCodeLanguage: String?,
+        to storage: NSTextStorage,
+        theme: LeafspanLiveMarkdownTheme
+    ) {
+        let p = MacLiveMarkdownStyler.cachedParagraph(key: "codeBody:\(theme.lineSpacing)") {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = max(2, theme.lineSpacing * 0.45)
+            p.firstLineHeadIndent = 12
+            p.headIndent = 12
+            p.tailIndent = -12
+            return p
+        }
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: codeBlockFont(for: theme),
+            .foregroundColor: theme.codeTextColor,
+            .paragraphStyle: p
+        ]
+        if theme.bodyLetterSpacing != 0 {
+            attrs[.kern] = 0 as CGFloat
+        }
+        storage.addAttributes(attrs, range: line.lineRange)
+        storage.addAttributes([
+            .leafspanCodeBlockBackground: theme.codeBackgroundColor,
+            .leafspanCodeBlockCornerRadius: theme.codeCorner
+        ], range: line.fullLineRange)
+        LiveMarkdownCodeSyntaxHighlighter.apply(
+            in: storage,
+            nsText: nsText,
+            lineRange: line.lineRange,
+            language: activeCodeLanguage ?? "",
+            theme: theme
+        )
     }
 
     static func applyHeading(
