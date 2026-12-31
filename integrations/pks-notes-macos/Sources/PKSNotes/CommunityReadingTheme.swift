@@ -385,6 +385,7 @@ enum CommunityThemeError: LocalizedError, Equatable {
 /// Application Support package files are the only imported-token authority.
 /// The existing PKSNotesReadingTheme key is still the only selection preference.
 struct CommunityThemeStore {
+    static let importableExtensions: Set<String> = ["leafspan-theme", "json"]
     let directory: URL
 
     static var application: Self {
@@ -397,10 +398,13 @@ struct CommunityThemeStore {
     }
 
     static func decode(_ data: Data) throws -> CommunityReadingTheme {
-        guard !data.isEmpty, data.count <= 65_536,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard !data.isEmpty, data.count <= 65_536 else {
+            throw CommunityThemeError.invalidTheme
+        }
+        let jsonData = try normalizedJSONData(from: data)
+        guard let object = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
               Set(object.keys).isSubset(of: ["formatVersion", "id", "name", "colors", "chrome", "syntax", "typography", "blocks"]),
-              let theme = try? JSONDecoder().decode(CommunityReadingTheme.self, from: data) else {
+              let theme = try? JSONDecoder().decode(CommunityReadingTheme.self, from: jsonData) else {
             throw CommunityThemeError.invalidTheme
         }
         if let reason = theme.validationError() {
@@ -409,14 +413,34 @@ struct CommunityThemeStore {
         return theme
     }
 
+    private static func normalizedJSONData(from data: Data) throws -> Data {
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            let stripped = Data(data.dropFirst(3))
+            guard !stripped.isEmpty, !stripped.contains(0x00) else {
+                throw CommunityThemeError.invalidTheme
+            }
+            return stripped
+        }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            guard case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+                throw CommunityThemeError.invalidTheme
+            }
+            return Data(decoded.textNormalizedLF.utf8)
+        }
+        if data.contains(0x00) {
+            throw CommunityThemeError.invalidTheme
+        }
+        return data
+    }
+
     private func file(for id: String) -> URL? {
         guard Self.validIdentifier(id) else { return nil }
         return directory.appendingPathComponent(id, isDirectory: false)
             .appendingPathExtension("leafspan-theme")
     }
 
-    private func read(_ url: URL) throws -> Data {
-        guard url.pathExtension.lowercased() == "leafspan-theme",
+    private func read(_ url: URL, allowedExtensions: Set<String> = ["leafspan-theme"]) throws -> Data {
+        guard allowedExtensions.contains(url.pathExtension.lowercased()),
               let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
               values.isRegularFile == true,
               values.isSymbolicLink != true,
@@ -449,12 +473,13 @@ struct CommunityThemeStore {
 
     @discardableResult
     func importFile(_ url: URL) throws -> CommunityReadingTheme {
-        let data = try read(url)
-        let theme = try Self.decode(data)
+        let rawData = try read(url, allowedExtensions: Self.importableExtensions)
+        let normalizedData = try Self.normalizedJSONData(from: rawData)
+        let theme = try Self.decode(normalizedData)
         guard let target = file(for: theme.id) else { throw CommunityThemeError.invalidTheme }
         try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: directory, withIntermediateDirectories: true)
         guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: target) else { throw CommunityThemeError.duplicate }
-        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: target)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(normalizedData, to: target)
         return theme
     }
 

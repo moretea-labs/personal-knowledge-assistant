@@ -352,4 +352,65 @@ final class CommunityThemeTests: XCTestCase {
             XCTAssertEqual(b3RGBA.3, expectedRGBA.3 * 0.85, accuracy: 0.01)
         }
     }
+
+    func testImportSupportsJSONExtensionAndBOMEncodingsWhileRejectingNULPayloads() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pks-macos-json-bom-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = CommunityThemeStore(directory: root.appendingPathComponent("Themes", isDirectory: true))
+        let rawData = try Data(contentsOf: sampleURL)
+        var jsonObj = try XCTUnwrap(JSONSerialization.jsonObject(with: rawData) as? [String: Any])
+
+        // 1. Plain .json file import succeeds and is persisted as .leafspan-theme
+        jsonObj["id"] = "json-imported"
+        jsonObj["name"] = "JSON Imported"
+        let jsonData = try JSONSerialization.data(withJSONObject: jsonObj)
+        let jsonURL = root.appendingPathComponent("json-imported.json")
+        try jsonData.write(to: jsonURL)
+
+        let importedJSON = try store.importFile(jsonURL)
+        XCTAssertEqual(importedJSON.id, "json-imported")
+        XCTAssertEqual(store.load(id: "json-imported")?.name, "JSON Imported")
+
+        // 2. UTF-8 BOM .json import succeeds
+        jsonObj["id"] = "utf8-bom-json"
+        jsonObj["name"] = "UTF8 BOM JSON"
+        let utf8BOMData = Data([0xEF, 0xBB, 0xBF]) + (try JSONSerialization.data(withJSONObject: jsonObj))
+        let utf8BOMURL = root.appendingPathComponent("utf8-bom.json")
+        try utf8BOMData.write(to: utf8BOMURL)
+
+        let importedUTF8BOM = try store.importFile(utf8BOMURL)
+        XCTAssertEqual(importedUTF8BOM.id, "utf8-bom-json")
+        XCTAssertEqual(store.load(id: "utf8-bom-json")?.name, "UTF8 BOM JSON")
+
+        // 3. UTF-16LE BOM .leafspan-theme import succeeds and normalizes on disk
+        jsonObj["id"] = "utf16-bom-theme"
+        jsonObj["name"] = "UTF16 BOM Theme"
+        let utf16Text = try XCTUnwrap(String(data: JSONSerialization.data(withJSONObject: jsonObj), encoding: .utf8))
+        var utf16Payload = Data([0xFF, 0xFE])
+        for unit in utf16Text.utf16 {
+            utf16Payload.append(UInt8(unit & 0xFF))
+            utf16Payload.append(UInt8((unit >> 8) & 0xFF))
+        }
+        let utf16URL = root.appendingPathComponent("utf16-bom.leafspan-theme")
+        try utf16Payload.write(to: utf16URL)
+
+        let importedUTF16 = try store.importFile(utf16URL)
+        XCTAssertEqual(importedUTF16.id, "utf16-bom-theme")
+        XCTAssertEqual(store.load(id: "utf16-bom-theme")?.name, "UTF16 BOM Theme")
+
+        // 4. Rejects unsupported extensions and NUL-corrupted non-BOM JSON data
+        let txtURL = root.appendingPathComponent("bad-ext.txt")
+        try jsonData.write(to: txtURL)
+        XCTAssertThrowsError(try store.importFile(txtURL)) { error in
+            XCTAssertEqual(error as? CommunityThemeError, .invalidFile)
+        }
+        var nulData = jsonData
+        nulData.append(0x00)
+        XCTAssertThrowsError(try CommunityThemeStore.decode(nulData)) { error in
+            XCTAssertEqual(error as? CommunityThemeError, .invalidTheme)
+        }
+    }
 }
