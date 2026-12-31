@@ -312,4 +312,61 @@ final class CloudWorkspaceCoordinatorTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: evictedSecondStub, encoding: .utf8), "evicted")
         XCTAssertEqual(try String(contentsOf: realTarget, encoding: .utf8), "outside")
     }
+
+    func testCoordinatedUpdateAppendsAtomicallyRejectsSymlinksAndPreservesOnFailure() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanCoordinatedUpdate-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let noteURL = dir.appendingPathComponent("Note.md")
+        try Data("# Title\r\nLine 1".utf8).write(to: noteURL)
+
+        try LeafspanCoordinatedFileIO.coordinatedUpdate(
+            at: noteURL,
+            forceCoordination: true
+        ) { existing in
+            var next = existing
+            next.append(Data("\r\nLine 2\r\n".utf8))
+            return next
+        }
+        XCTAssertEqual(
+            try String(contentsOf: noteURL, encoding: .utf8),
+            "# Title\r\nLine 1\r\nLine 2\r\n"
+        )
+
+        // Transform failure leaves the original file untouched.
+        struct UpdateFailure: Error {}
+        XCTAssertThrowsError(
+            try LeafspanCoordinatedFileIO.coordinatedUpdate(
+                at: noteURL,
+                forceCoordination: true
+            ) { _ in
+                throw UpdateFailure()
+            }
+        ) { error in
+            XCTAssertTrue(error is UpdateFailure)
+        }
+        XCTAssertEqual(
+            try String(contentsOf: noteURL, encoding: .utf8),
+            "# Title\r\nLine 1\r\nLine 2\r\n"
+        )
+
+        // Symlinks are rejected without mutating the target.
+        let outsideTarget = dir.appendingPathComponent("outside.md")
+        let linkURL = dir.appendingPathComponent("link.md")
+        try Data("original".utf8).write(to: outsideTarget)
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: outsideTarget)
+        XCTAssertThrowsError(
+            try LeafspanCoordinatedFileIO.coordinatedUpdate(
+                at: linkURL,
+                forceCoordination: true
+            ) { existing in
+                var next = existing
+                next.append(Data(" mutated".utf8))
+                return next
+            }
+        )
+        XCTAssertEqual(try String(contentsOf: outsideTarget, encoding: .utf8), "original")
+    }
 }

@@ -2849,42 +2849,34 @@ final class NotesModel: ObservableObject {
             return false
         }
 
-        let descriptor = note.path.withCString { Darwin.open($0, O_RDWR | O_APPEND) }
-        guard descriptor >= 0 else {
-            message = AppLanguage.current.text("Could not add PDF page to note.")
-            return false
-        }
-
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            let lineEnding = try Self.detectLineEnding(fileDescriptor: descriptor)
-            let adaptedSnippet = snippet.replacingOccurrences(of: "\n", with: lineEnding)
-            try handle.write(contentsOf: Data("\(lineEnding)\(lineEnding)\(adaptedSnippet)\(lineEnding)".utf8))
-            try handle.close()
+            try LeafspanCoordinatedFileIO.coordinatedUpdate(at: note) { existing in
+                let lineEnding = Self.detectLineEnding(in: existing)
+                let adaptedSnippet = snippet.replacingOccurrences(of: "\n", with: lineEnding)
+                var updated = existing
+                updated.append(Data("\(lineEnding)\(lineEnding)\(adaptedSnippet)\(lineEnding)".utf8))
+                return updated
+            }
             NotificationCenter.default.post(name: .leafspanMacMarkdownDidSave, object: note.standardizedFileURL)
             // Appending to an existing note does not alter file-tree shape.
             message = "\(AppLanguage.current.text("Added PDF page to note")): \(note.deletingPathExtension().lastPathComponent)"
             return true
         } catch {
-            try? handle.close()
             message = "\(AppLanguage.current.text("Could not add PDF page to note.")) \(error.localizedDescription)"
             return false
         }
     }
 
-    private static func detectLineEnding(fileDescriptor descriptor: Int32) throws -> String {
-        // Inspect a bounded prefix of the same file descriptor before the
-        // additive write; a CRLF note must not gain bare LF on PDF capture.
-        var prefix = [UInt8](repeating: 0, count: 8_192)
-        let count = prefix.withUnsafeMutableBytes {
-            Darwin.pread(descriptor, $0.baseAddress, $0.count, 0)
-        }
-        guard count >= 0 else { throw CocoaError(.fileReadUnknown) }
-        guard let index = prefix[..<count].firstIndex(where: { $0 == 10 || $0 == 13 }) else {
+    private static func detectLineEnding(in data: Data) -> String {
+        // Inspect a bounded prefix inside the coordinated update so a CRLF
+        // note never gains bare LF on PDF capture.
+        let prefix = data.prefix(8_192)
+        guard let index = prefix.firstIndex(where: { $0 == 10 || $0 == 13 }) else {
             return "\n"
         }
         if prefix[index] == 13 {
-            return index + 1 < count && prefix[index + 1] == 10 ? "\r\n" : "\r"
+            let nextIndex = prefix.index(after: index)
+            return nextIndex < prefix.endIndex && prefix[nextIndex] == 10 ? "\r\n" : "\r"
         }
         return "\n"
     }

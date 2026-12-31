@@ -412,6 +412,68 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         }
     }
 
+    /// Atomically updates an existing regular file via read-modify-write,
+    /// upgrading to `NSFileCoordinator` when cloud-backed or forced. Rejects
+    /// symlinks and evicted placeholders so cloud drives never receive partial appends.
+    public static func coordinatedUpdate(
+        at url: URL,
+        filePresenter: NSFilePresenter? = nil,
+        forceCoordination: Bool = false,
+        fileManager: FileManager = .default,
+        transform: (Data) throws -> Data
+    ) throws {
+        let target = url.standardizedFileURL
+        guard !LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+
+        let needsCoordination = forceCoordination
+            || LeafspanCloudFileInspector.isCloudBackedURL(target, fileManager: fileManager)
+            || LeafspanCloudFileInspector.isDataless(target)
+
+        func apply(to resolvedURL: URL) throws {
+            guard !LeafspanPathSecurity.isSymbolicLink(at: resolvedURL, fileManager: fileManager) else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: resolvedURL, fileManager: fileManager) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            let existing = try Data(contentsOf: resolvedURL, options: [.mappedIfSafe])
+            let updated = try transform(existing)
+            try updated.write(to: resolvedURL, options: [.atomic])
+        }
+
+        guard needsCoordination else {
+            try apply(to: target)
+            return
+        }
+
+        var coordinationError: NSError?
+        var updateError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: filePresenter)
+        coordinator.coordinate(
+            writingItemAt: target,
+            options: [.forReplacing],
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                try apply(to: coordinatedURL)
+            } catch {
+                updateError = error
+            }
+        }
+
+        if let updateError {
+            throw updateError
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+    }
+
     /// Executes a read-only closure against a coordinated URL, upgrading to
     /// `NSFileCoordinator` when the item resides on a cloud-backed volume.
     public static func withCoordinatedRead<T>(
