@@ -114,6 +114,12 @@ struct MarkdownFormattingToolbarView: View {
                         style: .continuous
                     )
                 )
+                .contentShape(
+                    RoundedRectangle(
+                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                        style: .continuous
+                    )
+                )
             }
         }
         .menuStyle(.borderlessButton)

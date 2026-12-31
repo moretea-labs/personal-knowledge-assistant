@@ -172,4 +172,49 @@ final class AccessibilityIdentifierTests: XCTestCase {
             }
         }
     }
+
+    func testConditionalClearBackgroundButtonsDeclareContentShape() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let contracts: [(file: String, marker: String, expectedShape: String)] = [
+            (
+                "Sources/PKSNotes/Settings/PKSNotesSettingsView.swift",
+                "selected ? Color.accentColor.opacity(0.14) : .clear",
+                ".contentShape(RoundedRectangle(cornerRadius: 7))"
+            ),
+            (
+                "Sources/PKSNotes/NotesAppearanceSettings.swift",
+                "selected == option ? Color.accentColor.opacity(0.14) : .clear",
+                ".contentShape(RoundedRectangle(cornerRadius: 7))"
+            ),
+            (
+                "Sources/PKSNotes/MacPDFHighlightReviewSheet.swift",
+                "selectedColorFilter == nil",
+                ".contentShape(Capsule())"
+            ),
+            (
+                "Sources/PKSNotes/Editor/MarkdownFormattingToolbarView.swift",
+                "isHovered ? LeafspanSemanticTokens.controlHoverFill(for: colorScheme) : .clear",
+                ".contentShape("
+            ),
+        ]
+        for contract in contracts {
+            let source = try String(
+                contentsOf: packageRoot.appendingPathComponent(contract.file),
+                encoding: .utf8
+            )
+            let lines = source.components(separatedBy: .newlines)
+            let index = try XCTUnwrap(
+                lines.firstIndex(where: { $0.contains(contract.marker) }),
+                "Missing \(contract.marker) in \(contract.file)"
+            )
+            let window = lines[index..<min(lines.count, index + 12)].joined(separator: "\n")
+            XCTAssertTrue(
+                window.contains(contract.expectedShape),
+                "\(contract.file) around \(contract.marker) must declare \(contract.expectedShape) so unselected controls keep full hit-target and AX frames"
+            )
+        }
+    }
 }

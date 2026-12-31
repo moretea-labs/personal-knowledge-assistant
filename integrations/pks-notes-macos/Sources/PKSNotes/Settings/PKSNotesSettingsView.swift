@@ -73,6 +73,7 @@ struct PKSNotesSettingsView: View {
                     selected ? Color.accentColor.opacity(0.14) : .clear,
                     in: RoundedRectangle(cornerRadius: 7)
                 )
+                .contentShape(RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)

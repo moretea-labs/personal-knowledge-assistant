@@ -371,6 +371,7 @@ struct NotesAppearanceSettings: View {
                     .padding(.vertical, 6)
                     .background(selected == option ? Color.accentColor.opacity(0.14) : .clear,
                                 in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
             }

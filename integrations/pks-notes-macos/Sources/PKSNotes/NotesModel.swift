@@ -8,7 +8,7 @@ import OSLog
 
 @MainActor
 final class NotesModel: ObservableObject {
-    private static let workspaceLogger = Logger(
+    private nonisolated static let workspaceLogger = Logger(
         subsystem: "com.moretea.pks.notes",
         category: "NotesModel"
     )

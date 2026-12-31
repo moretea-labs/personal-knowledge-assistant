@@ -299,6 +299,7 @@ struct MacPDFAnnotationsToolbar: View {
                             : .clear,
                         in: Capsule()
                     )
+                    .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selectedColorFilter == nil ? .isSelected : [])
