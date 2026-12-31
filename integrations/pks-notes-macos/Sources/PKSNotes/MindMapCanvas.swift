@@ -2842,10 +2842,11 @@ struct MindMapCanvas: View {
             return
         }
 
+        let exportMeta = exportTitleAndFilenameBase
         let panel = NSSavePanel()
         panel.title = language.text("Export Mind Map")
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "Mind Map.png"
+        panel.nameFieldStringValue = "\(exportMeta.filenameBase).png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         exportStatusDismissTask?.cancel()
@@ -2925,10 +2926,11 @@ struct MindMapCanvas: View {
         guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingMap else { return }
         let layout = mapLayout
         let size = layout.size
+        let exportMeta = exportTitleAndFilenameBase
         let panel = NSSavePanel()
         panel.title = language.text("Export Mind Map")
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = "Mind Map.pdf"
+        panel.nameFieldStringValue = "\(exportMeta.filenameBase).pdf"
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         exportStatusDismissTask?.cancel()

@@ -1939,7 +1939,8 @@ struct NotesWindow: View {
                 markdown: markdown,
                 title: title,
                 sourceURL: sourceURL,
-                language: language
+                language: language,
+                onStart: { model.message = MarkdownExportCopy.exportingPDF(language) }
             ) { result in
                 switch result {
                 case .success(let url):

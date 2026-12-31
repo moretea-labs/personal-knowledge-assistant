@@ -197,6 +197,14 @@ enum MarkdownExportCopy {
         )
     }
 
+    static func exportingPDF(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Exporting PDF…",
+            zh: "正在导出 PDF…",
+            ja: "PDF を書き出し中…"
+        )
+    }
+
     static func exportedPDF(filename: String, language: AppLanguage) -> String {
         language.localized(
             en: "Exported PDF: \(filename)",

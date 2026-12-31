@@ -119,6 +119,7 @@ struct IPadRichBlockSurface: View {
                                 systemImage: "photo.on.rectangle"
                             )
                         }
+                        .disabled(controller.isExporting)
                         .accessibilityIdentifier("leafspan.richBlock.copyImage")
 
                         Button {
@@ -129,6 +130,7 @@ struct IPadRichBlockSurface: View {
                                 systemImage: "square.and.arrow.down"
                             )
                         }
+                        .disabled(controller.isExporting)
                         .accessibilityIdentifier("leafspan.richBlock.exportPNG")
 
                         Button {
@@ -139,6 +141,7 @@ struct IPadRichBlockSurface: View {
                                 systemImage: "curlybraces.square"
                             )
                         }
+                        .disabled(controller.isExporting)
                         .accessibilityIdentifier("leafspan.richBlock.exportSVG")
                     }
                 } label: {
@@ -378,16 +381,19 @@ struct IPadRichBlockExpandedView: View {
                     Button { copyRenderedImage() } label: {
                         Label(String(localized: "Copy Image"), systemImage: "photo.on.rectangle")
                     }
+                    .disabled(controller.isExporting)
                     .accessibilityIdentifier("leafspan.richBlock.expanded.copyImage")
 
                     Button { exportPNG() } label: {
                         Label(String(localized: "Export PNG"), systemImage: "square.and.arrow.down")
                     }
+                    .disabled(controller.isExporting)
                     .accessibilityIdentifier("leafspan.richBlock.expanded.exportPNG")
 
                     Button { exportSVG() } label: {
                         Label(String(localized: "Export SVG"), systemImage: "curlybraces.square")
                     }
+                    .disabled(controller.isExporting)
                     .accessibilityIdentifier("leafspan.richBlock.expanded.exportSVG")
                 }
 
@@ -466,6 +472,7 @@ struct IPadRichBlockExpandedView: View {
 @MainActor
 final class IPadRichWebBlockController: NSObject, ObservableObject {
     @Published var errorMessage: String?
+    @Published var isExporting = false
 
     private weak var webView: WKWebView?
 
@@ -573,18 +580,23 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
     func renderedImage(
         completion: @escaping (Result<UIImage, Error>) -> Void
     ) {
-        snapshotPNG { result in
-            switch result {
-            case .success(let data):
-                guard let image = UIImage(data: data) else {
-                    completion(
-                        .failure(IPadDiagramExportError.pngEncodingFailed)
-                    )
-                    return
+        guard !isExporting else { return }
+        isExporting = true
+        snapshotPNG { [weak self] result in
+            Task { @MainActor in
+                self?.isExporting = false
+                switch result {
+                case .success(let data):
+                    guard let image = UIImage(data: data) else {
+                        completion(
+                            .failure(IPadDiagramExportError.pngEncodingFailed)
+                        )
+                        return
+                    }
+                    completion(.success(image))
+                case .failure(let error):
+                    completion(.failure(error))
                 }
-                completion(.success(image))
-            case .failure(let error):
-                completion(.failure(error))
             }
         }
     }
@@ -592,17 +604,22 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
     func exportPNG(
         completion: @escaping (Result<URL, Error>) -> Void
     ) {
-        snapshotPNG { result in
-            switch result {
-            case .success(let data):
-                completion(
-                    Self.writeTemporaryFile(
-                        data: data,
-                        name: "Leafspan Diagram.png"
+        guard !isExporting else { return }
+        isExporting = true
+        snapshotPNG { [weak self] result in
+            Task { @MainActor in
+                self?.isExporting = false
+                switch result {
+                case .success(let data):
+                    completion(
+                        Self.writeTemporaryFile(
+                            data: data,
+                            name: "Leafspan Diagram.png"
+                        )
                     )
-                )
-            case .failure(let error):
-                completion(.failure(error))
+                case .failure(let error):
+                    completion(.failure(error))
+                }
             }
         }
     }
@@ -610,17 +627,22 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
     func exportSVG(
         completion: @escaping (Result<URL, Error>) -> Void
     ) {
-        styledSVGData { result in
-            switch result {
-            case .success(let data):
-                completion(
-                    Self.writeTemporaryFile(
-                        data: data,
-                        name: "Leafspan Diagram.svg"
+        guard !isExporting else { return }
+        isExporting = true
+        styledSVGData { [weak self] result in
+            Task { @MainActor in
+                self?.isExporting = false
+                switch result {
+                case .success(let data):
+                    completion(
+                        Self.writeTemporaryFile(
+                            data: data,
+                            name: "Leafspan Diagram.svg"
+                        )
                     )
-                )
-            case .failure(let error):
-                completion(.failure(error))
+                case .failure(let error):
+                    completion(.failure(error))
+                }
             }
         }
     }

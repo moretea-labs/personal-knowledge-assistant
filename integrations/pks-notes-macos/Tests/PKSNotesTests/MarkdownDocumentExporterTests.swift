@@ -174,4 +174,19 @@ final class MarkdownDocumentExporterTests: XCTestCase {
             "Research Notes"
         )
     }
+
+    func testExportingPDFLocalizedCopyAndOffMainThreadWrite() throws {
+        XCTAssertEqual(MarkdownExportCopy.exportingPDF(.english), "Exporting PDF…")
+        XCTAssertEqual(MarkdownExportCopy.exportingPDF(.simplifiedChinese), "正在导出 PDF…")
+        XCTAssertEqual(MarkdownExportCopy.exportingPDF(.japanese), "PDF を書き出し中…")
+
+        let exporterURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/PKSNotes/MarkdownDocumentExporter.swift")
+        let source = try String(contentsOf: exporterURL, encoding: .utf8)
+        XCTAssertTrue(source.contains("onStart: (() -> Void)? = nil"))
+        XCTAssertTrue(source.contains("Task.detached(priority: .utility)"))
+    }
 }

@@ -70,6 +70,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         sourceURL: URL?,
         theme: LeafspanCommunityTheme? = nil,
         language: AppLanguage = .current,
+        onStart: (() -> Void)? = nil,
         onComplete: @escaping (Result<URL, Error>) -> Void
     ) {
         let panel = NSSavePanel()
@@ -80,6 +81,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             return
         }
 
+        onStart?()
         beginPDFExport(
             markdown: markdown,
             title: title,
@@ -278,11 +280,13 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
                     self.renderWebView = nil
                     switch result {
                     case .success(let data):
-                        do {
-                            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destinationURL)
-                            onComplete(.success(destinationURL))
-                        } catch {
-                            onComplete(.failure(error))
+                        Task.detached(priority: .utility) {
+                            do {
+                                try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destinationURL)
+                                await MainActor.run { onComplete(.success(destinationURL)) }
+                            } catch {
+                                await MainActor.run { onComplete(.failure(error)) }
+                            }
                         }
                     case .failure(let error):
                         onComplete(.failure(error))
