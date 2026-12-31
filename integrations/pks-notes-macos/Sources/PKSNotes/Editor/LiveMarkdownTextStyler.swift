@@ -22,19 +22,11 @@ enum MacLiveMarkdownStyler {
         let baseFont = LiveMarkdownFontCache.font(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false, fontName: theme.bodyFontName)
         let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular, fontName: theme.codeFontName)
         let hiddenFont = Self.cachedHiddenFont
-        let baseParagraph = makeBaseParagraph(lineSpacing: theme.lineSpacing)
 
         textStorage.beginEditing()
         defer { textStorage.endEditing() }
 
-        var baseAttrs: [NSAttributedString.Key: Any] = [
-            .font: baseFont,
-            .foregroundColor: theme.inkColor,
-            .paragraphStyle: baseParagraph
-        ]
-        if theme.bodyLetterSpacing != 0 {
-            baseAttrs[.kern] = theme.bodyLetterSpacing * baseFont.pointSize
-        }
+        let baseAttrs = makeBaseAttributes(baseFont: baseFont, theme: theme)
         textStorage.setAttributes(baseAttrs, range: totalRange)
 
         applyFrontmatter(doc.frontmatter, to: textStorage, selection: selection, isFocused: isFocused, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
@@ -143,11 +135,7 @@ enum MacLiveMarkdownStyler {
         let baseFont = LiveMarkdownFontCache.font(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false, fontName: theme.bodyFontName)
         let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular, fontName: theme.codeFontName)
         let hiddenFont = Self.cachedHiddenFont
-        let baseAttrs: [NSAttributedString.Key: Any] = [
-            .font: baseFont,
-            .foregroundColor: theme.inkColor,
-            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing)
-        ]
+        let baseAttrs = makeBaseAttributes(baseFont: baseFont, theme: theme)
 
         textStorage.beginEditing()
         defer { textStorage.endEditing() }
@@ -166,6 +154,18 @@ enum MacLiveMarkdownStyler {
             )
         }
         return true
+    }
+
+    private static func makeBaseAttributes(baseFont: NSFont, theme: LeafspanLiveMarkdownTheme) -> [NSAttributedString.Key: Any] {
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: theme.inkColor,
+            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing)
+        ]
+        if theme.bodyLetterSpacing != 0 {
+            attrs[.kern] = theme.bodyLetterSpacing * baseFont.pointSize
+        }
+        return attrs
     }
 
     private static func makeBaseParagraph(lineSpacing: CGFloat) -> NSParagraphStyle {
@@ -356,7 +356,13 @@ enum MacLiveMarkdownStyler {
             p.firstLineHeadIndent = firstIndent
             p.headIndent = contentIndent
             if isPrefixOnly {
-                let bodyFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+                let bodyFont = LiveMarkdownFontCache.font(
+                    size: theme.bodyFontSize,
+                    design: theme.bodyDesign,
+                    weight: .regular,
+                    italic: false,
+                    fontName: theme.bodyFontName
+                )
                 p.minimumLineHeight = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading)
             }
             return p
@@ -509,11 +515,15 @@ enum MacLiveMarkdownStyler {
             p.tailIndent = -12
             return p
         }
-        storage.addAttributes([
+        var attrs: [NSAttributedString.Key: Any] = [
             .font: monoFont,
             .foregroundColor: theme.codeTextColor,
             .paragraphStyle: p
-        ], range: line.lineRange)
+        ]
+        if theme.bodyLetterSpacing != 0 {
+            attrs[.kern] = 0 as CGFloat
+        }
+        storage.addAttributes(attrs, range: line.lineRange)
         storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
         LiveMarkdownCodeSyntaxHighlighter.apply(
             in: storage,
@@ -618,12 +628,16 @@ enum MacLiveMarkdownStyler {
             p.paragraphSpacing = 2
             return p
         }
-        storage.addAttributes([
+        var attrs: [NSAttributedString.Key: Any] = [
             .font: monoFont,
             .foregroundColor: (isSeparator && !isActive) ? theme.mutedInkColor.withAlphaComponent(0.35) : theme.inkColor,
             .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(isSeparator ? 0.35 : 0.2),
             .paragraphStyle: p
-        ], range: line.lineRange)
+        ]
+        if theme.bodyLetterSpacing != 0 {
+            attrs[.kern] = 0 as CGFloat
+        }
+        storage.addAttributes(attrs, range: line.lineRange)
     }
 
     private static func applyHorizontalRuleStyle(

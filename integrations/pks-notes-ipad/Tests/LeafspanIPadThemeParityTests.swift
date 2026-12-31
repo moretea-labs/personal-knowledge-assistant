@@ -312,6 +312,40 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
 
         let codeIndex = (storage.string as NSString).range(of: "code").location
         XCTAssertNotNil(storage.attribute(.leafspanIPadInlineCodeBorder, at: codeIndex, effectiveRange: nil))
+
+        // Verify custom bodyFontName, codeFontName, and kern isolation across blockquote, footnote, heading, and code.
+        let richSource = """
+        # Top `codeInHeading` ***BoldItalic***
+        > Quoted Helvetica text
+        Body prose with `inlineCode`
+        ```swift
+        let a = 1
+        ```
+        [^1]: Footnote Helvetica text
+        """
+        let richNS = richSource as NSString
+        let richStorage = NSTextStorage(string: richSource)
+        let richDoc = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: richStorage,
+            selection: NSRange(location: richStorage.length, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+        XCTAssertNotNil(richDoc)
+
+        let quoteFont = richStorage.attribute(.font, at: richNS.range(of: "Quoted").location, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(quoteFont?.familyName, "Helvetica")
+        let fnFont = richStorage.attribute(.font, at: richNS.range(of: "Footnote").location, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(fnFont?.familyName, "Helvetica")
+        let headingMonoFont = richStorage.attribute(.font, at: richNS.range(of: "codeInHeading").location, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(headingMonoFont?.familyName, "Menlo")
+        let boldItalicFont = richStorage.attribute(.font, at: richNS.range(of: "BoldItalic").location, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(boldItalicFont?.familyName, "Georgia")
+
+        let inlineCodeKern = richStorage.attribute(.kern, at: richNS.range(of: "inlineCode").location, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(inlineCodeKern ?? 0, 0, accuracy: 0.001)
+        let codeBlockKern = richStorage.attribute(.kern, at: richNS.range(of: "let a = 1").location, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(codeBlockKern ?? 0, 0, accuracy: 0.001)
     }
 
     private func assertResolvedColorPair(

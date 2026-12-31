@@ -347,6 +347,9 @@ enum MacLiveMarkdownInlineStyler {
             if let borderColor = theme.inlineCodeBorderColor {
                 codeAttrs[.leafspanInlineCodeBorder] = borderColor
             }
+            if theme.bodyLetterSpacing != 0 {
+                codeAttrs[.kern] = 0 as CGFloat
+            }
             storage.addAttributes(codeAttrs, range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
@@ -481,7 +484,13 @@ enum MacLiveMarkdownBlockStyler {
         p.paragraphSpacing = max(3, theme.lineSpacing * 0.45)
         p.firstLineHeadIndent = 6
         p.headIndent = 20
-        let fnBodyFont = LiveMarkdownFontCache.bodyFont(size: max(11.5, theme.bodyFontSize - 1.5), serif: theme.useSerifFont, bold: false, italic: false)
+        let fnBodyFont = LiveMarkdownFontCache.font(
+            size: max(11.5, theme.bodyFontSize - 1.5),
+            design: theme.bodyDesign,
+            weight: .regular,
+            italic: false,
+            fontName: theme.bodyFontName
+        )
         storage.addAttributes([
             .font: fnBodyFont,
             .foregroundColor: theme.mutedInkColor,
@@ -620,6 +629,8 @@ enum MacLiveMarkdownBlockStyler {
         ]
         if level <= 3, theme.headingLetterSpacing != 0 {
             attrs[.kern] = theme.headingLetterSpacing * font.pointSize
+        } else if theme.bodyLetterSpacing != 0 {
+            attrs[.kern] = 0 as CGFloat
         }
         if ruleStyle != .none {
             let decoColor = ruleStyle == .accentBar

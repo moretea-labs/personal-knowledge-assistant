@@ -413,4 +413,74 @@ final class CommunityThemeTests: XCTestCase {
             XCTAssertEqual(error as? CommunityThemeError, .invalidTheme)
         }
     }
+
+    func testLiveSelectionChangePreservesBodyLetterSpacingAndIsolatesHeadingsAndCode() throws {
+        let raw = try Data(contentsOf: sampleURL)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["bodyFontName"] = "Helvetica"
+        typo["bodyLetterSpacing"] = 0.03
+        typo["headingLetterSpacing"] = 0.0
+        json["typography"] = typo
+
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let decoded = try CommunityThemeStore.decode(data)
+        let liveTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(
+            NotesTheme.community(decoded),
+            fontSize: 16,
+            lineSpacing: 6
+        )
+
+        let source = """
+        # Heading One
+        First line with `inline` code
+        Second line prose
+        ```swift
+        let x = 1
+        ```
+        [^1]: Footnote body
+        """
+        let ns = source as NSString
+        let line1Sel = NSRange(location: ns.range(of: "First").location, length: 0)
+        let line2Sel = NSRange(location: ns.range(of: "Second").location, length: 0)
+
+        let storage = NSTextStorage(string: source)
+        let styled = try XCTUnwrap(
+            MacLiveMarkdownStyler.applyLiveStyling(
+                to: storage,
+                selection: line1Sel,
+                theme: liveTheme,
+                isFocused: true
+            )
+        )
+
+        // Headings with headingLetterSpacing == 0 and code blocks/inline code must not inherit bodyLetterSpacing.
+        let headingKern = storage.attribute(.kern, at: ns.range(of: "Heading One").location, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(headingKern ?? 0, 0, accuracy: 0.001)
+        let inlineCodeKern = storage.attribute(.kern, at: ns.range(of: "inline").location, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(inlineCodeKern ?? 0, 0, accuracy: 0.001)
+        let codeBlockKern = storage.attribute(.kern, at: ns.range(of: "let x = 1").location, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(codeBlockKern ?? 0, 0, accuracy: 0.001)
+
+        // Footnote body preserves custom bodyFontName.
+        let fnFont = storage.attribute(.font, at: ns.range(of: "Footnote body").location, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(fnFont?.familyName, "Helvetica")
+
+        // Moving cursor between lines must preserve bodyLetterSpacing (.kern) on both the old and new active lines.
+        let handled = MacLiveMarkdownStyler.applySelectionChangeStyling(
+            to: storage,
+            document: styled.document,
+            oldSelection: line1Sel,
+            oldIsFocused: true,
+            newSelection: line2Sel,
+            newIsFocused: true,
+            theme: liveTheme
+        )
+        XCTAssertTrue(handled)
+
+        let oldLineKern = storage.attribute(.kern, at: ns.range(of: "First").location, effectiveRange: nil) as? CGFloat
+        let newLineKern = storage.attribute(.kern, at: ns.range(of: "Second").location, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(oldLineKern ?? 0, 0.03 * 16, accuracy: 0.01)
+        XCTAssertEqual(newLineKern ?? 0, 0.03 * 16, accuracy: 0.01)
+    }
 }
