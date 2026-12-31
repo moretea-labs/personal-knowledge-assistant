@@ -75,6 +75,20 @@ public enum LeafspanFeatureGuideCatalog {
             isPro: false
         ),
         LeafspanFeatureGuideCard(
+            id: "nestedTagTaxonomy",
+            icon: "tag.square",
+            titleEN: "Nested Tags, Frontmatter Filters & Batch Tag Cleanup",
+            titleZH: "嵌套标签树、Frontmatter 属性筛选与批量标签治理",
+            titleJA: "階層タグツリー・フロントマター絞り込み＆一括タグ整理",
+            summaryEN: "Organize notes with #parent/child nested tag trees, filter by YAML frontmatter properties (such as status:active), and safely rename, merge, or delete tags across your entire vault on Mac, iPad, and iPhone.",
+            summaryZH: "支持 #父标签/子标签 多级树状浏览、YAML Frontmatter 属性快捷筛选（如 status:active），并在 Mac、iPad 与 iPhone 上安全执行全工作区批量重命名、合并去重与删除标签。",
+            summaryJA: "#親タグ/子タグ の階層ツリー表示や YAML フロントマター属性（status:active など）による絞り込みに対応し、Mac・iPad・iPhone でワークスペース全体のタグ一括リネーム・統合・削除を安全に行えます。",
+            badgeEN: "v1.6 New",
+            badgeZH: "v1.6 新增",
+            badgeJA: "v1.6 新機能",
+            isPro: false
+        ),
+        LeafspanFeatureGuideCard(
             id: "livePreview",
             icon: "sparkles.rectangle.stack",
             titleEN: "Live Preview & Dual-Mode Switch",

@@ -403,10 +403,33 @@ public enum LeafspanVaultTagMutator {
         )
     }
 
+    /// Computes the updated selected tag after applying a vault tag mutation so
+    /// renaming/merging a parent tag updates a selected child tag (`#parent/child` -> `#newParent/child`)
+    /// and deleting a parent tag clears a selected child tag.
+    public static func rewriteSelectedTag(
+        _ selectedTag: String?,
+        for operation: LeafspanVaultTagOperation
+    ) -> String? {
+        guard let selectedTag,
+              let normSelected = LeafspanTagAndFrontmatterParser.normalizeTag(selectedTag),
+              let spec = NormalizedOperation(operation) else {
+            return selectedTag
+        }
+        switch spec.mapTag(normSelected) {
+        case .unchanged:
+            return selectedTag
+        case .replace(let replacement):
+            return replacement
+        case .delete:
+            return nil
+        }
+    }
+
     // MARK: - Internal Helpers
 
     private struct NormalizedOperation {
         let sourceLower: String
+        let sourceSegmentsLower: [String]
         let target: String?
         let includeChildren: Bool
         let isMerge: Bool
@@ -419,7 +442,9 @@ public enum LeafspanVaultTagMutator {
                       normFrom.lowercased() != normTo.lowercased() else {
                     return nil
                 }
-                self.sourceLower = normFrom.lowercased()
+                let lowerFrom = normFrom.lowercased()
+                self.sourceLower = lowerFrom
+                self.sourceSegmentsLower = lowerFrom.split(separator: "/").map(String.init)
                 self.target = normTo
                 self.includeChildren = includeChildren
                 self.isMerge = false
@@ -429,7 +454,9 @@ public enum LeafspanVaultTagMutator {
                       normFrom.lowercased() != normTo.lowercased() else {
                     return nil
                 }
-                self.sourceLower = normFrom.lowercased()
+                let lowerFrom = normFrom.lowercased()
+                self.sourceLower = lowerFrom
+                self.sourceSegmentsLower = lowerFrom.split(separator: "/").map(String.init)
                 self.target = normTo
                 self.includeChildren = includeChildren
                 self.isMerge = true
@@ -437,7 +464,9 @@ public enum LeafspanVaultTagMutator {
                 guard let normTag = LeafspanTagAndFrontmatterParser.normalizeTag(tag) else {
                     return nil
                 }
-                self.sourceLower = normTag.lowercased()
+                let lowerTag = normTag.lowercased()
+                self.sourceLower = lowerTag
+                self.sourceSegmentsLower = lowerTag.split(separator: "/").map(String.init)
                 self.target = nil
                 self.includeChildren = includeChildren
                 self.isMerge = false
@@ -453,12 +482,12 @@ public enum LeafspanVaultTagMutator {
                 return .delete
             }
             if includeChildren {
-                let prefix = sourceLower + "/"
-                if lower.hasPrefix(prefix) {
+                let candidateSegments = candidate.split(separator: "/", omittingEmptySubsequences: false)
+                if candidateSegments.count > sourceSegmentsLower.count,
+                   candidateSegments.prefix(sourceSegmentsLower.count).map({ $0.lowercased() }) == sourceSegmentsLower {
                     if let target {
-                        let suffixStart = candidate.index(candidate.startIndex, offsetBy: sourceLower.count)
-                        let suffix = String(candidate[suffixStart...])
-                        return .replace(target + suffix)
+                        let suffix = candidateSegments.dropFirst(sourceSegmentsLower.count).joined(separator: "/")
+                        return .replace(target + "/" + suffix)
                     }
                     return .delete
                 }

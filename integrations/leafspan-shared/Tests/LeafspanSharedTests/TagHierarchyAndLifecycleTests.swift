@@ -118,4 +118,61 @@ final class TagHierarchyAndLifecycleTests: XCTestCase {
         let unchangedB = try String(contentsOf: noteB, encoding: .utf8)
         XCTAssertEqual(unchangedB, "Untouched #other\n")
     }
+
+    func testTransformRenameHandlesUnicodeCaseFoldingLengthMismatchSafely() {
+        // Turkish capital dotted I (\u{0130}) lowercases to two scalar code points ("i" + combining dot)
+        // which can diverge in length from the original string depending on normalization.
+        let input = """
+        ---
+        tags: [\u{0130}/SubTopic, \u{0130}/SubTopic/Leaf]
+        ---
+        Explore #\u{0130}/SubTopic and #\u{0130}/SubTopic/Leaf today.
+        """
+
+        let result = LeafspanVaultTagMutator.transform(
+            markdown: input,
+            operation: .rename(from: "\u{0130}", to: "istanbul", includeChildren: true)
+        )
+
+        XCTAssertTrue(result.changed)
+        XCTAssertTrue(result.markdown.contains("tags: [istanbul/SubTopic, istanbul/SubTopic/Leaf]"))
+        XCTAssertTrue(result.markdown.contains("Explore #istanbul/SubTopic and #istanbul/SubTopic/Leaf today."))
+    }
+
+    func testRewriteSelectedTagHandlesExactChildMergeAndDelete() {
+        XCTAssertEqual(
+            LeafspanVaultTagMutator.rewriteSelectedTag(
+                "work/q1/spec",
+                for: .rename(from: "work", to: "projects", includeChildren: true)
+            ),
+            "projects/q1/spec"
+        )
+        XCTAssertEqual(
+            LeafspanVaultTagMutator.rewriteSelectedTag(
+                "work/q1",
+                for: .rename(from: "work", to: "projects", includeChildren: false)
+            ),
+            "work/q1"
+        )
+        XCTAssertEqual(
+            LeafspanVaultTagMutator.rewriteSelectedTag(
+                "Work",
+                for: .merge(from: "work", into: "archive", includeChildren: true)
+            ),
+            "archive"
+        )
+        XCTAssertNil(
+            LeafspanVaultTagMutator.rewriteSelectedTag(
+                "work/q1",
+                for: .delete(tag: "work", includeChildren: true)
+            )
+        )
+        XCTAssertEqual(
+            LeafspanVaultTagMutator.rewriteSelectedTag(
+                "personal",
+                for: .delete(tag: "work", includeChildren: true)
+            ),
+            "personal"
+        )
+    }
 }

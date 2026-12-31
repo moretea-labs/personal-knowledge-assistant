@@ -392,6 +392,12 @@ struct IPadLibraryHubView: View {
                     selectedTag = nil
                     selectedFrontmatterFilter = (selectedFrontmatterFilter == filter) ? nil : filter
                     folderStack = []
+                },
+                onVaultTagMutated: { operation, report, summary in
+                    selectedTag = LeafspanVaultTagMutator.rewriteSelectedTag(selectedTag, for: operation)
+                    if !report.updatedPaths.isEmpty || report.hasWarnings {
+                        showShelfToast(summary)
+                    }
                 }
             )
             .environmentObject(workspace)

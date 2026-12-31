@@ -70,11 +70,15 @@ enum FileTagEditorSessionCoordinator {
         return nil
     }
 
-    static func syncAfterVaultTagMutation(report: LeafspanVaultTagMutationReport, model: NotesModel) async {
+    static func syncAfterVaultTagMutation(
+        report: LeafspanVaultTagMutationReport,
+        model: NotesModel,
+        language: AppLanguage = .current
+    ) async {
         for path in report.updatedPaths {
             await syncAfterTagSave(at: URL(fileURLWithPath: path), model: model)
         }
-        model.message = report.summary(language: LeafspanStudyLanguage.resolve())
+        model.message = report.summary(language: language.studyLanguage)
     }
 
     static func saveRequiredMessage(for language: AppLanguage) -> String {

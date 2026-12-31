@@ -1141,3 +1141,15 @@
 "All Tags & Properties" = "All Tags & Properties";
 "Search tags or properties…" = "Search tags or properties…";
 "No matching tags or properties." = "No matching tags or properties.";
+"Rename Tag…" = "Rename Tag…";
+"Merge Tag Into…" = "Merge Tag Into…";
+"Delete Tag from Vault" = "Delete Tag from Vault";
+"Rename Tag" = "Rename Tag";
+"New tag name" = "New tag name";
+"Merge Tag" = "Merge Tag";
+"Target tag name" = "Target tag name";
+"Delete Tag from Vault?" = "Delete Tag from Vault?";
+"Updating tags…" = "Updating tags…";
+"Rename #%@ across %d note(s) in this workspace." = "Rename #%@ across %d note(s) in this workspace.";
+"Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically." = "Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically.";
+"Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files." = "Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files.";

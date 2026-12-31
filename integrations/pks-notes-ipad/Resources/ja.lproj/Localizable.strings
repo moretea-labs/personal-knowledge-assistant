@@ -1141,3 +1141,15 @@
 "All Tags & Properties" = "すべてのタグとプロパティ";
 "Search tags or properties…" = "タグやプロパティを検索…";
 "No matching tags or properties." = "一致するタグやプロパティはありません。";
+"Rename Tag…" = "タグ名を変更…";
+"Merge Tag Into…" = "タグを統合…";
+"Delete Tag from Vault" = "ワークスペースからタグを削除";
+"Rename Tag" = "タグ名を変更";
+"New tag name" = "新しいタグ名";
+"Merge Tag" = "タグを統合";
+"Target tag name" = "統合先のタグ名";
+"Delete Tag from Vault?" = "ワークスペースからタグを削除しますか？";
+"Updating tags…" = "タグを更新中…";
+"Rename #%@ across %d note(s) in this workspace." = "このワークスペース内の %2$d 件のノートで #%1$@ の名前を変更します。";
+"Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically." = "%2$d 件のノートで #%1$@ を別のタグに統合し、重複を自動整理します。";
+"Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files." = "%2$d 件のノートの YAML フロントマターと本文から #%1$@ を削除します。Markdown ファイルが直接更新されます。";

@@ -1141,3 +1141,15 @@
 "All Tags & Properties" = "全部标签与属性";
 "Search tags or properties…" = "搜索标签或属性…";
 "No matching tags or properties." = "没有匹配的标签或属性。";
+"Rename Tag…" = "重命名标签…";
+"Merge Tag Into…" = "合并标签到…";
+"Delete Tag from Vault" = "从工作区删除标签";
+"Rename Tag" = "重命名标签";
+"New tag name" = "新标签名";
+"Merge Tag" = "合并标签";
+"Target tag name" = "目标标签名";
+"Delete Tag from Vault?" = "从工作区删除标签？";
+"Updating tags…" = "正在更新标签…";
+"Rename #%@ across %d note(s) in this workspace." = "将在当前工作区的 %2$d 篇笔记中重命名 #%1$@。";
+"Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically." = "将在 %2$d 篇笔记中把 #%1$@ 合并到目标标签，并自动去重。";
+"Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files." = "将从 %2$d 篇笔记的 YAML Frontmatter 和正文中移除 #%1$@。此操作会直接更新原 Markdown 文件。";

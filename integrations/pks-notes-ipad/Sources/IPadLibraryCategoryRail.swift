@@ -316,14 +316,24 @@ struct IPadAllTagsSheet: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
 
     let selectedTag: String?
     let selectedFrontmatterFilter: LeafspanFrontmatterFilter?
     let onSelectTag: (String) -> Void
     let onSelectFrontmatter: (LeafspanFrontmatterFilter) -> Void
+    var onVaultTagMutated: ((LeafspanVaultTagOperation, LeafspanVaultTagMutationReport, String) -> Void)? = nil
 
     @State private var searchQuery = ""
     @State private var collapsedIDs: Set<String> = []
+    @State private var isMutatingTag = false
+    @State private var mutationFeedback: String?
+    @State private var mutationFeedbackIsError = false
+    @State private var pendingRenameNode: LeafspanTagTreeNode?
+    @State private var renameTargetText = ""
+    @State private var pendingMergeNode: LeafspanTagTreeNode?
+    @State private var mergeTargetText = ""
+    @State private var pendingDeleteNode: LeafspanTagTreeNode?
 
     private var trimmedQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -357,6 +367,35 @@ struct IPadAllTagsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if isMutatingTag {
+                    Section {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text(String(localized: "Updating tags…"))
+                                .font(.subheadline)
+                                .foregroundStyle(appearance.theme.secondaryInk)
+                        }
+                    }
+                } else if let feedback = mutationFeedback {
+                    Section {
+                        HStack(spacing: 8) {
+                            Image(systemName: mutationFeedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(mutationFeedbackIsError ? Color.orange : appearance.theme.accent)
+                            Text(feedback)
+                                .font(.subheadline)
+                                .foregroundStyle(appearance.theme.ink)
+                            Spacer(minLength: 4)
+                            Button {
+                                mutationFeedback = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
                 if !filteredProperties.isEmpty {
                     Section(String(localized: "Properties")) {
                         ForEach(filteredProperties) { prop in
@@ -467,6 +506,49 @@ struct IPadAllTagsSheet: View {
                                 .buttonStyle(.plain)
                             }
                             .padding(.leading, CGFloat(min(node.depth, 5)) * 16)
+                            .contextMenu {
+                                Button {
+                                    renameTargetText = node.fullPath
+                                    pendingRenameNode = node
+                                } label: {
+                                    Label(String(localized: "Rename Tag…"), systemImage: "pencil")
+                                }
+                                .disabled(isMutatingTag || workspace.root == nil)
+
+                                Button {
+                                    mergeTargetText = ""
+                                    pendingMergeNode = node
+                                } label: {
+                                    Label(String(localized: "Merge Tag Into…"), systemImage: "arrow.triangle.merge")
+                                }
+                                .disabled(isMutatingTag || workspace.root == nil)
+
+                                Divider()
+
+                                Button(role: .destructive) {
+                                    pendingDeleteNode = node
+                                } label: {
+                                    Label(String(localized: "Delete Tag from Vault"), systemImage: "trash")
+                                }
+                                .disabled(isMutatingTag || workspace.root == nil)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    pendingDeleteNode = node
+                                } label: {
+                                    Label(String(localized: "Delete"), systemImage: "trash")
+                                }
+                                .disabled(isMutatingTag || workspace.root == nil)
+
+                                Button {
+                                    renameTargetText = node.fullPath
+                                    pendingRenameNode = node
+                                } label: {
+                                    Label(String(localized: "Rename"), systemImage: "pencil")
+                                }
+                                .tint(appearance.theme.accent)
+                                .disabled(isMutatingTag || workspace.root == nil)
+                            }
                         }
                     }
                 }
@@ -487,6 +569,132 @@ struct IPadAllTagsSheet: View {
                     }
                 }
             }
+            .alert(
+                String(localized: "Rename Tag"),
+                isPresented: Binding(
+                    get: { pendingRenameNode != nil },
+                    set: { if !$0 { pendingRenameNode = nil } }
+                )
+            ) {
+                TextField(String(localized: "New tag name"), text: $renameTargetText)
+                Button(String(localized: "Cancel"), role: .cancel) {
+                    pendingRenameNode = nil
+                }
+                Button(String(localized: "Rename")) {
+                    if let node = pendingRenameNode {
+                        let target = renameTargetText
+                        pendingRenameNode = nil
+                        runVaultTagMutation(
+                            .rename(from: node.fullPath, to: target, includeChildren: !node.children.isEmpty),
+                            sourceTag: node.fullPath
+                        )
+                    }
+                }
+                .disabled(renameTargetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: {
+                if let node = pendingRenameNode {
+                    Text(String(
+                        format: String(localized: "Rename #%@ across %d note(s) in this workspace."),
+                        node.fullPath,
+                        node.documentCount
+                    ))
+                }
+            }
+            .alert(
+                String(localized: "Merge Tag"),
+                isPresented: Binding(
+                    get: { pendingMergeNode != nil },
+                    set: { if !$0 { pendingMergeNode = nil } }
+                )
+            ) {
+                TextField(String(localized: "Target tag name"), text: $mergeTargetText)
+                Button(String(localized: "Cancel"), role: .cancel) {
+                    pendingMergeNode = nil
+                }
+                Button(String(localized: "Merge")) {
+                    if let node = pendingMergeNode {
+                        let target = mergeTargetText
+                        pendingMergeNode = nil
+                        runVaultTagMutation(
+                            .merge(from: node.fullPath, into: target, includeChildren: !node.children.isEmpty),
+                            sourceTag: node.fullPath
+                        )
+                    }
+                }
+                .disabled(mergeTargetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: {
+                if let node = pendingMergeNode {
+                    Text(String(
+                        format: String(localized: "Merge #%@ into another tag across %d note(s). Duplicate tags are cleaned automatically."),
+                        node.fullPath,
+                        node.documentCount
+                    ))
+                }
+            }
+            .alert(
+                String(localized: "Delete Tag from Vault?"),
+                isPresented: Binding(
+                    get: { pendingDeleteNode != nil },
+                    set: { if !$0 { pendingDeleteNode = nil } }
+                )
+            ) {
+                Button(String(localized: "Cancel"), role: .cancel) {
+                    pendingDeleteNode = nil
+                }
+                Button(String(localized: "Delete"), role: .destructive) {
+                    if let node = pendingDeleteNode {
+                        pendingDeleteNode = nil
+                        runVaultTagMutation(
+                            .delete(tag: node.fullPath, includeChildren: !node.children.isEmpty),
+                            sourceTag: node.fullPath
+                        )
+                    }
+                }
+            } message: {
+                if let node = pendingDeleteNode {
+                    Text(String(
+                        format: String(localized: "Remove #%@ from YAML frontmatter and inline text in %d note(s). This writes directly to your Markdown files."),
+                        node.fullPath,
+                        node.documentCount
+                    ))
+                }
+            }
+        }
+    }
+
+    private func runVaultTagMutation(
+        _ operation: LeafspanVaultTagOperation,
+        sourceTag: String
+    ) {
+        guard let capturedRoot = workspace.root, !isMutatingTag else { return }
+        isMutatingTag = true
+        mutationFeedback = nil
+        mutationFeedbackIsError = false
+        let candidatePaths = workspace.tagIndex.paths(matchingTag: sourceTag, includeChildren: true).sorted()
+        let studyLanguage = LeafspanStudyLanguage.resolve(locale: locale)
+
+        Task {
+            let report = await Task.detached(priority: .userInitiated) {
+                LeafspanVaultTagMutator.apply(operation, in: capturedRoot, candidatePaths: candidatePaths)
+            }.value
+
+            guard !Task.isCancelled,
+                  LeafspanWorkspacePathUtilities.isSamePath(workspace.root, capturedRoot) else {
+                isMutatingTag = false
+                return
+            }
+
+            for path in report.updatedPaths {
+                IPadMarkdownMemoryCache.shared.invalidate(url: URL(fileURLWithPath: path))
+            }
+
+            let summary = report.summary(language: studyLanguage)
+            mutationFeedback = summary
+            mutationFeedbackIsError = report.hasWarnings
+            isMutatingTag = false
+
+            workspace.refresh()
+            onVaultTagMutated?(operation, report, summary)
         }
     }
 }

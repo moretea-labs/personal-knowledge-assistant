@@ -352,16 +352,23 @@ struct SidebarTagsBrowserView: View {
         replacementTag: String?
     ) {
         guard let root, !isMutatingTag else { return }
+        let capturedRoot = root
         isMutatingTag = true
         mutationFeedback = nil
         mutationFeedbackIsError = false
         let candidatePaths = index.paths(matchingTag: sourceTag, includeChildren: true).sorted()
         let candidateURLs = candidatePaths.map { URL(fileURLWithPath: $0).standardizedFileURL }
-        let studyLanguage = LeafspanStudyLanguage.resolve()
+        let studyLanguage = language.studyLanguage
 
         Task {
             if let prepare = onPrepareVaultTagMutation,
                let prepareError = await prepare(candidateURLs) {
+                let liveRoot = currentWorkspaceRoot?() ?? root
+                guard !Task.isCancelled,
+                      SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: capturedRoot, currentRoot: liveRoot) else {
+                    isMutatingTag = false
+                    return
+                }
                 mutationFeedback = prepareError
                 mutationFeedbackIsError = true
                 isMutatingTag = false
@@ -369,12 +376,17 @@ struct SidebarTagsBrowserView: View {
             }
 
             let report = await Task.detached(priority: .userInitiated) {
-                LeafspanVaultTagMutator.apply(operation, in: root, candidatePaths: candidatePaths)
+                LeafspanVaultTagMutator.apply(operation, in: capturedRoot, candidatePaths: candidatePaths)
             }.value
 
-            if let selected = selectedTag, selected.lowercased() == sourceTag.lowercased() {
-                selectedTag = replacementTag.flatMap { LeafspanTagAndFrontmatterParser.normalizeTag($0) }
+            let liveRoot = currentWorkspaceRoot?() ?? root
+            guard !Task.isCancelled,
+                  SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: capturedRoot, currentRoot: liveRoot) else {
+                isMutatingTag = false
+                return
             }
+
+            selectedTag = LeafspanVaultTagMutator.rewriteSelectedTag(selectedTag, for: operation)
             mutationFeedback = report.summary(language: studyLanguage)
             mutationFeedbackIsError = report.hasWarnings
             isMutatingTag = false

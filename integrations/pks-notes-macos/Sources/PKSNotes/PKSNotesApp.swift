@@ -5832,7 +5832,7 @@ struct NotesWindow: View {
                             onOpenFile: { searchFieldFocused = false; openFromSidebar($0) }, currentWorkspaceRoot: { model.root },
                             onPrefetchFile: { model.prefetchFile($0) },
                             onPrepareVaultTagMutation: { await FileTagEditorSessionCoordinator.prepareForVaultTagMutation(urls: $0, model: model, language: language) },
-                            onVaultTagMutated: { await FileTagEditorSessionCoordinator.syncAfterVaultTagMutation(report: $0, model: model) }
+                            onVaultTagMutated: { await FileTagEditorSessionCoordinator.syncAfterVaultTagMutation(report: $0, model: model, language: language) }
                         )
                     case .notes:
                         LazyVStack(alignment: .leading, spacing: 2) {
