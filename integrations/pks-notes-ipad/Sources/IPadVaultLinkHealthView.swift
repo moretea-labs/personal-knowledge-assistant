@@ -82,6 +82,7 @@ struct IPadVaultLinkHealthView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .adaptivePopoverFrame(width: 380, height: 480)
         .navigationTitle(String(localized: "Vault Link Health"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -275,6 +276,7 @@ struct IPadVaultLinkHealthView: View {
                     Button {
                         relinkTarget = item
                         relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
+                        feedbackMessage = nil
                     } label: {
                         Text(String(localized: "Relink"))
                             .font(.caption2.weight(.semibold))
