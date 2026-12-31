@@ -1228,7 +1228,7 @@ struct NotesWindow: View {
             PDFMindMapProjectionOptionsSheet(
                 language: language,
                 pdfTitle: targetPDF?.deletingPathExtension().lastPathComponent ?? "",
-                activeStudyNoteTitle: activeNote?.lastPathComponent,
+                activeStudyNoteTitle: activeNote?.deletingPathExtension().lastPathComponent,
                 onProject: { options in
                     showingPDFMindMapProjection = false
                     projectCurrentPDFToMindMap(for: targetPDF, options: options)

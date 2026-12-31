@@ -591,7 +591,7 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                 let markdownNote = IPadPDFMindMapSyncCoordinator.eligibleMarkdownStudyNoteURL(from: studyNoteURL)
                 IPadPDFMindMapProjectionSheet(
                     pdfTitle: pdfURL.deletingPathExtension().lastPathComponent,
-                    activeStudyNoteTitle: markdownNote?.lastPathComponent,
+                    activeStudyNoteTitle: markdownNote?.deletingPathExtension().lastPathComponent,
                     onCreate: { options in
                         isPresented = false
                         guard !isPDFProtectionActive else { return }
