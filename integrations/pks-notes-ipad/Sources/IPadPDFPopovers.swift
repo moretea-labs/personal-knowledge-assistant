@@ -544,6 +544,7 @@ struct IPadPDFModalsModifier: ViewModifier {
     let theme: IPadActiveTheme
     let onSaveNoteDraft: (IPadPDFNoteDraft) -> Void
     @Binding var pdfSaveErrorMessage: String?
+    var onRetryPDFSave: () -> Void
     @Binding var studyNoteError: String?
     @Binding var pendingDigestConflict: IPadPendingDigestConflict?
     let onWriteDigestToURL: (URL, String) -> Void
@@ -587,16 +588,17 @@ struct IPadPDFModalsModifier: ViewModifier {
                     }
                 )
             }
-            .alert(
-                String(localized: "Unable to Save Document"),
-                isPresented: Binding(
-                    get: { pdfSaveErrorMessage != nil },
-                    set: { if !$0 { pdfSaveErrorMessage = nil } }
-                )
-            ) {
-                Button(String(localized: "OK"), role: .cancel) { pdfSaveErrorMessage = nil }
-            } message: {
-                Text(pdfSaveErrorMessage ?? "")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let errorMessage = pdfSaveErrorMessage {
+                    IPadSaveErrorBanner(
+                        message: errorMessage,
+                        theme: theme,
+                        onRetry: onRetryPDFSave,
+                        onDismiss: { pdfSaveErrorMessage = nil }
+                    )
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
             .alert(
                 String(localized: "Unable to Create Study Note"),

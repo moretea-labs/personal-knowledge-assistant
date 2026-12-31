@@ -40,6 +40,7 @@ struct MarkdownFilePreview: View {
     @State private var loadErrorDetail: String?
     @State private var reloadToken = 0
     @State private var saveFailed = false
+    @State private var saveErrorMessage: String?
     @State private var conflictCopyURL: URL?
     @State private var presentedConflictItem: LeafspanCloudConflictItem?
     @State private var loadedURL: URL?
@@ -241,6 +242,21 @@ struct MarkdownFilePreview: View {
             applyPendingMarkdownAnchorIfNeeded()
         }
         .safeAreaInset(edge: .top, spacing: 0) {
+            if saveFailed {
+                IPadSaveErrorBanner(
+                    message: saveErrorMessage ?? "",
+                    theme: appearance.theme,
+                    onRetry: { save() },
+                    onDismiss: {
+                        saveFailed = false
+                        saveErrorMessage = nil
+                    }
+                )
+                .padding(.top, 6)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
             if presentation == .studyNote {
                 IPadMarkdownStudyNoteHeaderBar(
                     url: url,
@@ -345,12 +361,6 @@ struct MarkdownFilePreview: View {
                 }
             )
         )
-        .alert(
-            String(localized: "Unable to Save Document"),
-            isPresented: $saveFailed
-        ) {
-            Button(String(localized: "OK"), role: .cancel) {}
-        }
         .alert(
             String(localized: "External Change Detected"),
             isPresented: Binding(
@@ -823,9 +833,11 @@ struct MarkdownFilePreview: View {
                     workspace.refresh()
                 }
                 saveFailed = false
+                saveErrorMessage = nil
                 AppReviewPromptPolicy.shared.recordPositiveMilestone()
-            case .failure:
+            case .failure(let error):
                 saveFailed = true
+                saveErrorMessage = error.localizedDescription
             }
         }
     }

@@ -328,6 +328,7 @@ struct PDFFilePreview: View {
                     }
                 },
                 pdfSaveErrorMessage: $annotations.saveErrorMessage,
+                onRetryPDFSave: { if let doc = document { savePDFAnnotations(doc) } },
                 studyNoteError: $studyNoteError,
                 pendingDigestConflict: $pendingDigestConflict,
                 onWriteDigestToURL: writeDigestMarkdown

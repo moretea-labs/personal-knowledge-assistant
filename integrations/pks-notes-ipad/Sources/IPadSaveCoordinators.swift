@@ -450,6 +450,8 @@ final class IPadMarkdownSaveCoordinator {
            effectiveSnapshot.diskModifiedAt == ownRecord.expectedPriorModifiedAt {
             effectiveSnapshot.advanceDiskModifiedAt(ownRecord.writtenModifiedAt)
         }
+        let bgToken = IPadBackgroundTaskGuard.begin(named: "com.moretea.pks.notes.save.markdown")
+        defer { bgToken.end() }
         let worker = Task.detached(priority: .utility) {
             try Task.checkCancellation()
             return try LeafspanMarkdownFileIO.save(effectiveSnapshot, to: targetURL)
@@ -461,7 +463,24 @@ final class IPadMarkdownSaveCoordinator {
             }
         }
         do {
-            let saved = try await worker.value
+            var isInitialAttempt = true
+            let saved = try await IPadTransientSaveRetryPolicy.default.execute(
+                shouldContinue: { [weak self] in
+                    guard let self else { return false }
+                    return self.generationByPath[pathKey, default: 0] == enqueuedGeneration
+                }
+            ) {
+                if isInitialAttempt {
+                    isInitialAttempt = false
+                    return try await worker.value
+                }
+                let retryWorker = Task.detached(priority: .utility) {
+                    try Task.checkCancellation()
+                    return try LeafspanMarkdownFileIO.save(effectiveSnapshot, to: targetURL)
+                }
+                self.activeWorkerByPath[pathKey] = (entryID, retryWorker)
+                return try await retryWorker.value
+            }
             guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
             if saved.lastConflictCopyURL == nil {
                 lastOwnWriteByPath[pathKey] = OwnWriteRecord(
@@ -742,14 +761,26 @@ final class IPadInkPackageSaveCoordinator {
         write: @escaping @MainActor (URL) async throws -> Void,
         onError: (@MainActor (Error) -> Void)?
     ) async {
+        let bgToken = IPadBackgroundTaskGuard.begin(named: "com.moretea.pks.notes.save.inkPackage")
+        defer { bgToken.end() }
         let resolvedAtStart = relocatedURLByPath[pathKey] ?? targetURL
         inFlightByPath[pathKey]?.isExecuting = true
+        let writeWithRetry: @MainActor (URL) async throws -> Void = { [weak self] destination in
+            try await IPadTransientSaveRetryPolicy.default.execute(
+                shouldContinue: {
+                    guard let self else { return false }
+                    return self.generationByPath[pathKey, default: 0] == enqueuedGeneration
+                }
+            ) {
+                try await write(destination)
+            }
+        }
         do {
-            try await write(resolvedAtStart)
+            try await writeWithRetry(resolvedAtStart)
             guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
             if let relocatedAfter = relocatedURLByPath[pathKey],
                relocatedAfter.standardizedFileURL != resolvedAtStart.standardizedFileURL {
-                try await write(relocatedAfter)
+                try await writeWithRetry(relocatedAfter)
                 guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
                 IPadShelfThumbnailCache.shared.invalidate(url: relocatedAfter)
                 LeafspanWorkspaceSearchCache.shared.invalidateSubtree(path: relocatedAfter.path)
@@ -759,16 +790,20 @@ final class IPadInkPackageSaveCoordinator {
                 LeafspanWorkspaceSearchCache.shared.invalidateSubtree(path: resolvedAtStart.path)
                 NotificationCenter.default.post(name: .leafspanInkPackageDidSave, object: resolvedAtStart.standardizedFileURL)
             }
+        } catch is CancellationError {
+            return
         } catch {
             guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
             if let relocatedAfter = relocatedURLByPath[pathKey],
                relocatedAfter.standardizedFileURL != resolvedAtStart.standardizedFileURL {
                 do {
-                    try await write(relocatedAfter)
+                    try await writeWithRetry(relocatedAfter)
                     guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
                     IPadShelfThumbnailCache.shared.invalidate(url: relocatedAfter)
                     LeafspanWorkspaceSearchCache.shared.invalidateSubtree(path: relocatedAfter.path)
                     NotificationCenter.default.post(name: .leafspanInkPackageDidSave, object: relocatedAfter.standardizedFileURL)
+                } catch is CancellationError {
+                    return
                 } catch {
                     onError?(error)
                 }

@@ -7,20 +7,25 @@ actor IPadPDFWriteCoordinator {
     static let shared = IPadPDFWriteCoordinator()
 
     func write(_ doc: PDFDocument, to targetURL: URL) -> Bool {
-        guard !doc.isLocked else { return false }
-        return writeTempFile(to: targetURL) { tempURL in
-            doc.write(to: tempURL)
-        }
+        (try? writeThrowing(doc, to: targetURL)) != nil
     }
 
     func writeData(_ data: Data, to targetURL: URL) -> Bool {
-        writeTempFile(to: targetURL) { tempURL in
-            do {
-                try data.write(to: tempURL, options: .atomic)
-                return true
-            } catch {
-                return false
+        (try? writeDataThrowing(data, to: targetURL)) != nil
+    }
+
+    func writeThrowing(_ doc: PDFDocument, to targetURL: URL) throws {
+        guard !doc.isLocked else { throw CocoaError(.fileWriteNoPermission) }
+        try writeTempFileThrowing(to: targetURL) { tempURL in
+            guard doc.write(to: tempURL) else {
+                throw CocoaError(.fileWriteUnknown)
             }
+        }
+    }
+
+    func writeDataThrowing(_ data: Data, to targetURL: URL) throws {
+        try writeTempFileThrowing(to: targetURL) { tempURL in
+            try data.write(to: tempURL, options: .atomic)
         }
     }
 
@@ -28,23 +33,21 @@ actor IPadPDFWriteCoordinator {
         try operation()
     }
 
-    private func writeTempFile(to targetURL: URL, populate: (URL) -> Bool) -> Bool {
+    private func writeTempFileThrowing(to targetURL: URL, populate: (URL) throws -> Void) throws {
         let fm = FileManager.default
         let normalizedTarget = targetURL.standardizedFileURL
         guard !LeafspanPathSecurity.isSymbolicLink(at: normalizedTarget, fileManager: fm) else {
-            return false
+            throw LeafspanPathSecurityError.symlinkDenied
         }
         if !fm.fileExists(atPath: normalizedTarget.path),
            LeafspanCloudFileInspector.hasEvictedPlaceholder(at: normalizedTarget, fileManager: fm) {
-            return false
+            throw LeafspanFrontmatterTagError.evictedPlaceholder
         }
         let dir = normalizedTarget.deletingLastPathComponent()
         let tempURL = dir.appendingPathComponent(".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp")
         defer { try? fm.removeItem(at: tempURL) }
 
-        guard populate(tempURL) else {
-            return false
-        }
+        try populate(tempURL)
 
         let scoped = targetURL.startAccessingSecurityScopedResource()
         defer {
@@ -54,6 +57,7 @@ actor IPadPDFWriteCoordinator {
         }
 
         var coordinationError: NSError?
+        var replaceError: Error?
         var replaced = false
         let coordinator = NSFileCoordinator(filePresenter: nil)
         coordinator.coordinate(
@@ -63,31 +67,41 @@ actor IPadPDFWriteCoordinator {
         ) { coordinatedURL in
             do {
                 guard !LeafspanPathSecurity.isSymbolicLink(at: coordinatedURL, fileManager: fm) else {
+                    replaceError = LeafspanPathSecurityError.symlinkDenied
                     replaced = false
                     return
                 }
                 if !fm.fileExists(atPath: coordinatedURL.path),
                    LeafspanCloudFileInspector.hasEvictedPlaceholder(at: coordinatedURL, fileManager: fm) {
+                    replaceError = LeafspanFrontmatterTagError.evictedPlaceholder
                     replaced = false
                     return
                 }
                 _ = try fm.replaceItemAt(coordinatedURL, withItemAt: tempURL)
                 replaced = true
             } catch {
+                replaceError = error
                 replaced = false
             }
         }
         if replaced && coordinationError == nil {
-            return true
+            return
+        }
+        if let securityError = replaceError as? LeafspanPathSecurityError {
+            throw securityError
+        }
+        if let tagError = replaceError as? LeafspanFrontmatterTagError, tagError == .evictedPlaceholder {
+            throw tagError
         }
         guard !LeafspanPathSecurity.isSymbolicLink(at: normalizedTarget, fileManager: fm),
               fm.fileExists(atPath: normalizedTarget.path) else {
-            return false
+            throw coordinationError ?? replaceError ?? CocoaError(.fileWriteUnknown)
         }
-        if (try? fm.replaceItemAt(normalizedTarget, withItemAt: tempURL)) != nil {
-            return true
+        do {
+            _ = try fm.replaceItemAt(normalizedTarget, withItemAt: tempURL)
+        } catch {
+            throw error
         }
-        return false
     }
 }
 
@@ -677,16 +691,22 @@ extension IPadPDFDocumentHelpers {
 
     static func persistPDFDocument(_ doc: PDFDocument, to targetURL: URL) async -> Bool {
         guard !doc.isLocked else { return false }
-        let ok: Bool
-        if let cleanData = await cleanDataRepresentation(of: doc) {
-            ok = await IPadPDFWriteCoordinator.shared.writeData(cleanData, to: targetURL)
-        } else {
-            ok = await IPadPDFWriteCoordinator.shared.write(doc, to: targetURL)
-        }
-        if ok {
+        let bgToken = await IPadBackgroundTaskGuard.begin(named: "com.moretea.pks.notes.save.pdf")
+        defer { bgToken.end() }
+        let cleanData = await cleanDataRepresentation(of: doc)
+        do {
+            try await IPadTransientSaveRetryPolicy.default.execute {
+                if let cleanData {
+                    try await IPadPDFWriteCoordinator.shared.writeDataThrowing(cleanData, to: targetURL)
+                } else {
+                    try await IPadPDFWriteCoordinator.shared.writeThrowing(doc, to: targetURL)
+                }
+            }
             IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
             IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            return true
+        } catch {
+            return false
         }
-        return ok
     }
 }

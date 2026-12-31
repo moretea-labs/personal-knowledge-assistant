@@ -1,0 +1,159 @@
+import Foundation
+import LeafspanShared
+import UIKit
+import XCTest
+@testable import LeafspanIPad
+
+final class LeafspanIPadSaveResilienceTests: XCTestCase {
+    @MainActor
+    func testBackgroundTaskTokenEndsExactlyOnceOnExpirationAndManualEnd() {
+        var endedIDs: [UIBackgroundTaskIdentifier] = []
+        var expirationFired = false
+        var storedExpiration: (@Sendable () -> Void)?
+
+        let provider = IPadBackgroundTaskGuard.Provider(
+            begin: { _, handler in
+                storedExpiration = handler
+                return UIBackgroundTaskIdentifier(rawValue: 42)
+            },
+            end: { id in
+                endedIDs.append(id)
+            }
+        )
+
+        let token = IPadBackgroundTaskGuard.begin(
+            named: "test.save",
+            provider: provider,
+            onExpire: { expirationFired = true }
+        )
+
+        storedExpiration?()
+        token.end()
+        token.end()
+
+        XCTAssertTrue(expirationFired)
+        XCTAssertEqual(endedIDs, [UIBackgroundTaskIdentifier(rawValue: 42)])
+    }
+
+    func testTransientErrorClassificationDistinguishesRetryableAndPermanentErrors() {
+        XCTAssertTrue(IPadTransientSaveRetryPolicy.isTransient(NSError(domain: NSPOSIXErrorDomain, code: Int(EBUSY))))
+        XCTAssertTrue(IPadTransientSaveRetryPolicy.isTransient(NSError(domain: NSPOSIXErrorDomain, code: Int(EAGAIN))))
+        XCTAssertTrue(IPadTransientSaveRetryPolicy.isTransient(NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT))))
+        XCTAssertTrue(IPadTransientSaveRetryPolicy.isTransient(CocoaError(.fileLocking)))
+        XCTAssertTrue(IPadTransientSaveRetryPolicy.isTransient(CocoaError(.xpcConnectionInterrupted)))
+        XCTAssertTrue(IPadTransientSaveRetryPolicy.isTransient(URLError(.timedOut)))
+
+        let wrapped = NSError(
+            domain: "TestDomain",
+            code: 1,
+            userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EBUSY))]
+        )
+        XCTAssertTrue(IPadTransientSaveRetryPolicy.isTransient(wrapped))
+
+        XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(CancellationError()))
+        XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(LeafspanPathSecurityError.symlinkDenied))
+        XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(LeafspanFrontmatterTagError.evictedPlaceholder))
+        XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(CocoaError(.fileWriteNoPermission)))
+        XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(CocoaError(.fileWriteOutOfSpace)))
+        XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(CocoaError(.ubiquitousFileNotUploadedDueToQuota)))
+    }
+
+    func testRetryPolicyDelayProgressionAndCap() {
+        let policy = IPadTransientSaveRetryPolicy(
+            maxAttempts: 4,
+            baseDelayNanoseconds: 150_000_000,
+            maxDelayNanoseconds: 1_000_000_000
+        )
+        XCTAssertEqual(policy.delayNanoseconds(forFailedAttempt: 1), 150_000_000)
+        XCTAssertEqual(policy.delayNanoseconds(forFailedAttempt: 2), 450_000_000)
+        XCTAssertEqual(policy.delayNanoseconds(forFailedAttempt: 3), 1_000_000_000)
+    }
+
+    func testRetryPolicyRecoversAfterTransientFailures() async throws {
+        let policy = IPadTransientSaveRetryPolicy(
+            maxAttempts: 3,
+            baseDelayNanoseconds: 100,
+            maxDelayNanoseconds: 500
+        )
+        var attempts = 0
+        var recordedDelays: [UInt64] = []
+
+        let value = try await policy.execute(
+            sleep: { delay in recordedDelays.append(delay) }
+        ) {
+            attempts += 1
+            if attempts < 3 {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(EBUSY))
+            }
+            return "saved"
+        }
+
+        XCTAssertEqual(value, "saved")
+        XCTAssertEqual(attempts, 3)
+        XCTAssertEqual(recordedDelays, [100, 300])
+    }
+
+    func testRetryPolicyFailsFastOnPermanentError() async {
+        let policy = IPadTransientSaveRetryPolicy(
+            maxAttempts: 3,
+            baseDelayNanoseconds: 100,
+            maxDelayNanoseconds: 500
+        )
+        var attempts = 0
+
+        do {
+            _ = try await policy.execute(sleep: { _ in }) {
+                attempts += 1
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            XCTFail("Expected permanent error to be thrown")
+        } catch {
+            XCTAssertEqual(attempts, 1)
+        }
+    }
+
+    func testRetryPolicyStopsWhenShouldContinueBecomesFalse() async {
+        let policy = IPadTransientSaveRetryPolicy(
+            maxAttempts: 3,
+            baseDelayNanoseconds: 100,
+            maxDelayNanoseconds: 500
+        )
+        var attempts = 0
+        var allowed = true
+
+        do {
+            _ = try await policy.execute(
+                shouldContinue: { allowed },
+                sleep: { _ in }
+            ) {
+                attempts += 1
+                allowed = false
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(EAGAIN))
+            }
+            XCTFail("Expected cancellation when shouldContinue turns false")
+        } catch is CancellationError {
+            XCTAssertEqual(attempts, 1)
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+    }
+
+    func testPDFWriteCoordinatorRejectsSymlinkTarget() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-resilience-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let target = tempDir.appendingPathComponent("real.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: target)
+        let symlink = tempDir.appendingPathComponent("link.pdf")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: target)
+
+        do {
+            try await IPadPDFWriteCoordinator.shared.writeDataThrowing(Data("%PDF-1.4\nupdated".utf8), to: symlink)
+            XCTFail("Expected symlinkDenied error")
+        } catch let error as LeafspanPathSecurityError {
+            XCTAssertEqual(error, .symlinkDenied)
+        }
+    }
+}
