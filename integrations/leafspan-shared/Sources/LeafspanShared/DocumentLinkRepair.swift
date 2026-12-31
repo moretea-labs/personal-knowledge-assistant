@@ -192,6 +192,15 @@ public enum LeafspanDocumentLinkRepair: Sendable {
         }
     }
 
+    /// Returns whether `sourceRelativePath` is a Markdown file whose links can be
+    /// rewritten in place (`.md` / `.markdown`). Non-Markdown sources such as
+    /// `.leafnote` canvas/OCR references can still create missing target notes,
+    /// but cannot be rewritten as Markdown text.
+    public static func supportsInPlaceLinkRewrite(sourceRelativePath: String) -> Bool {
+        let ext = (sourceRelativePath as NSString).pathExtension.lowercased()
+        return ext == "md" || ext == "markdown"
+    }
+
     /// Extracts the default search query stem for relinking a broken link target.
     public static func suggestedRelinkQuery(for link: LeafspanIndexedLink) -> String {
         URL(fileURLWithPath: link.targetPathComponent)
@@ -461,6 +470,33 @@ public enum LeafspanDocumentLinkRepair: Sendable {
         path.replacingOccurrences(of: " ", with: "%20")
     }
 
+    private static func normalizeLinkPathPreservingPrefixes(_ path: String) -> String {
+        var cleaned = path
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\", with: "/")
+        guard !cleaned.isEmpty else { return "" }
+        let isRootRelative = cleaned.hasPrefix("/")
+        while cleaned.hasPrefix("/") { cleaned.removeFirst() }
+        var components: [String] = []
+        for part in cleaned.split(separator: "/") {
+            if part == "." { continue }
+            if part == ".." {
+                if !isRootRelative && (components.isEmpty || components.last == "..") {
+                    components.append("..")
+                } else if !components.isEmpty {
+                    components.removeLast()
+                }
+            } else {
+                components.append(String(part))
+            }
+        }
+        let joined = components.joined(separator: "/")
+        if isRootRelative {
+            return joined.isEmpty ? "/" : "/" + joined
+        }
+        return joined
+    }
+
     private static func normalizedMatchKeys(for rawTarget: String) -> Set<String> {
         let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
@@ -472,12 +508,13 @@ public enum LeafspanDocumentLinkRepair: Sendable {
         }
         guard !pathPart.isEmpty else { return [] }
 
+        let decoded = pathPart.removingPercentEncoding ?? pathPart
         var keys: Set<String> = []
         let variants = [
             pathPart,
-            pathPart.removingPercentEncoding ?? pathPart,
-            LeafspanWorkspaceIndex.normalizeRelativePath(pathPart),
-            LeafspanWorkspaceIndex.normalizeRelativePath(pathPart.removingPercentEncoding ?? pathPart),
+            decoded,
+            normalizeLinkPathPreservingPrefixes(pathPart),
+            normalizeLinkPathPreservingPrefixes(decoded),
         ]
         for variant in variants where !variant.isEmpty {
             let lowered = variant.lowercased()
@@ -491,7 +528,7 @@ public enum LeafspanDocumentLinkRepair: Sendable {
         let trimmed = candidatePath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let decoded = trimmed.removingPercentEncoding ?? trimmed
-        let normalized = LeafspanWorkspaceIndex.normalizeRelativePath(decoded).lowercased()
+        let normalized = normalizeLinkPathPreservingPrefixes(decoded).lowercased()
         let rawLower = trimmed.lowercased()
         return matchKeys.contains(rawLower)
             || matchKeys.contains(stripMarkdownExtension(rawLower))

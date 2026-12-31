@@ -172,6 +172,9 @@ struct MacLocalGraphLinkIssuesSection: View {
                 workspaceRoot: $0
             )
         } ?? false
+        let canRelink = LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(
+            sourceRelativePath: item.sourceRelativePath
+        )
         return HStack(spacing: 6) {
             Text(item.link.rawTarget)
                 .font(.system(size: 10, design: .monospaced))
@@ -179,30 +182,32 @@ struct MacLocalGraphLinkIssuesSection: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
-            Button {
-                if relinkBrokenItem?.id == item.id {
-                    relinkBrokenItem = nil
-                } else {
-                    relinkBrokenItem = item
-                    relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
+            if canRelink {
+                Button {
+                    if relinkBrokenItem?.id == item.id {
+                        relinkBrokenItem = nil
+                    } else {
+                        relinkBrokenItem = item
+                        relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
+                    }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(relinkBrokenItem?.id == item.id ? theme.brandAccent : .secondary)
                 }
-            } label: {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(relinkBrokenItem?.id == item.id ? theme.brandAccent : .secondary)
+                .buttonStyle(.plain)
+                .help(language.localized(
+                    en: "Relink \"\(item.link.rawTarget)\" to existing note",
+                    zh: "将「\(item.link.rawTarget)」重新链接到既有笔记",
+                    ja: "「\(item.link.rawTarget)」を既存ノートへ再リンク"
+                ))
+                .accessibilityLabel(language.localized(
+                    en: "Relink \"\(item.link.rawTarget)\" to existing note",
+                    zh: "将「\(item.link.rawTarget)」重新链接到既有笔记",
+                    ja: "「\(item.link.rawTarget)」を既存ノートへ再リンク"
+                ))
+                .accessibilityIdentifier("pks-inspector-graph-relink-\(item.link.rawTarget)")
             }
-            .buttonStyle(.plain)
-            .help(language.localized(
-                en: "Relink \"\(item.link.rawTarget)\" to existing note",
-                zh: "将「\(item.link.rawTarget)」重新链接到既有笔记",
-                ja: "「\(item.link.rawTarget)」を既存ノートへ再リンク"
-            ))
-            .accessibilityLabel(language.localized(
-                en: "Relink \"\(item.link.rawTarget)\" to existing note",
-                zh: "将「\(item.link.rawTarget)」重新链接到既有笔记",
-                ja: "「\(item.link.rawTarget)」を既存ノートへ再リンク"
-            ))
-            .accessibilityIdentifier("pks-inspector-graph-relink-\(item.link.rawTarget)")
 
             if canCreate {
                 Button {
@@ -378,28 +383,30 @@ struct MacLocalGraphLinkIssuesSection: View {
             .help(language.localized(en: "Open \"\(candidate)\"", zh: "打开「\(candidate)」", ja: "「\(candidate)」を開く"))
             .accessibilityLabel(language.localized(en: "Open \"\(candidate)\"", zh: "打开「\(candidate)」", ja: "「\(candidate)」を開く"))
             Spacer(minLength: 4)
-            Button {
-                guard !isRepairing else { return }
-                isRepairing = true
-                Task { @MainActor in
-                    defer { isRepairing = false }
-                    if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
-                        onError(error)
+            if LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: item.sourceRelativePath) {
+                Button {
+                    guard !isRepairing else { return }
+                    isRepairing = true
+                    Task { @MainActor in
+                        defer { isRepairing = false }
+                        if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
+                            onError(error)
+                        }
                     }
+                } label: {
+                    Text(language.localized(en: "Use", zh: "采用", ja: "使用"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(theme.brandAccent)
                 }
-            } label: {
-                Text(language.localized(en: "Use", zh: "采用", ja: "使用"))
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(theme.brandAccent)
+                .disabled(isRepairing)
+                .buttonStyle(.plain)
+                .help(language.localized(
+                    en: "Disambiguate link to \"\(candidate)\"",
+                    zh: "将此链接明确指向「\(candidate)」",
+                    ja: "リンク先を「\(candidate)」に確定"
+                ))
+                .accessibilityIdentifier("pks-inspector-graph-disambiguate-\(candidate)")
             }
-            .disabled(isRepairing)
-            .buttonStyle(.plain)
-            .help(language.localized(
-                en: "Disambiguate link to \"\(candidate)\"",
-                zh: "将此链接明确指向「\(candidate)」",
-                ja: "リンク先を「\(candidate)」に確定"
-            ))
-            .accessibilityIdentifier("pks-inspector-graph-disambiguate-\(candidate)")
         }
     }
 

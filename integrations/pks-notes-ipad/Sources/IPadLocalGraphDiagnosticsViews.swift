@@ -250,6 +250,9 @@ struct IPadLocalGraphBrokenLinksSection: View {
                 workspaceRoot: workspaceRoot
             ) != nil
         }()
+        let canRelink = LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(
+            sourceRelativePath: item.sourceRelativePath
+        )
         return HStack(spacing: 8) {
             Text(item.link.rawTarget)
                 .font(.caption.monospaced())
@@ -257,23 +260,25 @@ struct IPadLocalGraphBrokenLinksSection: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
-            Button {
-                if relinkBrokenItem?.id == item.id {
-                    relinkBrokenItem = nil
-                } else {
-                    relinkBrokenItem = item
-                    relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
+            if canRelink {
+                Button {
+                    if relinkBrokenItem?.id == item.id {
+                        relinkBrokenItem = nil
+                    } else {
+                        relinkBrokenItem = item
+                        relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
+                    }
+                } label: {
+                    Text(String(localized: "Relink"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(relinkBrokenItem?.id == item.id ? .orange : accentColor)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                Text(String(localized: "Relink"))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(relinkBrokenItem?.id == item.id ? .orange : accentColor)
-                    .padding(.horizontal, 6)
-                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
-                    .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.localGraph.relinkBroken.\(item.link.rawTarget)")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("leafspan.localGraph.relinkBroken.\(item.link.rawTarget)")
 
             if canCreate, let workspaceRoot {
                 Button {
@@ -482,34 +487,36 @@ struct IPadLocalGraphAmbiguousLinksSection: View {
                         .accessibilityLabel("\(String(localized: "Open")): \(candidate)")
                         .accessibilityIdentifier("leafspan.localGraph.ambiguous.\(item.link.rawTarget).\(candidate)")
 
-                        Button {
-                            guard !isRepairing else { return }
-                            isRepairing = true
-                            Task { @MainActor in
-                                defer { isRepairing = false }
-                                if let error = await onRewriteLink(
-                                    item.sourceRelativePath,
-                                    item.link.rawTarget,
-                                    candidate,
-                                    true
-                                ) {
-                                    onError(error)
+                        if LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: item.sourceRelativePath) {
+                            Button {
+                                guard !isRepairing else { return }
+                                isRepairing = true
+                                Task { @MainActor in
+                                    defer { isRepairing = false }
+                                    if let error = await onRewriteLink(
+                                        item.sourceRelativePath,
+                                        item.link.rawTarget,
+                                        candidate,
+                                        true
+                                    ) {
+                                        onError(error)
+                                    }
                                 }
+                            } label: {
+                                Text(String(localized: "Use"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(accentColor)
+                                    .padding(.horizontal, 8)
+                                    .frame(
+                                        minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                        minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                                    )
+                                    .contentShape(Rectangle())
                             }
-                        } label: {
-                            Text(String(localized: "Use"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(accentColor)
-                                .padding(.horizontal, 8)
-                                .frame(
-                                    minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
-                                    minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
-                                )
-                                .contentShape(Rectangle())
+                            .disabled(isRepairing)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("leafspan.localGraph.disambiguate.\(candidate)")
                         }
-                        .disabled(isRepairing)
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("leafspan.localGraph.disambiguate.\(candidate)")
                     }
                     .padding(.horizontal, 14)
                     .frame(

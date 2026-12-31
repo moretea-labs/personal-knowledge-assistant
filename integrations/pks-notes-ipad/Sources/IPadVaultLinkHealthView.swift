@@ -449,29 +449,34 @@ struct IPadVaultLinkHealthView: View {
                     sourceRelativePath: item.sourceRelativePath,
                     workspaceRoot: workspaceRoot
                 )
-                let isRelinking = triage.relinkTarget?.id == item.id
+                let canRelink = LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(
+                    sourceRelativePath: item.sourceRelativePath
+                )
+                let isRelinking = canRelink && triage.relinkTarget?.id == item.id
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         sourceInfoHeader(for: item)
                         Spacer(minLength: 4)
-                        Button {
-                            triage.toggleRelink(for: item)
-                        } label: {
-                            Text(String(localized: "Relink"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(isRelinking ? .orange : accentColor)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 8)
-                                .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(isRelinking ? Color.orange.opacity(0.14) : Color.clear)
-                                )
-                                .contentShape(Rectangle())
+                        if canRelink {
+                            Button {
+                                triage.toggleRelink(for: item)
+                            } label: {
+                                Text(String(localized: "Relink"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(isRelinking ? .orange : accentColor)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 8)
+                                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(isRelinking ? Color.orange.opacity(0.14) : Color.clear)
+                                    )
+                                    .contentShape(Rectangle())
+                            }
+                            .disabled(isRepairing)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("leafspan.linkHealth.relink.\(item.link.rawTarget)")
                         }
-                        .disabled(isRepairing)
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("leafspan.linkHealth.relink.\(item.link.rawTarget)")
 
                         if canCreate {
                             Button {
@@ -552,32 +557,34 @@ struct IPadVaultLinkHealthView: View {
                                     .truncationMode(.middle)
                                 Spacer()
                             }
-                            Button {
-                                guard !isRepairing else { return }
-                                isRepairing = true
-                                Task { @MainActor in
-                                    defer { isRepairing = false }
-                                    let err = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true)
-                                    triage.recordRewriteOutcome(
-                                        error: err,
-                                        successMessage: String(localized: "Updated link target"),
-                                        clearRelinkTarget: false
-                                    )
+                            if LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: item.sourceRelativePath) {
+                                Button {
+                                    guard !isRepairing else { return }
+                                    isRepairing = true
+                                    Task { @MainActor in
+                                        defer { isRepairing = false }
+                                        let err = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true)
+                                        triage.recordRewriteOutcome(
+                                            error: err,
+                                            successMessage: String(localized: "Updated link target"),
+                                            clearRelinkTarget: false
+                                        )
+                                    }
+                                } label: {
+                                    Text(String(localized: "Use"))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(accentColor)
+                                        .padding(.horizontal, 8)
+                                        .frame(
+                                            minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                                        )
+                                        .contentShape(Rectangle())
                                 }
-                            } label: {
-                                Text(String(localized: "Use"))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(accentColor)
-                                    .padding(.horizontal, 8)
-                                    .frame(
-                                        minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
-                                        minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
-                                    )
-                                    .contentShape(Rectangle())
+                                .disabled(isRepairing)
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("leafspan.linkHealth.disambiguate.\(candidate)")
                             }
-                            .disabled(isRepairing)
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("leafspan.linkHealth.disambiguate.\(candidate)")
                         }
                     }
                 }

@@ -373,7 +373,10 @@ struct MacVaultLinkHealthSheet: View {
             sourceRelativePath: item.sourceRelativePath,
             workspaceRoot: root
         )
-        let isRelinking = triage.relinkTarget?.id == item.id
+        let canRelink = LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(
+            sourceRelativePath: item.sourceRelativePath
+        )
+        let isRelinking = canRelink && triage.relinkTarget?.id == item.id
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -402,26 +405,28 @@ struct MacVaultLinkHealthSheet: View {
                     ))
                 }
                 Spacer(minLength: 8)
-                Button {
-                    triage.toggleRelink(for: item)
-                } label: {
-                    Text(language.localized(en: "Relink…", zh: "重新链接…", ja: "再リンク…"))
-                        .font(.system(size: 11, weight: isRelinking ? .semibold : .medium))
-                        .foregroundStyle(isRelinking ? theme.brandAccent : .primary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(isRelinking ? theme.brandAccent.opacity(0.16) : Color.secondary.opacity(0.12))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .strokeBorder(isRelinking ? theme.brandAccent.opacity(0.45) : Color.clear, lineWidth: 1)
-                        )
+                if canRelink {
+                    Button {
+                        triage.toggleRelink(for: item)
+                    } label: {
+                        Text(language.localized(en: "Relink…", zh: "重新链接…", ja: "再リンク…"))
+                            .font(.system(size: 11, weight: isRelinking ? .semibold : .medium))
+                            .foregroundStyle(isRelinking ? theme.brandAccent : .primary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(isRelinking ? theme.brandAccent.opacity(0.16) : Color.secondary.opacity(0.12))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(isRelinking ? theme.brandAccent.opacity(0.45) : Color.clear, lineWidth: 1)
+                            )
+                    }
+                    .disabled(isRepairing)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pks-link-health-relink-\(item.link.rawTarget)")
                 }
-                .disabled(isRepairing)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("pks-link-health-relink-\(item.link.rawTarget)")
 
                 if canCreate {
                     Button(language.localized(en: "Create", zh: "新建", ja: "作成")) {
@@ -494,25 +499,27 @@ struct MacVaultLinkHealthSheet: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
-                    Button(language.localized(en: "Use", zh: "采用此路径", ja: "このパスを使用")) {
-                        guard !isRepairing else { return }
-                        isRepairing = true
-                        Task { @MainActor in
-                            defer { isRepairing = false }
-                            let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true)
-                            triage.recordRewriteOutcome(
-                                error: error,
-                                successMessage: language.localized(
-                                    en: "Updated link to \"\(candidate)\"",
-                                    zh: "已将链接指向「\(candidate)」",
-                                    ja: "リンク先を「\(candidate)」に更新しました"
-                                ),
-                                clearRelinkTarget: false
-                            )
+                    if LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: item.sourceRelativePath) {
+                        Button(language.localized(en: "Use", zh: "采用此路径", ja: "このパスを使用")) {
+                            guard !isRepairing else { return }
+                            isRepairing = true
+                            Task { @MainActor in
+                                defer { isRepairing = false }
+                                let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true)
+                                triage.recordRewriteOutcome(
+                                    error: error,
+                                    successMessage: language.localized(
+                                        en: "Updated link to \"\(candidate)\"",
+                                        zh: "已将链接指向「\(candidate)」",
+                                        ja: "リンク先を「\(candidate)」に更新しました"
+                                    ),
+                                    clearRelinkTarget: false
+                                )
+                            }
                         }
+                        .disabled(isRepairing)
+                        .controlSize(.small)
                     }
-                    .disabled(isRepairing)
-                    .controlSize(.small)
                     Button(language.localized(en: "Open", zh: "打开", ja: "開く")) {
                         openContainedPath(candidate, headingAnchor: item.link.headingAnchor)
                     }

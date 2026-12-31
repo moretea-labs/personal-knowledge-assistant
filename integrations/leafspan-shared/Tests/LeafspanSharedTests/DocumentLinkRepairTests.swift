@@ -284,4 +284,83 @@ final class DocumentLinkRepairTests: XCTestCase {
             "Relink picker must dismiss when the targeted broken link is resolved"
         )
     }
+
+    func testRetargetLinkPreservesParentAndRootRelativePrefixesWithoutClobberingSiblingLinks() {
+        let parentSource = """
+        [Broken](../Missing.md)
+        [Sibling](./Missing.md)
+        [Bare](Missing.md)
+        [[Missing]]
+        """
+        let parentRewritten = LeafspanDocumentLinkRepair.retargetLink(
+            in: parentSource,
+            matchingRawTarget: "../Missing.md",
+            toRelativePath: "Archive/Replacement.md",
+            sourceRelativePath: "FolderA/Hub.md",
+            preferFolderQualified: true
+        )
+        XCTAssertEqual(parentRewritten?.replacementCount, 1)
+        let parentUpdated = parentRewritten?.markdown ?? ""
+        XCTAssertTrue(parentUpdated.contains("[Broken](../Archive/Replacement.md)"))
+        XCTAssertTrue(parentUpdated.contains("[Sibling](./Missing.md)"))
+        XCTAssertTrue(parentUpdated.contains("[Bare](Missing.md)"))
+        XCTAssertTrue(parentUpdated.contains("[[Missing]]"))
+
+        let rootSource = """
+        [Root](/Sub/Target.md)
+        [Local](Sub/Target.md)
+        [Dot](./Sub/Target.md)
+        """
+        let rootRewritten = LeafspanDocumentLinkRepair.retargetLink(
+            in: rootSource,
+            matchingRawTarget: "/Sub/Target.md",
+            toRelativePath: "Archive/Target.md",
+            sourceRelativePath: "FolderA/Hub.md",
+            preferFolderQualified: true
+        )
+        XCTAssertEqual(rootRewritten?.replacementCount, 1)
+        let rootUpdated = rootRewritten?.markdown ?? ""
+        XCTAssertTrue(rootUpdated.contains("[Root](../Archive/Target.md)"))
+        XCTAssertTrue(rootUpdated.contains("[Local](Sub/Target.md)"))
+        XCTAssertTrue(rootUpdated.contains("[Dot](./Sub/Target.md)"))
+
+        let sameDirRewritten = LeafspanDocumentLinkRepair.retargetLink(
+            in: parentSource,
+            matchingRawTarget: "./Missing.md",
+            toRelativePath: "FolderA/Found.md",
+            sourceRelativePath: "FolderA/Hub.md",
+            preferFolderQualified: true
+        )
+        XCTAssertEqual(sameDirRewritten?.replacementCount, 3)
+        let sameDirUpdated = sameDirRewritten?.markdown ?? ""
+        XCTAssertTrue(sameDirUpdated.contains("[Broken](../Missing.md)"))
+        XCTAssertTrue(sameDirUpdated.contains("[Sibling](Found.md)"))
+        XCTAssertTrue(sameDirUpdated.contains("[Bare](Found.md)"))
+        XCTAssertTrue(sameDirUpdated.contains("[[FolderA/Found]]"))
+    }
+
+    func testSupportsInPlaceLinkRewriteGatesNonMarkdownSources() throws {
+        XCTAssertTrue(LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: "Notes/Alpha.md"))
+        XCTAssertTrue(LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: "Notes/Alpha.MD"))
+        XCTAssertTrue(LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: "Notes/Alpha.markdown"))
+        XCTAssertFalse(LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: "Sketches/Board.leafnote"))
+        XCTAssertFalse(LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: "Papers/Spec.pdf"))
+        XCTAssertFalse(LeafspanDocumentLinkRepair.supportsInPlaceLinkRewrite(sourceRelativePath: "NoExtension"))
+
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let leafnoteURL = try write("[[Missing]]\n", to: "Board.leafnote", in: root)
+        _ = try write("# Target\n", to: "Target.md", in: root)
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+
+        let rewritten = try LeafspanDocumentLinkRepair.rewriteLinkInFile(
+            at: leafnoteURL,
+            workspaceRoot: root,
+            matchingRawTarget: "Missing",
+            toRelativePath: "Target.md",
+            index: index
+        )
+        XCTAssertNil(rewritten)
+        XCTAssertEqual(try String(contentsOf: leafnoteURL, encoding: .utf8), "[[Missing]]\n")
+    }
 }
