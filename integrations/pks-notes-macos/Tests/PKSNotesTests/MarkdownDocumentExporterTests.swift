@@ -188,5 +188,77 @@ final class MarkdownDocumentExporterTests: XCTestCase {
         let source = try String(contentsOf: exporterURL, encoding: .utf8)
         XCTAssertTrue(source.contains("onStart: (() -> Void)? = nil"))
         XCTAssertTrue(source.contains("Task.detached(priority: .utility)"))
+        XCTAssertTrue(source.contains("startAccessingSecurityScopedResource()"))
+    }
+
+    func testCommitPDFDataWritesOffMainAndSupersedingExportCancelsStaleWrite() async throws {
+        let exporter = MarkdownDocumentExporter()
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-write-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let firstURL = dir.appendingPathComponent("first.pdf")
+        let secondURL = dir.appendingPathComponent("second.pdf")
+
+        // 1. Happy path commits bytes to disk and clears in-flight write state.
+        var happyResult: Result<URL, Error>?
+        exporter.commitPDFData(Data("%PDF-1.4\n".utf8), to: firstURL) { happyResult = $0 }
+        XCTAssertTrue(exporter.hasActivePDFWriteForTesting)
+        for _ in 0..<50 where happyResult == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard case .success(let writtenURL)? = happyResult else {
+            return XCTFail("Expected commitPDFData to succeed, got \(String(describing: happyResult))")
+        }
+        XCTAssertEqual(writtenURL, firstURL)
+        XCTAssertFalse(exporter.hasActivePDFWriteForTesting)
+        XCTAssertEqual(try Data(contentsOf: firstURL), Data("%PDF-1.4\n".utf8))
+
+        // 2. Starting a second PDF export while the first write is still running
+        //    cancels the first completion with CancellationError so stale success never
+        //    overwrites the active export's progress banner.
+        var supersededResult: Result<URL, Error>?
+        var secondResult: Result<URL, Error>?
+        exporter.commitPDFData(
+            Data("%PDF-slow\n".utf8),
+            to: firstURL,
+            writeOperation: { _, _ in
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+        ) { supersededResult = $0 }
+        XCTAssertTrue(exporter.hasActivePDFWriteForTesting)
+
+        exporter.beginPDFExport(
+            markdown: "# Second",
+            title: "Second",
+            sourceURL: nil,
+            destinationURL: secondURL
+        ) { secondResult = $0 }
+
+        XCTAssertFalse(exporter.hasActivePDFWriteForTesting)
+        if case .failure(let error)? = supersededResult {
+            XCTAssertTrue(error is CancellationError)
+        } else {
+            XCTFail("Expected superseded PDF write to fail with CancellationError")
+        }
+
+        // Wait for the second export to finish (which takes >= 300ms or so) and confirm
+        // supersededResult stayed CancellationError while secondURL completed cleanly.
+        for _ in 0..<80 where secondResult == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        if case .failure(let error)? = supersededResult {
+            XCTAssertTrue(error is CancellationError)
+        } else {
+            XCTFail("Expected superseded PDF write completion not to be overwritten")
+        }
+        guard case .success(let secondWrittenURL)? = secondResult else {
+            return XCTFail("Expected second PDF export to succeed, got \(String(describing: secondResult))")
+        }
+        XCTAssertEqual(secondWrittenURL, secondURL)
+        XCTAssertFalse(exporter.hasActivePDFWriteForTesting)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secondURL.path))
     }
 }

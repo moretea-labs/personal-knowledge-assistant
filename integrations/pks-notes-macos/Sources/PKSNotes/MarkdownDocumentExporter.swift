@@ -19,6 +19,9 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
     private var printWebView: WKWebView?
     private var pendingAction: PendingAction?
     private var renderGeneration: UInt64 = 0
+    private var activeWriteTask: Task<Void, Never>?
+    private var activeWriteGeneration: UInt64 = 0
+    private var activeWriteCompletion: ((Result<URL, Error>) -> Void)?
     private var activePrintOperation: NSPrintOperation?
     private var activePrintCompletion: ((Result<Void, Error>) -> Void)?
     private var readyPollTask: Task<Void, Never>?
@@ -29,6 +32,10 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
 
     var hasActiveRenderWebViewForTesting: Bool {
         renderWebView != nil || pendingAction != nil
+    }
+
+    var hasActivePDFWriteForTesting: Bool {
+        activeWriteTask != nil || activeWriteCompletion != nil
     }
 
     func exportHTML(
@@ -57,7 +64,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             )
         )
         do {
-            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(html.utf8), to: destination)
+            try Self.writeWithSecurityScope(Data(html.utf8), to: destination)
             return .success(destination)
         } catch {
             return .failure(error)
@@ -280,14 +287,12 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
                     self.renderWebView = nil
                     switch result {
                     case .success(let data):
-                        Task.detached(priority: .utility) {
-                            do {
-                                try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destinationURL)
-                                await MainActor.run { onComplete(.success(destinationURL)) }
-                            } catch {
-                                await MainActor.run { onComplete(.failure(error)) }
-                            }
-                        }
+                        self.commitPDFData(
+                            data,
+                            to: destinationURL,
+                            generation: generation,
+                            onComplete: onComplete
+                        )
                     case .failure(let error):
                         onComplete(.failure(error))
                     }
@@ -352,10 +357,71 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         completion?(.success(()))
     }
 
+    func commitPDFData(
+        _ data: Data,
+        to destinationURL: URL,
+        generation: UInt64? = nil,
+        writeOperation: @escaping @Sendable (Data, URL) throws -> Void = { bytes, url in
+            try MarkdownDocumentExporter.writeWithSecurityScope(bytes, to: url)
+        },
+        onComplete: @escaping (Result<URL, Error>) -> Void
+    ) {
+        if let generation, renderGeneration != generation {
+            onComplete(.failure(CancellationError()))
+            return
+        }
+        cancelActivePDFWrite()
+        activeWriteGeneration &+= 1
+        let writeGen = activeWriteGeneration
+        activeWriteCompletion = onComplete
+
+        activeWriteTask = Task { @MainActor [weak self] in
+            let writeResult: Result<URL, Error> = await Task.detached(priority: .utility) {
+                do {
+                    try Task.checkCancellation()
+                    try writeOperation(data, destinationURL)
+                    return .success(destinationURL)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self,
+                  self.activeWriteGeneration == writeGen,
+                  !Task.isCancelled else {
+                return
+            }
+            self.activeWriteTask = nil
+            let completion = self.activeWriteCompletion
+            self.activeWriteCompletion = nil
+            completion?(writeResult)
+        }
+    }
+
+    private func cancelActivePDFWrite(error: Error = CancellationError()) {
+        activeWriteGeneration &+= 1
+        activeWriteTask?.cancel()
+        activeWriteTask = nil
+        if let supersededWrite = activeWriteCompletion {
+            activeWriteCompletion = nil
+            supersededWrite(.failure(error))
+        }
+    }
+
+    private nonisolated static func writeWithSecurityScope(_ data: Data, to destinationURL: URL) throws {
+        let accessed = destinationURL.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                destinationURL.stopAccessingSecurityScopedResource()
+            }
+        }
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destinationURL)
+    }
+
     private func cancelActiveRender(error: Error = CancellationError()) {
         renderGeneration &+= 1
         readyPollTask?.cancel()
         readyPollTask = nil
+        cancelActivePDFWrite(error: error)
         let supersededAction = pendingAction
         pendingAction = nil
         renderWebView?.stopLoading()
