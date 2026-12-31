@@ -17,15 +17,19 @@ enum IPadLiveMarkdownFontCache {
             let italic = trait == .traitItalic || traits.contains(.traitItalic)
             updates.append((subrange, bold, italic))
         }
+        let design = preserveBold ? theme.headingDesign : theme.bodyDesign
         for (subrange, bold, italic) in updates {
-            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: bold, italic: italic), range: subrange)
+            let weight: UIFont.Weight = bold
+                ? (preserveBold ? (theme.headingWeight == .regular ? .semibold : theme.headingWeight) : .semibold)
+                : .regular
+            storage.addAttribute(.font, value: makeFont(size: baseFontSize, design: design, weight: weight, italic: italic), range: subrange)
         }
     }
 
-    private struct BodyFontKey: Hashable {
+    private struct FontKey: Hashable {
         let sizeTenths: Int
-        let serif: Bool
-        let bold: Bool
+        let designRaw: String
+        let weightRaw: CGFloat
         let italic: Bool
     }
 
@@ -42,7 +46,7 @@ enum IPadLiveMarkdownFontCache {
     }
 
     private static let fontCacheLock = NSLock()
-    private static var bodyFontCache: [BodyFontKey: UIFont] = [:]
+    private static var bodyFontCache: [FontKey: UIFont] = [:]
     private static var systemFontCache: [SystemFontKey: UIFont] = [:]
 
     static func cachedSystemFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
@@ -94,21 +98,27 @@ enum IPadLiveMarkdownFontCache {
     }
 
     static func makeBodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> UIFont {
-        let key = BodyFontKey(sizeTenths: Int((size * 10).rounded()), serif: serif, bold: bold, italic: italic)
+        makeFont(size: size, design: serif ? .serif : .default, weight: bold ? .semibold : .regular, italic: italic)
+    }
+
+    static func makeFont(
+        size: CGFloat,
+        design: UIFontDescriptor.SystemDesign = .default,
+        weight: UIFont.Weight = .regular,
+        italic: Bool = false
+    ) -> UIFont {
+        let key = FontKey(sizeTenths: Int((size * 10).rounded()), designRaw: design.rawValue, weightRaw: weight.rawValue, italic: italic)
         fontCacheLock.lock()
         if let existing = bodyFontCache[key] {
             fontCacheLock.unlock()
             return existing
         }
         fontCacheLock.unlock()
-        var descriptor = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular).fontDescriptor
-        if serif, let serifDesc = descriptor.withDesign(.serif) {
-            descriptor = serifDesc
+        var descriptor = UIFont.systemFont(ofSize: size, weight: weight).fontDescriptor
+        if design != .default, let designed = descriptor.withDesign(design) {
+            descriptor = designed
         }
-        var symbolic: UIFontDescriptor.SymbolicTraits = []
-        if bold { symbolic.insert(.traitBold) }
-        if italic { symbolic.insert(.traitItalic) }
-        if !symbolic.isEmpty, let styled = descriptor.withSymbolicTraits(symbolic) {
+        if italic, let styled = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic)) {
             descriptor = styled
         }
         let font = UIFont(descriptor: descriptor, size: size)

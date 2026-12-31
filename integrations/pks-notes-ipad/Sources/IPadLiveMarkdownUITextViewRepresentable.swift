@@ -25,6 +25,25 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     var baseContentInset: UIEdgeInsets? = nil
     var bottomScrollIndicatorInset: CGFloat = 0
 
+    static func uiDesign(_ design: Font.Design) -> UIFontDescriptor.SystemDesign {
+        switch design {
+        case .serif: .serif
+        case .rounded: .rounded
+        case .monospaced: .monospaced
+        default: .default
+        }
+    }
+
+    static func uiWeight(_ weight: Font.Weight) -> UIFont.Weight {
+        switch weight {
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        default: .semibold
+        }
+    }
+
     static func makeLiveTheme(
         theme: IPadActiveTheme,
         fontSize: CGFloat,
@@ -34,6 +53,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         let ink = UIColor(theme.ink)
         let accent = UIColor(theme.accent)
         let codeBg = UIColor(theme.codeBackground)
+        let bodyDesign: UIFontDescriptor.SystemDesign = useSerifFont ? .serif : .default
+        let headingDesign = useSerifFont ? .serif : uiDesign(theme.headingDesign)
         return IPadLiveMarkdownTheme(
             bodyFontSize: fontSize,
             lineSpacing: lineSpacing,
@@ -45,7 +66,19 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             linkColor: UIColor.link,
             codeBackgroundColor: codeBg,
             codeTextColor: ink,
-            highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28)
+            highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28),
+            bodyDesign: bodyDesign,
+            headingColor: UIColor(theme.headingColor),
+            headingDesign: headingDesign,
+            heading1Scale: min(1.85, theme.heading1Scale),
+            heading2Scale: min(1.52, theme.heading2Scale),
+            heading3Scale: min(1.30, theme.heading3Scale),
+            headingWeight: uiWeight(theme.headingWeight),
+            heading2RuleStyle: theme.heading2RuleStyle,
+            blockquoteBackgroundColor: UIColor(theme.blockquoteBackground),
+            blockquoteBorderColor: UIColor(theme.quoteBar),
+            blockquoteItalic: theme.blockquoteItalic,
+            calmInternalLinks: true
         )
     }
 

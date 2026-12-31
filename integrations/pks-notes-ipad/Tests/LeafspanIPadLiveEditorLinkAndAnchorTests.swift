@@ -288,4 +288,77 @@ final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
         coordinator.textViewDidChange(textView)
         XCTAssertEqual(text, "# Title\n你好")
     }
+
+    @MainActor
+    func testLiveThemePropagatesPresetHeadingOrnamentsBlockquoteAndCalmLinks() throws {
+        let lapis = IPadActiveTheme.from(preset: .lapis)
+        let lapisLive = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: lapis,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(lapisLive.heading2RuleStyle, .accentBar)
+        XCTAssertEqual(lapisLive.headingColor, UIColor(lapis.headingColor))
+        XCTAssertEqual(lapisLive.blockquoteBackgroundColor, UIColor(lapis.blockquoteBackground))
+        XCTAssertEqual(lapisLive.blockquoteBorderColor, UIColor(lapis.quoteBar))
+        XCTAssertFalse(lapisLive.blockquoteItalic)
+        XCTAssertTrue(lapisLive.calmInternalLinks)
+
+        let sample = "# Title\n\n## Section\n\n> Quoted line 1\n> Quoted line 2\n\nSee [[Welcome]] and [Note](Other.md).\n"
+        let storage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: lapisLive,
+            isFocused: false
+        )
+
+        let ns = sample as NSString
+        let h1Range = ns.range(of: "Title")
+        let h1Font = try XCTUnwrap(storage.attribute(.font, at: h1Range.location, effectiveRange: nil) as? UIFont)
+        XCTAssertEqual(h1Font.pointSize, (16 * lapisLive.heading1Scale).rounded())
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: h1Range.location, effectiveRange: nil) as? UIColor, lapisLive.headingColor)
+
+        let h2Range = ns.range(of: "Section")
+        let h2Deco = try XCTUnwrap(storage.attribute(.leafspanIPadHeadingDecoration, at: h2Range.location, effectiveRange: nil) as? IPadLiveMarkdownHeadingDecoration)
+        XCTAssertEqual(h2Deco.style, .accentBar)
+
+        let q1Range = ns.range(of: "Quoted line 1")
+        let q2Range = ns.range(of: "Quoted line 2")
+        let bar1 = try XCTUnwrap(storage.attribute(.leafspanIPadBlockquoteBar, at: q1Range.location, effectiveRange: nil) as? IPadLiveMarkdownBlockquoteBar)
+        let bar2 = try XCTUnwrap(storage.attribute(.leafspanIPadBlockquoteBar, at: q2Range.location, effectiveRange: nil) as? IPadLiveMarkdownBlockquoteBar)
+        XCTAssertEqual(bar1, bar2)
+        XCTAssertEqual(bar1.backgroundColor, lapisLive.blockquoteBackgroundColor)
+
+        let wikiRange = ns.range(of: "Welcome")
+        XCTAssertNil(storage.attribute(.underlineStyle, at: wikiRange.location, effectiveRange: nil))
+        XCTAssertNotNil(storage.attribute(.leafspanIPadInlineCodeBackground, at: wikiRange.location, effectiveRange: nil))
+
+        let noteRange = ns.range(of: "Note")
+        XCTAssertNil(storage.attribute(.underlineStyle, at: noteRange.location, effectiveRange: nil))
+
+        let newsprint = IPadActiveTheme.from(preset: .newsprint)
+        let newsprintLive = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: newsprint,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(newsprintLive.heading2RuleStyle, .underlined)
+        XCTAssertTrue(newsprintLive.blockquoteItalic)
+        XCTAssertEqual(newsprintLive.headingDesign, .serif)
+
+        let newsprintStorage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: newsprintStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: newsprintLive,
+            isFocused: false
+        )
+        let nH2Deco = try XCTUnwrap(newsprintStorage.attribute(.leafspanIPadHeadingDecoration, at: h2Range.location, effectiveRange: nil) as? IPadLiveMarkdownHeadingDecoration)
+        XCTAssertEqual(nH2Deco.style, .underlined)
+        let nQuoteFont = try XCTUnwrap(newsprintStorage.attribute(.font, at: q1Range.location, effectiveRange: nil) as? UIFont)
+        XCTAssertTrue(nQuoteFont.fontDescriptor.symbolicTraits.contains(.traitItalic))
+    }
 }

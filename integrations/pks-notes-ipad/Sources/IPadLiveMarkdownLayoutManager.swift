@@ -7,6 +7,17 @@ extension NSAttributedString.Key {
     static let leafspanIPadHorizontalRule = NSAttributedString.Key("leafspan.ipad.liveMarkdown.horizontalRule")
     static let leafspanIPadCodeBlockBackground = NSAttributedString.Key("leafspan.ipad.liveMarkdown.codeBlockBackground")
     static let leafspanIPadInlineCodeBackground = NSAttributedString.Key("leafspan.ipad.liveMarkdown.inlineCodeBackground")
+    static let leafspanIPadHeadingDecoration = NSAttributedString.Key("leafspan.ipad.liveMarkdown.headingDecoration")
+}
+
+final class IPadLiveMarkdownHeadingDecoration: NSObject {
+    let style: IPadHeadingRuleStyle
+    let color: UIColor
+
+    init(style: IPadHeadingRuleStyle, color: UIColor) {
+        self.style = style
+        self.color = color
+    }
 }
 
 final class IPadLiveMarkdownTaskCheckbox: NSObject {
@@ -34,10 +45,25 @@ final class IPadLiveMarkdownBulletMarker: NSObject {
 final class IPadLiveMarkdownBlockquoteBar: NSObject {
     let depth: Int
     let color: UIColor
+    let backgroundColor: UIColor?
 
-    init(depth: Int, color: UIColor) {
+    init(depth: Int, color: UIColor, backgroundColor: UIColor? = nil) {
         self.depth = depth
         self.color = color
+        self.backgroundColor = backgroundColor
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        guard let other = object as? IPadLiveMarkdownBlockquoteBar else { return false }
+        return depth == other.depth && color == other.color && backgroundColor == other.backgroundColor
+    }
+
+    override var hash: Int {
+        var hasher = Hasher()
+        hasher.combine(depth)
+        hasher.combine(color)
+        hasher.combine(backgroundColor)
+        return hasher.finalize()
     }
 }
 
@@ -59,6 +85,7 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         ctx.saveGState()
         defer { ctx.restoreGState() }
 
+        drawBlockquoteBackgroundCards(in: charRange, storage: storage, origin: origin, context: ctx)
         drawCodeBlockCards(in: charRange, storage: storage, origin: origin, context: ctx)
         drawInlineCodePills(in: charRange, storage: storage, origin: origin, context: ctx)
     }
@@ -88,6 +115,7 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         drawBulletMarkers(in: charRange, storage: storage, origin: origin, context: ctx, nsProvider: resolveNS)
         drawTaskCheckboxes(in: charRange, storage: storage, origin: origin, context: ctx, nsProvider: resolveNS)
         drawBlockquoteBars(in: charRange, storage: storage, origin: origin, context: ctx)
+        drawHeadingOrnaments(in: charRange, storage: storage, origin: origin, context: ctx)
         drawHorizontalRules(in: charRange, storage: storage, origin: origin, context: ctx)
     }
 
@@ -331,15 +359,57 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         }
     }
 
+    private func drawBlockquoteBackgroundCards(
+        in charRange: NSRange,
+        storage: NSTextStorage,
+        origin: CGPoint,
+        context ctx: CGContext
+    ) {
+        let fullRange = NSRange(location: 0, length: storage.length)
+        var lastDrawnEnd = -1
+        storage.enumerateAttribute(.leafspanIPadBlockquoteBar, in: charRange, options: []) { value, attrRange, _ in
+            guard let bar = value as? IPadLiveMarkdownBlockquoteBar,
+                  let cardColor = bar.backgroundColor else { return }
+            var effective = NSRange(location: 0, length: 0)
+            _ = storage.attribute(.leafspanIPadBlockquoteBar, at: attrRange.location, longestEffectiveRange: &effective, in: fullRange)
+            guard effective.length > 0, NSMaxRange(effective) > lastDrawnEnd else { return }
+            lastDrawnEnd = NSMaxRange(effective)
+            let glyphRange = self.glyphRange(forCharacterRange: effective, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound,
+                  glyphRange.length > 0,
+                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                return
+            }
+            let rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
+            let cardWidth = max(rect.width, container.size.width)
+            let cardRect = CGRect(
+                x: origin.x,
+                y: origin.y + rect.minY - 2,
+                width: cardWidth,
+                height: rect.height + 4
+            )
+            let path = UIBezierPath(roundedRect: cardRect, cornerRadius: 7)
+            ctx.setFillColor(cardColor.cgColor)
+            ctx.addPath(path.cgPath)
+            ctx.fillPath()
+        }
+    }
+
     private func drawBlockquoteBars(
         in charRange: NSRange,
         storage: NSTextStorage,
         origin: CGPoint,
         context ctx: CGContext
     ) {
+        let fullRange = NSRange(location: 0, length: storage.length)
+        var lastDrawnEnd = -1
         storage.enumerateAttribute(.leafspanIPadBlockquoteBar, in: charRange, options: []) { value, attrRange, _ in
             guard let bar = value as? IPadLiveMarkdownBlockquoteBar else { return }
-            let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            var effective = NSRange(location: 0, length: 0)
+            _ = storage.attribute(.leafspanIPadBlockquoteBar, at: attrRange.location, longestEffectiveRange: &effective, in: fullRange)
+            guard effective.length > 0, NSMaxRange(effective) > lastDrawnEnd else { return }
+            lastDrawnEnd = NSMaxRange(effective)
+            let glyphRange = self.glyphRange(forCharacterRange: effective, actualCharacterRange: nil)
             guard glyphRange.location != NSNotFound,
                   glyphRange.length > 0,
                   let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
@@ -352,9 +422,46 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
 
             ctx.setFillColor(bar.color.cgColor)
             for idx in 0..<max(1, bar.depth) {
-                let x = origin.x + 2.0 + CGFloat(idx) * 14.0
+                let x = origin.x + 4.0 + CGFloat(idx) * 14.0
                 let barRect = CGRect(x: x, y: top, width: barWidth, height: height)
                 let path = UIBezierPath(roundedRect: barRect, cornerRadius: barWidth / 2)
+                ctx.addPath(path.cgPath)
+                ctx.fillPath()
+            }
+        }
+    }
+
+    private func drawHeadingOrnaments(
+        in charRange: NSRange,
+        storage: NSTextStorage,
+        origin: CGPoint,
+        context ctx: CGContext
+    ) {
+        storage.enumerateAttribute(.leafspanIPadHeadingDecoration, in: charRange, options: []) { value, attrRange, _ in
+            guard let deco = value as? IPadLiveMarkdownHeadingDecoration, deco.style != .none else { return }
+            let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound,
+                  glyphRange.length > 0,
+                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                return
+            }
+            let rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
+            ctx.setFillColor(deco.color.cgColor)
+            switch deco.style {
+            case .none:
+                break
+            case .underlined:
+                let y = floor(origin.y + rect.maxY + 3.5) + 0.5
+                let ruleRect = CGRect(x: origin.x, y: y, width: max(40, container.size.width), height: 1.0)
+                ctx.fill(ruleRect)
+            case .accentBar:
+                let barRect = CGRect(
+                    x: origin.x + 1.0,
+                    y: origin.y + rect.minY + 2.0,
+                    width: 4.0,
+                    height: max(14, rect.height - 4.0)
+                )
+                let path = UIBezierPath(roundedRect: barRect, cornerRadius: 2.0)
                 ctx.addPath(path.cgPath)
                 ctx.fillPath()
             }

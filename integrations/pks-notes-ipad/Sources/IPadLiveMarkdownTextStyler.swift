@@ -5,6 +5,7 @@ struct IPadLiveMarkdownTheme {
     let bodyFontSize: CGFloat
     let lineSpacing: CGFloat
     let useSerifFont: Bool
+    let bodyDesign: UIFontDescriptor.SystemDesign
     let inkColor: UIColor
     let mutedInkColor: UIColor
     let syntaxRevealColor: UIColor
@@ -13,6 +14,68 @@ struct IPadLiveMarkdownTheme {
     let codeBackgroundColor: UIColor
     let codeTextColor: UIColor
     let highlightBackgroundColor: UIColor
+    let headingColor: UIColor
+    let headingDesign: UIFontDescriptor.SystemDesign
+    let heading1Scale: CGFloat
+    let heading2Scale: CGFloat
+    let heading3Scale: CGFloat
+    let headingWeight: UIFont.Weight
+    let heading2RuleStyle: IPadHeadingRuleStyle
+    let blockquoteBackgroundColor: UIColor?
+    let blockquoteBorderColor: UIColor
+    let blockquoteItalic: Bool
+    let calmInternalLinks: Bool
+
+    init(
+        bodyFontSize: CGFloat,
+        lineSpacing: CGFloat,
+        useSerifFont: Bool,
+        inkColor: UIColor,
+        mutedInkColor: UIColor,
+        syntaxRevealColor: UIColor,
+        accentColor: UIColor,
+        linkColor: UIColor,
+        codeBackgroundColor: UIColor,
+        codeTextColor: UIColor,
+        highlightBackgroundColor: UIColor,
+        bodyDesign: UIFontDescriptor.SystemDesign? = nil,
+        headingColor: UIColor? = nil,
+        headingDesign: UIFontDescriptor.SystemDesign? = nil,
+        heading1Scale: CGFloat = 1.65,
+        heading2Scale: CGFloat = 1.38,
+        heading3Scale: CGFloat = 1.20,
+        headingWeight: UIFont.Weight = .semibold,
+        heading2RuleStyle: IPadHeadingRuleStyle = .none,
+        blockquoteBackgroundColor: UIColor? = nil,
+        blockquoteBorderColor: UIColor? = nil,
+        blockquoteItalic: Bool = false,
+        calmInternalLinks: Bool = true
+    ) {
+        let resolvedBodyDesign = bodyDesign ?? (useSerifFont ? .serif : .default)
+        self.bodyFontSize = bodyFontSize
+        self.lineSpacing = lineSpacing
+        self.useSerifFont = useSerifFont || resolvedBodyDesign == .serif
+        self.bodyDesign = resolvedBodyDesign
+        self.inkColor = inkColor
+        self.mutedInkColor = mutedInkColor
+        self.syntaxRevealColor = syntaxRevealColor
+        self.accentColor = accentColor
+        self.linkColor = linkColor
+        self.codeBackgroundColor = codeBackgroundColor
+        self.codeTextColor = codeTextColor
+        self.highlightBackgroundColor = highlightBackgroundColor
+        self.headingColor = headingColor ?? inkColor
+        self.headingDesign = headingDesign ?? resolvedBodyDesign
+        self.heading1Scale = heading1Scale
+        self.heading2Scale = heading2Scale
+        self.heading3Scale = heading3Scale
+        self.headingWeight = headingWeight
+        self.heading2RuleStyle = heading2RuleStyle
+        self.blockquoteBackgroundColor = blockquoteBackgroundColor
+        self.blockquoteBorderColor = blockquoteBorderColor ?? accentColor.withAlphaComponent(0.55)
+        self.blockquoteItalic = blockquoteItalic
+        self.calmInternalLinks = calmInternalLinks
+    }
 }
 
 enum IPadLiveMarkdownStyler {
@@ -108,7 +171,7 @@ enum IPadLiveMarkdownStyler {
         let lineFontSize = fontSize(for: line.kind, theme: theme)
         let isHeadingLine: Bool = if case .heading = line.kind { true } else { false }
         for span in line.inlineSpans {
-            applyInlineSpan(span, to: textStorage, isActiveLine: isActive, baseFontSize: lineFontSize, preserveBold: isHeadingLine, theme: theme, hiddenFont: hiddenFont, monoFont: monoFont)
+            IPadLiveMarkdownInlineStyler.applyInlineSpan(span, to: textStorage, isActiveLine: isActive, baseFontSize: lineFontSize, preserveBold: isHeadingLine, theme: theme, hiddenFont: hiddenFont, monoFont: monoFont)
         }
     }
 
@@ -193,7 +256,7 @@ enum IPadLiveMarkdownStyler {
             let lineFontSize = fontSize(for: entry.line.kind, theme: theme)
             let isHeadingLine: Bool = if case .heading = entry.line.kind { true } else { false }
             for span in entry.line.inlineSpans {
-                applyInlineSpan(
+                IPadLiveMarkdownInlineStyler.applyInlineSpan(
                     span,
                     to: textStorage,
                     isActiveLine: entry.isActive,
@@ -258,10 +321,10 @@ enum IPadLiveMarkdownStyler {
     private static func fontSize(for kind: LeafspanLiveMarkdownLineKind, theme: IPadLiveMarkdownTheme) -> CGFloat {
         if case .heading(let level) = kind {
             let scale: CGFloat = switch level {
-            case 1: 1.65
-            case 2: 1.38
-            case 3: 1.20
-            case 4: 1.10
+            case 1: theme.heading1Scale
+            case 2: theme.heading2Scale
+            case 3: theme.heading3Scale
+            case 4: 1.09
             default: 1.03
             }
             return (theme.bodyFontSize * scale).rounded()
@@ -333,14 +396,26 @@ enum IPadLiveMarkdownStyler {
         if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
             p.minimumLineHeight = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false).lineHeight
         }
+        let quoteFont = IPadLiveMarkdownFontCache.makeFont(
+            size: theme.bodyFontSize,
+            design: theme.bodyDesign,
+            weight: .regular,
+            italic: theme.blockquoteItalic
+        )
         storage.addAttributes([
+            .font: quoteFont,
             .paragraphStyle: p,
-            .foregroundColor: theme.mutedInkColor,
-            .leafspanIPadBlockquoteBar: IPadLiveMarkdownBlockquoteBar(
-                depth: depthInt,
-                color: theme.accentColor.withAlphaComponent(0.55)
-            )
+            .foregroundColor: theme.mutedInkColor
         ], range: line.lineRange)
+        storage.addAttribute(
+            .leafspanIPadBlockquoteBar,
+            value: IPadLiveMarkdownBlockquoteBar(
+                depth: depthInt,
+                color: theme.blockquoteBorderColor,
+                backgroundColor: theme.blockquoteBackgroundColor
+            ),
+            range: line.fullLineRange
+        )
         hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
     }
 
@@ -622,22 +697,34 @@ enum IPadLiveMarkdownStyler {
         theme: IPadLiveMarkdownTheme,
         hiddenFont: UIFont
     ) {
-        let scale: CGFloat = switch level {
-        case 1: 1.65
-        case 2: 1.38
-        case 3: 1.20
-        case 4: 1.10
-        default: 1.03
-        }
-        let font = IPadLiveMarkdownFontCache.makeBodyFont(size: (theme.bodyFontSize * scale).rounded(), serif: theme.useSerifFont, bold: true, italic: false)
+        let size = fontSize(for: .heading(level: level), theme: theme)
+        let weight: UIFont.Weight = level <= 2 ? theme.headingWeight : .semibold
+        let font = IPadLiveMarkdownFontCache.makeFont(size: size, design: theme.headingDesign, weight: weight, italic: false)
+        let ruleStyle: IPadHeadingRuleStyle = level == 2 ? theme.heading2RuleStyle : .none
+        let hasAccentBar = ruleStyle == .accentBar
         let p = NSMutableParagraphStyle()
         p.lineSpacing = max(2, theme.lineSpacing * 0.6)
         p.paragraphSpacingBefore = level == 1 ? 10 : 8
-        p.paragraphSpacing = 6
+        p.paragraphSpacing = ruleStyle == .underlined ? 9 : (hasAccentBar ? 7 : 6)
+        if hasAccentBar {
+            p.firstLineHeadIndent = 10
+            p.headIndent = 10
+        }
         if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
             p.minimumLineHeight = font.lineHeight
         }
-        storage.addAttributes([.font: font, .paragraphStyle: p], range: line.lineRange)
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: theme.headingColor,
+            .paragraphStyle: p
+        ]
+        if ruleStyle != .none {
+            let decoColor = ruleStyle == .accentBar
+                ? theme.accentColor
+                : theme.headingColor.withAlphaComponent(0.18)
+            attrs[.leafspanIPadHeadingDecoration] = IPadLiveMarkdownHeadingDecoration(style: ruleStyle, color: decoColor)
+        }
+        storage.addAttributes(attrs, range: line.lineRange)
         if let prefix = line.syntaxPrefixRange {
             if isActive {
                 storage.addAttributes([.font: font, .foregroundColor: theme.syntaxRevealColor], range: prefix)
@@ -704,6 +791,13 @@ enum IPadLiveMarkdownStyler {
         }
     }
 
+    static func linkAttributes(
+        forURLString urlString: String,
+        theme: IPadLiveMarkdownTheme
+    ) -> [NSAttributedString.Key: Any] {
+        IPadLiveMarkdownInlineStyler.linkAttributes(forURLString: urlString, theme: theme)
+    }
+
     private static func hideOrRevealPrefix(
         _ prefix: NSRange?,
         in storage: NSTextStorage,
@@ -718,8 +812,10 @@ enum IPadLiveMarkdownStyler {
             storage.addAttributes([.font: hiddenFont, .foregroundColor: UIColor.clear], range: prefix)
         }
     }
+}
 
-    private static func applyInlineSpan(
+private enum IPadLiveMarkdownInlineStyler {
+    static func applyInlineSpan(
         _ span: LeafspanLiveMarkdownInlineSpan,
         to storage: NSTextStorage,
         isActiveLine: Bool,
@@ -748,7 +844,9 @@ enum IPadLiveMarkdownStyler {
             IPadLiveMarkdownFontCache.applyFontTrait(.traitItalic, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
             styleMarker(lead); styleMarker(trail)
         case .boldItalic(let content, let lead, let trail):
-            storage.addAttribute(.font, value: IPadLiveMarkdownFontCache.makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
+            let biDesign = preserveBold ? theme.headingDesign : theme.bodyDesign
+            let biWeight: UIFont.Weight = preserveBold && theme.headingWeight == .bold ? .bold : .semibold
+            storage.addAttribute(.font, value: IPadLiveMarkdownFontCache.makeFont(size: baseFontSize, design: biDesign, weight: biWeight, italic: true), range: content)
             styleMarker(lead); styleMarker(trail)
         case .strikethrough(let content, let lead, let trail):
             storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: theme.mutedInkColor], range: content)
@@ -780,7 +878,7 @@ enum IPadLiveMarkdownStyler {
                 storage.addAttributes([.font: monoFont, .foregroundColor: isActiveLine ? theme.syntaxRevealColor : theme.mutedInkColor], range: trail)
             }
         case .link(let label, let urlString, let lead, let trail):
-            var attrs = Self.linkAttributes(forURLString: urlString, theme: theme)
+            var attrs = linkAttributes(forURLString: urlString, theme: theme)
             if let url = LeafspanWikiLinkCodec.linkURL(for: urlString) {
                 attrs[.link] = url
             }
@@ -789,9 +887,11 @@ enum IPadLiveMarkdownStyler {
         case .wikiLink(let label, let target, let lead, let trail):
             var attrs: [NSAttributedString.Key: Any] = [
                 .foregroundColor: theme.accentColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue,
                 .leafspanIPadInlineCodeBackground: theme.accentColor.withAlphaComponent(0.08)
             ]
+            if !theme.calmInternalLinks {
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue
+            }
             if let url = LeafspanWikiLinkCodec.wikiLinkURL(for: target) {
                 attrs[.link] = url
             }
@@ -824,11 +924,14 @@ enum IPadLiveMarkdownStyler {
                 .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue
             ]
         case .internalWorkspace:
-            return [
+            var attrs: [NSAttributedString.Key: Any] = [
                 .foregroundColor: theme.accentColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue,
                 .leafspanIPadInlineCodeBackground: theme.accentColor.withAlphaComponent(0.08)
             ]
+            if !theme.calmInternalLinks {
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue
+            }
+            return attrs
         }
     }
 }
