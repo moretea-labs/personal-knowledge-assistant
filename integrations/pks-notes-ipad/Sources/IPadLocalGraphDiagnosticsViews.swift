@@ -236,6 +236,9 @@ struct IPadLocalGraphBrokenLinksSection: View {
             }
         }
         .padding(.top, 4)
+        .onChange(of: broken) { _, newBroken in
+            relinkBrokenItem = LeafspanDocumentLinkRepair.reconciledRelinkTarget(relinkBrokenItem, in: newBroken)
+        }
     }
 
     private func brokenRow(for item: LeafspanResolvedLink) -> some View {
@@ -259,9 +262,7 @@ struct IPadLocalGraphBrokenLinksSection: View {
                     relinkBrokenItem = nil
                 } else {
                     relinkBrokenItem = item
-                    relinkQuery = URL(fileURLWithPath: item.link.targetPathComponent)
-                        .deletingPathExtension()
-                        .lastPathComponent
+                    relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
                 }
             } label: {
                 Text(String(localized: "Relink"))
@@ -326,21 +327,12 @@ struct IPadLocalGraphRelinkPicker: View {
     @State private var isRepairing = false
 
     private var candidateDocuments: [LeafspanIndexedDocument] {
-        let q = relinkQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty {
-            return Array(
-                index.allDocuments
-                    .filter { !protectedRelativePaths.contains($0.relativePath) }
-                    .sorted { $0.relativePath < $1.relativePath }
-                    .prefix(6)
-            )
-        }
-        return LeafspanDocumentLinkGraphBuilder.locateNodes(
+        LeafspanDocumentLinkRepair.relinkCandidates(
             in: index,
-            query: q,
+            query: relinkQuery,
             limit: 6,
             excludingRelativePaths: protectedRelativePaths
-        ).compactMap { index.document(at: $0.relativePath) }
+        )
     }
 
     var body: some View {

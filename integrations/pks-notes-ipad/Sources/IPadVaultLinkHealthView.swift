@@ -29,21 +29,12 @@ struct IPadVaultLinkHealthView: View {
     @State private var isRepairing = false
 
     private var relinkCandidates: [LeafspanIndexedDocument] {
-        let q = relinkQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty {
-            return Array(
-                workspaceIndex.allDocuments
-                    .filter { !protectedRelativePaths.contains($0.relativePath) }
-                    .sorted { $0.relativePath < $1.relativePath }
-                    .prefix(12)
-            )
-        }
-        return LeafspanDocumentLinkGraphBuilder.locateNodes(
+        LeafspanDocumentLinkRepair.relinkCandidates(
             in: workspaceIndex,
-            query: q,
+            query: relinkQuery,
             limit: 12,
             excludingRelativePaths: protectedRelativePaths
-        ).compactMap { workspaceIndex.document(at: $0.relativePath) }
+        )
     }
 
     var body: some View {
@@ -62,42 +53,22 @@ struct IPadVaultLinkHealthView: View {
 
             Divider()
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
+            if feedbackMessage != nil || relinkTarget != nil {
+                VStack(alignment: .leading, spacing: 8) {
                     if let feedbackMessage {
-                        HStack(spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.green)
-                            Text(feedbackMessage)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                            Spacer()
-                            Button {
-                                self.feedbackMessage = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .frame(
-                                        minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
-                                        minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
-                                    )
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Dismiss"))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        feedbackBanner(feedbackMessage)
                     }
-
                     if let targetItem = relinkTarget {
                         relinkCard(for: targetItem)
                     }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+            }
 
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
                     switch selectedTab {
                     case .broken:
                         brokenTabContent
@@ -124,6 +95,9 @@ struct IPadVaultLinkHealthView: View {
             relinkTarget = nil
             feedbackMessage = nil
         }
+        .onChange(of: report.brokenLinks) { _, newBroken in
+            relinkTarget = LeafspanDocumentLinkRepair.reconciledRelinkTarget(relinkTarget, in: newBroken)
+        }
         .alert(
             String(localized: "Action Failed"),
             isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
@@ -132,6 +106,36 @@ struct IPadVaultLinkHealthView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+    }
+
+    private func feedbackBanner(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer()
+            Button {
+                feedbackMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(
+                        minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                        minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Dismiss"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func relinkCard(for targetItem: LeafspanResolvedLink) -> some View {
@@ -159,6 +163,22 @@ struct IPadVaultLinkHealthView: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.caption)
                 .autocorrectionDisabled()
+            if relinkCandidates.count > 3 {
+                ScrollView {
+                    relinkCandidateList(for: targetItem)
+                }
+                .frame(height: 148)
+            } else {
+                relinkCandidateList(for: targetItem)
+            }
+        }
+        .padding(10)
+        .background(accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func relinkCandidateList(for targetItem: LeafspanResolvedLink) -> some View {
+        LazyVStack(alignment: .leading, spacing: 2) {
             if relinkCandidates.isEmpty {
                 Text(String(localized: "No matching notes found."))
                     .font(.caption)
@@ -203,8 +223,6 @@ struct IPadVaultLinkHealthView: View {
                 }
             }
         }
-        .padding(10)
-        .background(accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     @ViewBuilder
@@ -256,9 +274,7 @@ struct IPadVaultLinkHealthView: View {
                     Spacer(minLength: 4)
                     Button {
                         relinkTarget = item
-                        relinkQuery = URL(fileURLWithPath: item.link.targetPathComponent)
-                            .deletingPathExtension()
-                            .lastPathComponent
+                        relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
                     } label: {
                         Text(String(localized: "Relink"))
                             .font(.caption2.weight(.semibold))
@@ -276,6 +292,9 @@ struct IPadVaultLinkHealthView: View {
                                 errorMessage = err
                                 feedbackMessage = nil
                             } else {
+                                if relinkTarget?.id == item.id {
+                                    relinkTarget = nil
+                                }
                                 feedbackMessage = String(localized: "Created missing note")
                             }
                         } label: {

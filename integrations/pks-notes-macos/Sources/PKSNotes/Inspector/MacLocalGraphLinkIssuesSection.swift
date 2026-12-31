@@ -122,6 +122,9 @@ struct MacLocalGraphLinkIssuesSection: View {
             showAllAmbiguousLinks = false
             relinkBrokenItem = nil
         }
+        .onChange(of: brokenLinks) { _, newBroken in
+            relinkBrokenItem = LeafspanDocumentLinkRepair.reconciledRelinkTarget(relinkBrokenItem, in: newBroken)
+        }
     }
 
     private var brokenLinksSection: some View {
@@ -181,9 +184,7 @@ struct MacLocalGraphLinkIssuesSection: View {
                     relinkBrokenItem = nil
                 } else {
                     relinkBrokenItem = item
-                    relinkQuery = URL(fileURLWithPath: item.link.targetPathComponent)
-                        .deletingPathExtension()
-                        .lastPathComponent
+                    relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
                 }
             } label: {
                 Image(systemName: "arrow.triangle.2.circlepath")
@@ -227,10 +228,11 @@ struct MacLocalGraphLinkIssuesSection: View {
     }
 
     private func inlineRelinkPicker(for item: LeafspanResolvedLink, in index: LeafspanWorkspaceIndex) -> some View {
-        let q = relinkQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let docs: [LeafspanIndexedDocument] = q.isEmpty
-            ? Array(index.allDocuments.sorted { $0.relativePath < $1.relativePath }.prefix(6))
-            : index.search(query: q, limit: 6).compactMap { index.document(at: $0.relativePath) }
+        let docs = LeafspanDocumentLinkRepair.relinkCandidates(
+            in: index,
+            query: relinkQuery,
+            limit: 6
+        )
 
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {

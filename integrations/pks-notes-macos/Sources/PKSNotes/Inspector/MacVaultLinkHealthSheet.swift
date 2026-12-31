@@ -63,23 +63,11 @@ struct MacVaultLinkHealthSheet: View {
     }
 
     private var relinkCandidates: [LeafspanIndexedDocument] {
-        let q = relinkSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let docs = workspaceIndex.allDocuments
-        if q.isEmpty {
-            return Array(
-                docs.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
-                    .prefix(24)
-            )
-        }
-        let hits = workspaceIndex.search(query: q, limit: 24)
-        var seen: Set<String> = []
-        var ordered: [LeafspanIndexedDocument] = []
-        for hit in hits {
-            if let doc = workspaceIndex.document(at: hit.relativePath), seen.insert(doc.relativePath).inserted {
-                ordered.append(doc)
-            }
-        }
-        return ordered
+        LeafspanDocumentLinkRepair.relinkCandidates(
+            in: workspaceIndex,
+            query: relinkSearchQuery,
+            limit: 24
+        )
     }
 
     var body: some View {
@@ -212,6 +200,9 @@ struct MacVaultLinkHealthSheet: View {
                 selectedTab = .orphans
             }
         }
+        .onChange(of: report.brokenLinks) { _, newBroken in
+            relinkTarget = LeafspanDocumentLinkRepair.reconciledRelinkTarget(relinkTarget, in: newBroken)
+        }
     }
 
     private func tabPill(_ tab: Tab, icon: String, label: String, count: Int, tint: Color) -> some View {
@@ -283,9 +274,7 @@ struct MacVaultLinkHealthSheet: View {
             Spacer(minLength: 8)
             Button(language.localized(en: "Relink…", zh: "重新链接…", ja: "再リンク…")) {
                 relinkTarget = item
-                relinkSearchQuery = URL(fileURLWithPath: item.link.targetPathComponent)
-                    .deletingPathExtension()
-                    .lastPathComponent
+                relinkSearchQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
             }
             .controlSize(.small)
             .accessibilityIdentifier("pks-link-health-relink-\(item.link.rawTarget)")
@@ -296,6 +285,9 @@ struct MacVaultLinkHealthSheet: View {
                         actionFeedback = error
                         actionIsError = true
                     } else {
+                        if relinkTarget?.id == item.id {
+                            relinkTarget = nil
+                        }
                         actionFeedback = language.localized(
                             en: "Created note for \"\(item.link.rawTarget)\"",
                             zh: "已新建笔记「\(item.link.rawTarget)」",

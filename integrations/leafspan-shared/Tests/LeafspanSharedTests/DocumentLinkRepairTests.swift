@@ -240,4 +240,48 @@ final class DocumentLinkRepairTests: XCTestCase {
         XCTAssertNil(noOpResult)
         XCTAssertEqual(try Data(contentsOf: bomCRLFURL), updatedBOMData)
     }
+
+    func testRelinkCandidateSearchRanksTitleAndPathAndReconcilesResolvedTarget() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        _ = try write("# Hub\n\n[[MissingOne]] [[MissingTwo]]\n", to: "Hub.md", in: root)
+        _ = try write("# Unrelated Body\n\nMentions Architecture in body text.\n", to: "Notes/BodyMention.md", in: root)
+        _ = try write("# Architecture\n\nCore doc.\n", to: "Guides/Architecture.md", in: root)
+        _ = try write("# Secret\n", to: "Private/Architecture.md", in: root)
+
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+
+        let ranked = LeafspanDocumentLinkRepair.relinkCandidates(
+            in: index,
+            query: "Architecture",
+            limit: 10,
+            excludingRelativePaths: ["Private/Architecture.md"]
+        )
+        XCTAssertEqual(ranked.first?.relativePath, "Guides/Architecture.md")
+        XCTAssertFalse(ranked.contains(where: { $0.relativePath == "Private/Architecture.md" }))
+
+        let sortedAll = LeafspanDocumentLinkRepair.relinkCandidates(
+            in: index,
+            query: "   ",
+            limit: 2,
+            excludingRelativePaths: ["Private/Architecture.md"]
+        )
+        XCTAssertEqual(sortedAll.count, 2)
+        XCTAssertEqual(sortedAll.map(\.relativePath), ["Guides/Architecture.md", "Hub.md"])
+
+        let reportBefore = LeafspanDocumentLinkGraphBuilder.vaultLinkHealth(from: index)
+        let missingOne = try XCTUnwrap(reportBefore.brokenLinks.first(where: { $0.link.rawTarget == "MissingOne" }))
+        XCTAssertEqual(LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: missingOne.link), "MissingOne")
+        XCTAssertEqual(
+            LeafspanDocumentLinkRepair.reconciledRelinkTarget(missingOne, in: reportBefore.brokenLinks),
+            missingOne
+        )
+
+        let remainingOnly = reportBefore.brokenLinks.filter { $0.link.rawTarget == "MissingTwo" }
+        XCTAssertNil(
+            LeafspanDocumentLinkRepair.reconciledRelinkTarget(missingOne, in: remainingOnly),
+            "Relink picker must dismiss when the targeted broken link is resolved"
+        )
+    }
 }

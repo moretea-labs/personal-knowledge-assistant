@@ -148,6 +148,7 @@ struct LocalRelationshipGraphView: View {
                     markdown: rewritten.markdown
                 )
             }
+            onWorkspaceMutated?()
             brokenLinkCreationError = nil
             return nil
         }
@@ -199,6 +200,7 @@ struct LocalRelationshipGraphView: View {
                     markdown: rewritten.markdown
                 )
             }
+            onWorkspaceMutated?()
             brokenLinkCreationError = nil
             return nil
         } catch {

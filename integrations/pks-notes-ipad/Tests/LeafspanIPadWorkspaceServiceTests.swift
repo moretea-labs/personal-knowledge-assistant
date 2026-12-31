@@ -1228,5 +1228,15 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
             notesDir.appendingPathComponent("TopicB.md").standardizedFileURL
         )
         XCTAssertNil(validOutcome.errorMessage)
+
+        let updatedIndex = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+        let afterReport = LeafspanDocumentLinkGraphBuilder.vaultLinkHealth(from: updatedIndex)
+        let topicALink = try XCTUnwrap(afterReport.brokenLinks.first(where: { $0.link.rawTarget == "TopicA" }))
+        XCTAssertEqual(
+            LeafspanDocumentLinkRepair.reconciledRelinkTarget(topicALink, in: afterReport.brokenLinks),
+            topicALink
+        )
+        let resolvedAfter = afterReport.brokenLinks.filter { $0.link.rawTarget != "TopicA" }
+        XCTAssertNil(LeafspanDocumentLinkRepair.reconciledRelinkTarget(topicALink, in: resolvedAfter))
     }
 }

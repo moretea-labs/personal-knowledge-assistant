@@ -192,6 +192,53 @@ public enum LeafspanDocumentLinkRepair: Sendable {
         }
     }
 
+    /// Extracts the default search query stem for relinking a broken link target.
+    public static func suggestedRelinkQuery(for link: LeafspanIndexedLink) -> String {
+        URL(fileURLWithPath: link.targetPathComponent)
+            .deletingPathExtension()
+            .lastPathComponent
+    }
+
+    /// Clears `current` when the broken link is no longer present in `brokenLinks`
+    /// (for example after `Create` or an external edit resolves it).
+    public static func reconciledRelinkTarget(
+        _ current: LeafspanResolvedLink?,
+        in brokenLinks: [LeafspanResolvedLink]
+    ) -> LeafspanResolvedLink? {
+        guard let current else { return nil }
+        return brokenLinks.first(where: { $0.id == current.id })
+    }
+
+    /// Returns candidate documents for relinking a broken link, ranking title/path
+    /// matches via `LeafspanDocumentLinkGraphBuilder.locateNodes` when `query` is
+    /// non-empty and falling back to sorted non-excluded documents otherwise.
+    public static func relinkCandidates(
+        in index: LeafspanWorkspaceIndex,
+        query: String,
+        limit: Int,
+        excludingRelativePaths: Set<String> = []
+    ) -> [LeafspanIndexedDocument] {
+        guard limit > 0 else { return [] }
+        let normalizedExcluded = Set(
+            excludingRelativePaths.map { LeafspanWorkspaceIndex.normalizeRelativePath($0) }
+        )
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return Array(
+                index.allDocuments
+                    .filter { !normalizedExcluded.contains(LeafspanWorkspaceIndex.normalizeRelativePath($0.relativePath)) }
+                    .sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+                    .prefix(limit)
+            )
+        }
+        return LeafspanDocumentLinkGraphBuilder.locateNodes(
+            in: index,
+            query: trimmed,
+            limit: limit,
+            excludingRelativePaths: normalizedExcluded
+        ).compactMap { index.document(at: $0.relativePath) }
+    }
+
     /// Computes the cleanest wikilink target for `targetRelativePath`.
     /// Strips `.md`/`.markdown` extensions for Markdown notes, and keeps folder
     /// qualification when `preferFolderQualified` is true or multiple notes in

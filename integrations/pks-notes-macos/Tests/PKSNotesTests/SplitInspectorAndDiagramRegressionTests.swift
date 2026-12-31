@@ -521,5 +521,13 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
             notesDir.appendingPathComponent("MissingNote.md").resolvingSymlinksInPath().standardizedFileURL
         )
         XCTAssertNil(validOutcome.errorMessage)
+
+        let indexedAfter = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+        let candidates = LeafspanDocumentLinkRepair.relinkCandidates(
+            in: indexedAfter,
+            query: "MissingNote",
+            limit: 6
+        )
+        XCTAssertEqual(candidates.first?.relativePath, "Notes/MissingNote.md")
     }
 }
