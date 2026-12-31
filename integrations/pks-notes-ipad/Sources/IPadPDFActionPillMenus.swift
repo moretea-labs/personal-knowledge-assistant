@@ -701,8 +701,11 @@ struct IPadPDFMindMapProjectionSheet: View {
             Form {
                 Section {
                     Toggle(String(localized: "Include PDF outline"), isOn: $includeOutline)
+                        .accessibilityIdentifier("leafspan.pdf.projectMindMap.includeOutline")
                     Toggle(String(localized: "Include highlights & notes"), isOn: $includeAnnotations)
+                        .accessibilityIdentifier("leafspan.pdf.projectMindMap.includeAnnotations")
                     Toggle(String(localized: "Include YAML frontmatter"), isOn: $includeFrontmatter)
+                        .accessibilityIdentifier("leafspan.pdf.projectMindMap.includeFrontmatter")
                 } header: {
                     Text(pdfTitle)
                         .lineLimit(1)
@@ -733,6 +736,7 @@ struct IPadPDFMindMapProjectionSheet: View {
                             )
                         }
                         .disabled(!includeAnnotations)
+                        .accessibilityIdentifier("leafspan.pdf.projectMindMap.syncExisting")
                     } footer: {
                         Text(activeStudyNoteTitle)
                     }
@@ -745,11 +749,13 @@ struct IPadPDFMindMapProjectionSheet: View {
                     Button(String(localized: "Cancel"), role: .cancel) {
                         onCancel()
                     }
+                    .accessibilityIdentifier("leafspan.pdf.projectMindMap.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Create Mind Map")) {
                         onCreate(options)
                     }
+                    .accessibilityIdentifier("leafspan.pdf.projectMindMap.create")
                 }
             }
         }

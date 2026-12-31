@@ -1723,6 +1723,33 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(projectItem.waitForExistence(timeout: 5))
         projectItem.tap()
 
+        let createButton = app.buttons["leafspan.pdf.projectMindMap.create"]
+        let cancelButton = app.buttons["leafspan.pdf.projectMindMap.cancel"]
+        XCTAssertTrue(createButton.waitForExistence(timeout: 5), "Projection options sheet should present Create Mind Map button")
+        XCTAssertTrue(cancelButton.exists, "Projection options sheet should present Cancel button")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("pdf_project_to_mindmap_sheet.png"), options: .atomic)
+        }
+
+        // Verify Cancel dismisses cleanly without opening a Mind Map, then reopen and confirm.
+        cancelButton.tap()
+        XCTAssertFalse(createButton.waitForExistence(timeout: 1))
+
+        if studyNoteMenuButton.exists {
+            studyNoteMenuButton.press(forDuration: 0.6)
+        } else {
+            XCTAssertTrue(moreMenuButton.waitForExistence(timeout: 4))
+            moreMenuButton.tap()
+        }
+        XCTAssertTrue(projectItem.waitForExistence(timeout: 5))
+        projectItem.tap()
+        XCTAssertTrue(createButton.waitForExistence(timeout: 5))
+        createButton.tap()
+
         let fitCanvas = app.buttons["leafspan.mindmap.canvas.fit"]
         let compactPicker = app.descendants(matching: .any)["leafspan.mindmap.compactModePicker"]
         let openedMindMap = fitCanvas.waitForExistence(timeout: 10) || compactPicker.waitForExistence(timeout: 2)

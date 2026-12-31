@@ -291,6 +291,10 @@ final class LeafspanIPadPDFJumpBackUITests: XCTestCase {
         XCTAssertTrue(projectItem.waitForExistence(timeout: 5))
         projectItem.tap()
 
+        let createButton = app.buttons["leafspan.pdf.projectMindMap.create"]
+        XCTAssertTrue(createButton.waitForExistence(timeout: 5), "Projection options sheet should present Create Mind Map button")
+        createButton.tap()
+
         let canvasLink = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "leafspan.mindmap.node.link.")
         ).firstMatch
