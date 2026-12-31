@@ -123,12 +123,18 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             context.coordinator.isProgrammaticUpdate = true
             if noteChanged {
                 textView.applyNoteSwitchText(text)
-                // Reset clip origin to top BEFORE restyling/copy-button placement so
-                // non-contiguous TextKit layout only inspects the new note's first screen,
-                // never the previous note's deep scroll offset.
-                if scrollView.contentView.bounds.origin != .zero {
-                    scrollView.contentView.scroll(to: .zero)
+                // Jump straight to the stored scroll offset (or .zero if none) with animations
+                // disabled so switching notes lands on the last preview position in one step
+                // instead of flashing to the top and then jumping back down.
+                let storedY = CGFloat(DocumentEditorPositionStore.position(for: effectiveDocumentIdentity)?.scrollY ?? 0)
+                let maxY = scrollView.documentView.map { max(0, $0.bounds.height - scrollView.contentView.bounds.height) } ?? storedY
+                let targetOrigin = NSPoint(x: 0, y: min(max(0, storedY), maxY))
+                if scrollView.contentView.bounds.origin != targetOrigin {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    scrollView.contentView.scroll(to: targetOrigin)
                     scrollView.reflectScrolledClipView(scrollView.contentView)
+                    CATransaction.commit()
                 }
             } else {
                 textView.applyExternalTextPreservingUndo(text, selection: textView.selectedRange())

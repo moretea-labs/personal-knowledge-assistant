@@ -178,10 +178,15 @@ struct LeafspanDiagramSurface: View {
     private func controlIcon(_ systemName: String) -> some View {
         Image(systemName: systemName)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(theme.ink.opacity(0.72))
-            .frame(width: 28, height: 28)
-            .background(.ultraThinMaterial, in: Circle())
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(theme.ink.opacity(0.68))
+            .frame(width: 24, height: 24)
+            .background(theme.codeBackground.opacity(0.92), in: Circle())
+            .overlay(
+                Circle()
+                    .strokeBorder(theme.ink.opacity(0.12), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            )
             .contentShape(Circle())
     }
 

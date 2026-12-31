@@ -212,22 +212,44 @@ enum WorkspaceFiles {
 
     /// Reads and decodes UTF-8, UTF-8 BOM, UTF-16LE, or UTF-16BE Markdown
     /// while preserving encoding and line-ending metadata for lossless round-trips.
-    static func readDecodedForOpening(_ url: URL) async throws -> (decoded: LeafspanDecodedText, stamp: WorkspaceFileStamp) {
-        let (data, stamp) = try await readStableDataForOpening(url)
+    static func readDecodedForOpening(
+        _ url: URL,
+        knownStamp: WorkspaceFileStamp? = nil
+    ) async throws -> (decoded: LeafspanDecodedText, stamp: WorkspaceFileStamp) {
+        let (data, stamp) = try await readStableDataForOpening(url, knownStamp: knownStamp)
         let decoded = try LeafspanTextEncodingPolicy.decode(data).get()
         return (decoded, stamp)
     }
 
-    private static func readStableDataForOpening(_ url: URL) async throws -> (data: Data, stamp: WorkspaceFileStamp) {
-        if isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) {
+    private static func readStableDataForOpening(
+        _ url: URL,
+        knownStamp: WorkspaceFileStamp? = nil
+    ) async throws -> (data: Data, stamp: WorkspaceFileStamp) {
+        if knownStamp == nil,
+           isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) {
             try await hydrateUbiquitousItemIfNeeded(url)
         }
 
         for attempt in 0..<4 {
             try Task.checkCancellation()
-            guard isRegularFile(url) else { throw CocoaError(.fileReadNoPermission) }
-            guard let before = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
-            let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
+            let before: WorkspaceFileStamp
+            if attempt == 0, let knownStamp {
+                before = knownStamp
+            } else {
+                guard isRegularFile(url) else { throw CocoaError(.fileReadNoPermission) }
+                guard let stamp = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
+                before = stamp
+            }
+            // Local/materialized files read directly with a before/after POSIX
+            // stamp check so switching notes inside iCloud Drive never blocks on
+            // an NSFileCoordinator IPC round-trip. Fall back to coordinated read
+            // only if the direct read fails or the stamp changes concurrently.
+            let data: Data
+            if attempt == 0, let directData = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
+                data = directData
+            } else {
+                data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
+            }
             guard let after = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
             if before == after { return (data, after) }
             if attempt < 3 {

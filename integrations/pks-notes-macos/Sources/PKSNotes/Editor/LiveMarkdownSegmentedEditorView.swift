@@ -36,6 +36,7 @@ struct LiveMarkdownSegmentedEditorView: View {
     let onApplyJumpRequest: (LiveMarkdownJumpRequest, [MacLiveDocumentSegment], ScrollViewProxy) -> Void
     let onApplyFindJumpRequest: (LiveMarkdownJumpRequest?, [MacLiveDocumentSegment], ScrollViewProxy) -> Void
     let onInvalidateScrollGuard: () -> Void
+    @State private var enclosingScrollView: NSScrollView?
 
     var body: some View {
         let indexedSegments = segments.enumerated().map {
@@ -66,11 +67,13 @@ struct LiveMarkdownSegmentedEditorView: View {
                     EnclosingScrollViewProbe { scrollView in
                         scrollView.hasHorizontalScroller = false
                         LeafspanScrollChrome.apply(to: scrollView)
+                        if enclosingScrollView !== scrollView {
+                            DispatchQueue.main.async { enclosingScrollView = scrollView }
+                        }
                     }
                     .frame(width: 0, height: 0)
                 }
             }
-            .id(effectiveDocumentIdentity)
             .onAppear {
                 let targetSegments = cachedSegments.isEmpty ? segments : cachedSegments
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
@@ -78,9 +81,32 @@ struct LiveMarkdownSegmentedEditorView: View {
                 }
                 onApplyFindJumpRequest(findJumpRequest, targetSegments, proxy)
             }
-            .onChange(of: effectiveDocumentIdentity) { _, _ in
+            .onChange(of: effectiveDocumentIdentity) { oldID, newID in
+                if let sv = enclosingScrollView {
+                    let previousY = Double(max(0, sv.contentView.bounds.origin.y))
+                    if !oldID.isEmpty {
+                        let existing = DocumentEditorPositionStore.position(for: oldID)
+                        DocumentEditorPositionStore.set(
+                            DocumentEditorPosition(
+                                selectionLocation: existing?.selectionLocation ?? 0,
+                                selectionLength: existing?.selectionLength ?? 0,
+                                scrollY: previousY
+                            ),
+                            for: oldID
+                        )
+                    }
+                }
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
                     onApplyJumpRequest(req, cachedSegments, proxy)
+                } else if let sv = enclosingScrollView {
+                    let storedY = CGFloat(DocumentEditorPositionStore.position(for: newID)?.scrollY ?? 0)
+                    let maxY = sv.documentView.map { max(0, $0.bounds.height - sv.contentView.bounds.height) } ?? storedY
+                    let targetY = min(max(0, storedY), maxY)
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    sv.contentView.scroll(to: NSPoint(x: sv.contentView.bounds.origin.x, y: targetY))
+                    sv.reflectScrolledClipView(sv.contentView)
+                    CATransaction.commit()
                 }
                 onApplyFindJumpRequest(findJumpRequest, cachedSegments, proxy)
             }
@@ -103,7 +129,21 @@ struct LiveMarkdownSegmentedEditorView: View {
             .onChange(of: findJumpRequest) { _, req in
                 onApplyFindJumpRequest(req, cachedSegments, proxy)
             }
-            .onDisappear { onInvalidateScrollGuard() }
+            .onDisappear {
+                if let sv = enclosingScrollView, !effectiveDocumentIdentity.isEmpty {
+                    let currentY = Double(max(0, sv.contentView.bounds.origin.y))
+                    let existing = DocumentEditorPositionStore.position(for: effectiveDocumentIdentity)
+                    DocumentEditorPositionStore.set(
+                        DocumentEditorPosition(
+                            selectionLocation: existing?.selectionLocation ?? 0,
+                            selectionLength: existing?.selectionLength ?? 0,
+                            scrollY: currentY
+                        ),
+                        for: effectiveDocumentIdentity
+                    )
+                }
+                onInvalidateScrollGuard()
+            }
         }
     }
 

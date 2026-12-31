@@ -305,7 +305,7 @@ struct PKSNotesApp: App {
                     )
                 )
             }
-            CommandMenu("Leafspan") {
+            CommandMenu("Navigate") {
                 Button(language.text("Command Palette…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.commandPalette, object: nil)
                 }
@@ -1359,8 +1359,8 @@ struct NotesWindow: View {
                 }
             }
         }
-        // Reserve the progress slot even when idle so toolbar controls never reflow.
-        .frame(width: 18, height: 18)
+        // Reserve the standard toolbar icon slot even when idle so controls stay evenly aligned.
+        .frame(width: NotesGeometry.toolbarTarget, height: NotesGeometry.toolbarTarget)
     }
 
     private func titlebarAncestorFolders(for fileURL: URL) -> [URL] {
@@ -1411,7 +1411,7 @@ struct NotesWindow: View {
                             let parentFolder = activeDocumentFileURL?.deletingLastPathComponent().lastPathComponent
                             let hasVisibleParent = parentFolder.map { !$0.isEmpty && $0 != "/" } ?? false
                             if hasVisibleParent, let folderName = parentFolder {
-                                Text(folderName)
+                                Text("\(folderName) /")
                                     .font(.system(size: 12.5, weight: .regular))
                                     .foregroundStyle(.secondary.opacity(0.66))
                                     .lineLimit(1)
@@ -1420,11 +1420,6 @@ struct NotesWindow: View {
                                     .help(path.fullPath)
                                     .accessibilityLabel(path.breadcrumb)
                                     .accessibilityIdentifier("pks-document-path-toolbar")
-
-                                Text("/")
-                                    .font(.system(size: 12, weight: .regular))
-                                    .foregroundStyle(.secondary.opacity(0.4))
-                                    .accessibilityHidden(true)
                             }
                         }
 
@@ -1570,8 +1565,8 @@ struct NotesWindow: View {
                 }
             }
             // Keep the title slot flexible up to 220pt so long filenames truncate
-            // cleanly inside .navigation and narrow windows (920-960pt) keep core actions visible.
-            .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
+            // cleanly inside .navigation so the parent breadcrumb, title, and hover copy buttons never collapse or overlap.
+            .frame(minWidth: 0, maxWidth: 360, alignment: .leading)
         }
         .accessibilityHidden(!hasActiveDocumentTitle)
     }
@@ -4433,6 +4428,7 @@ struct NotesWindow: View {
                     .font(.system(size: 10.5, weight: .regular))
                     .foregroundStyle(.tertiary)
                     .frame(width: 20, height: 20)
+                    .padding(.leading, 6)
                     .padding(.trailing, 4)
                     .allowsHitTesting(false)
                     .help(language.localized(en: "Not downloaded locally yet. Clicking will download from cloud first.", zh: "尚未下载到本地，点击后将先从云端下载。", ja: "まだローカルにダウンロードされていません。クリックするとクラウドからダウンロードします。"))
@@ -4897,17 +4893,20 @@ struct NotesWindow: View {
                 && model.previewImage == nil
                 && !model.isTransientExternalDocument {
                 ToolbarItem(id: "mind-map-toggle", placement: .primaryAction) {
-                    HStack(spacing: 0) {
-                        LeafspanHoverIconButton(symbol: "point.3.connected.trianglepath.dotted", isActive: showingMindMap) {
-                            mindMapToggleBinding.wrappedValue = isLivePreviewEngine ? !showingMindMap : true
-                        }
-                        .frame(width: 28, height: 28)
-                        .help(language.text("Mind Map"))
-                        .accessibilityLabel(language.text("Mind Map"))
-                        .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
-                        .accessibilityIdentifier("pks-mind-map-toggle")
+                    LeafspanHoverIconButton(
+                        symbol: "point.3.connected.trianglepath.dotted",
+                        isActive: showingMindMap,
+                        size: NotesGeometry.toolbarTarget,
+                        cornerRadius: LeafspanRawTokens.Radius.control,
+                        symbolSize: NotesGeometry.symbolSize
+                    ) {
+                        mindMapToggleBinding.wrappedValue = isLivePreviewEngine ? !showingMindMap : true
                     }
-                    .frame(height: 34)
+                    .frame(width: NotesGeometry.toolbarTarget, height: NotesGeometry.toolbarTarget)
+                    .help(language.text("Mind Map"))
+                    .accessibilityLabel(language.text("Mind Map"))
+                    .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
+                    .accessibilityIdentifier("pks-mind-map-toggle")
                 }
             }
 
@@ -4924,7 +4923,8 @@ struct NotesWindow: View {
                                 && path != secondaryPath
                         }
                     }()
-                    Menu {
+                    LeafspanHoverContainer { isHovered in
+                        Menu {
                         Section(language.text("Open File Side by Side")) {
                             Button {
                                 openEmptySecondaryPane()
@@ -5002,24 +5002,22 @@ struct NotesWindow: View {
                                 Label(language.text("Close split pane"), systemImage: "xmark")
                             }
                         }
-                    } label: {
-                        LeafspanHoverContainer { isHovered in
+                        } label: {
                             LeafspanIcon(.columns2, size: NotesGeometry.symbolSize, strokeWidth: 1.5)
                                 .modifier(LeafspanChromeIconLabel(
                                     hovered: isHovered,
                                     active: isAnySplitActive,
-                                    target: 28,
+                                    target: NotesGeometry.toolbarTarget,
                                     cornerRadius: LeafspanRawTokens.Radius.control
                                 ))
                         }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .frame(width: NotesGeometry.toolbarTarget, height: NotesGeometry.toolbarTarget)
+                        .help(WorkspaceChromeCopy.splitViewToolbarTooltip(language))
+                        .accessibilityLabel(language.text("Split View"))
+                        .accessibilityIdentifier("pks-unified-split-menu")
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .frame(width: 28, height: 28)
-                    .help(WorkspaceChromeCopy.splitViewToolbarTooltip(language))
-                    .accessibilityLabel(language.text("Split View"))
-                    .accessibilityIdentifier("pks-unified-split-menu")
                 }
             }
 
@@ -5135,16 +5133,16 @@ struct NotesWindow: View {
                 && model.externalBody == nil {
                 ToolbarItem(id: "outline-toggle", placement: .primaryAction) {
                     let primaryInspectorAvailable = hasPrimaryInspectorContent
-                    HStack(spacing: 4) {
-                        LeafspanToolbarGroupDivider()
-                        LeafspanHoverIconButton(
-                            symbol: showingMindMap ? "info.circle" : "list.bullet.indent",
-                            isActive: showingOutline
-                        ) {
-                            toggleOutline()
-                        }
-                        .frame(width: 28, height: 28)
+                    LeafspanHoverIconButton(
+                        symbol: showingMindMap ? "info.circle" : "list.bullet.indent",
+                        isActive: showingOutline,
+                        size: NotesGeometry.toolbarTarget,
+                        cornerRadius: LeafspanRawTokens.Radius.control,
+                        symbolSize: NotesGeometry.symbolSize
+                    ) {
+                        toggleOutline()
                     }
+                    .frame(width: NotesGeometry.toolbarTarget, height: NotesGeometry.toolbarTarget)
                     .disabled(!primaryInspectorAvailable)
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .help(language.text(showingMindMap ? "Node Details" : "Document Outline"))
@@ -5164,11 +5162,14 @@ struct NotesWindow: View {
                 ToolbarItem(id: "relationships-toggle", placement: .primaryAction) {
                     LeafspanHoverIconButton(
                         symbol: "link",
-                        isActive: showingBacklinks
+                        isActive: showingBacklinks,
+                        size: NotesGeometry.toolbarTarget,
+                        cornerRadius: LeafspanRawTokens.Radius.control,
+                        symbolSize: NotesGeometry.symbolSize
                     ) {
                         toggleRelationships()
                     }
-                    .frame(width: 28, height: 28)
+                    .frame(width: NotesGeometry.toolbarTarget, height: NotesGeometry.toolbarTarget)
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                     .help(language.text("Links and related notes"))
                     .accessibilityLabel(language.text("Links and related notes"))
@@ -5180,10 +5181,10 @@ struct NotesWindow: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                LeafspanToolbarGroupDivider()
                 toolbarProgressIndicator
 
-                Menu {
+                LeafspanHoverContainer { isHovered in
+                    Menu {
                     if model.isAnonymousDraft && model.externalBody == nil {
                         Button(language.text("Save As…"), systemImage: "square.and.arrow.down") { _ = model.saveAs() }
                         Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
@@ -5230,18 +5231,21 @@ struct NotesWindow: View {
                             }
                         }
                     }
-                } label: {
-                    LeafspanHoverContainer { isHovered in
+                    } label: {
                         toolbarSymbol("ellipsis.circle")
-                            .modifier(LeafspanChromeIconLabel(hovered: isHovered))
+                            .modifier(LeafspanChromeIconLabel(
+                                hovered: isHovered,
+                                target: NotesGeometry.toolbarTarget,
+                                cornerRadius: LeafspanRawTokens.Radius.control
+                            ))
                     }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: NotesGeometry.toolbarTarget, height: NotesGeometry.toolbarTarget)
+                    .help(language.text("More Actions"))
+                    .accessibilityLabel(language.text("More Actions"))
+                    .accessibilityIdentifier("pks-file-actions-menu")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 28, height: 28)
-                .help(language.text("More Actions"))
-                .accessibilityLabel(language.text("More Actions"))
-                .accessibilityIdentifier("pks-file-actions-menu")
             }
     }
 

@@ -415,14 +415,33 @@ struct LeafspanIcon: View {
 
     var body: some View {
         if let icon {
-            let snapped = RadixIconCache.snappedPointSize(size)
-            Image(nsImage: RadixIconCache.shared.templateImage(for: icon, pointSize: snapped))
+            let scale = icon.opticalScale
+            let renderSize = scale == 1.0
+                ? RadixIconCache.snappedPointSize(size)
+                : max(10.0, ((size * scale) * 2.0).rounded() / 2.0)
+            Image(nsImage: RadixIconCache.shared.templateImage(for: icon, pointSize: renderSize))
                 .renderingMode(.template)
-                .frame(width: snapped, height: snapped)
+                .frame(width: renderSize, height: renderSize)
         } else if let fallbackSystemName {
             Image(systemName: fallbackSystemName)
                 .font(.system(size: size, weight: .regular))
                 .frame(width: size, height: size)
+        }
+    }
+}
+
+extension LucideIcon {
+    /// Optical size compensation so icons with very different bounding-box densities
+    /// (e.g., filled split-pane rectangle vs. thin horizontal list bars or ellipsis dots)
+    /// appear visually balanced in toolbars rather than merely numerically equal.
+    var opticalScale: CGFloat {
+        switch self {
+        case .columns2: return 0.86
+        case .network:  return 0.94
+        case .cloud:    return 1.06
+        case .listTree: return 1.10
+        case .ellipsis: return 1.10
+        default:        return 1.0
         }
     }
 }

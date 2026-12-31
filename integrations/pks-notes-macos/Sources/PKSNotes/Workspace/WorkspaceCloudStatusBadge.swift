@@ -184,15 +184,21 @@ struct WorkspaceCloudStatusBadgeView: View {
     var body: some View {
         Group {
             if let badge = descriptor(for: observer.status) {
-                Button {
-                    showingPopover.toggle()
-                } label: {
-                    LeafspanIcon(systemName: badge.symbol, size: 14.5, strokeWidth: 1.4)
-                        .foregroundStyle(badge.color)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
+                LeafspanHoverContainer { isHovered in
+                    Button {
+                        showingPopover.toggle()
+                    } label: {
+                        LeafspanIcon(systemName: badge.symbol, size: NotesGeometry.symbolSize, strokeWidth: 1.5)
+                            .foregroundStyle(showingPopover || isHovered ? badge.color : badge.color.opacity(0.9))
+                            .modifier(LeafspanChromeIconLabel(
+                                hovered: isHovered,
+                                active: showingPopover,
+                                target: NotesGeometry.toolbarTarget,
+                                cornerRadius: LeafspanRawTokens.Radius.control
+                            ))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
                 .help(badge.tooltip)
                 .accessibilityLabel(badge.tooltip)
                 .accessibilityIdentifier("pks-cloud-status-badge")

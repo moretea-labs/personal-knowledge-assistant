@@ -240,7 +240,10 @@ final class NotesModel: ObservableObject {
     private(set) var draftRevision: UInt64 = 0
     private(set) var bodyRevision: UInt64 = 0
 
+    private var suppressDocumentContentPublish = false
+
     private func publishDocumentContentState() {
+        guard !suppressDocumentContentPublish else { return }
         documentContentState.update(
             draft: draft,
             revision: draftRevision,
@@ -273,8 +276,11 @@ final class NotesModel: ObservableObject {
     private var loadIdentity: UUID?
     private var pendingMatch: SearchHit?
     private var pendingMatchQuery: String?
+    private static let maxCachedNoteCount = 64
+    private static let maxCachedNoteBytes = 32 * 1024 * 1024
     private var noteCache: [String: CachedNote] = [:]
     private var noteCacheOrder: [String] = []
+    private var noteCacheTotalBytes: Int = 0
     private var filePrefetchTask: Task<Void, Never>?
     private var filePrefetchPath: String?
     private var securityScopedFolder: URL?
@@ -485,6 +491,7 @@ final class NotesModel: ObservableObject {
 
         noteCache = removal.removingPathKeys(noteCache)
         noteCacheOrder.removeAll { removal.containsIdentity($0) || noteCache[$0] == nil }
+        recomputeNoteCacheTotalBytes()
         if let filePrefetchPath, removal.containsIdentity(filePrefetchPath) {
             self.filePrefetchPath = nil
         }
@@ -2419,7 +2426,7 @@ final class NotesModel: ObservableObject {
                     resolvedEncoding = cached.textEncoding
                     resolvedLineEnding = cached.lineEnding
                 } else {
-                    let loaded = try await WorkspaceFiles.readDecodedForOpening(url)
+                    let loaded = try await WorkspaceFiles.readDecodedForOpening(url, knownStamp: initialStamp)
                     content = loaded.decoded.textNormalizedLF
                     resolvedStamp = loaded.stamp
                     resolvedEncoding = loaded.decoded.encoding
@@ -2459,8 +2466,11 @@ final class NotesModel: ObservableObject {
             if previewPDF != nil { previewPDF = nil }
             if previewPDFPage != nil { previewPDFPage = nil }
         }
+        suppressDocumentContentPublish = true
         commitLoadedDocumentContent(content)
         selected = url
+        suppressDocumentContentPublish = false
+        publishDocumentContentState()
         savedFileStamp = stamp
         savedTextEncoding = textEncoding
         savedLineEnding = lineEnding
@@ -2494,9 +2504,19 @@ final class NotesModel: ObservableObject {
         if message != nil { message = nil }
     }
 
+    private func recomputeNoteCacheTotalBytes() {
+        noteCacheTotalBytes = noteCache.values.reduce(0) { $0 + $1.content.utf8.count }
+    }
+
     private func evictNoteCache(at url: URL) {
         let std = url.standardizedFileURL.path, raw = url.path
-        noteCache.removeValue(forKey: std); noteCache.removeValue(forKey: raw); noteCacheOrder.removeAll { $0 == std || $0 == raw }
+        if let removed = noteCache.removeValue(forKey: std) {
+            noteCacheTotalBytes = max(0, noteCacheTotalBytes - removed.content.utf8.count)
+        }
+        if raw != std, let removed = noteCache.removeValue(forKey: raw) {
+            noteCacheTotalBytes = max(0, noteCacheTotalBytes - removed.content.utf8.count)
+        }
+        noteCacheOrder.removeAll { $0 == std || $0 == raw }
     }
     func reloadUnmodifiedNoteIfOpen(at url: URL, forceIfDirty: Bool = false) {
         let target = url.standardizedFileURL; evictNoteCache(at: target)
@@ -2517,12 +2537,19 @@ final class NotesModel: ObservableObject {
 
     private func cacheNote(_ url: URL, content: String, stamp: WorkspaceFileStamp, textEncoding: LeafspanTextEncodingKind, lineEnding: LeafspanLineEnding) {
         let key = url.path
+        if let previous = noteCache[key] {
+            noteCacheTotalBytes = max(0, noteCacheTotalBytes - previous.content.utf8.count)
+        }
+        let newBytes = content.utf8.count
         noteCache[key] = CachedNote(content: content, stamp: stamp, textEncoding: textEncoding, lineEnding: lineEnding)
+        noteCacheTotalBytes += newBytes
         noteCacheOrder.removeAll { $0 == key }
         noteCacheOrder.append(key)
-        while noteCacheOrder.count > 10 {
+        while noteCacheOrder.count > Self.maxCachedNoteCount || (noteCacheTotalBytes > Self.maxCachedNoteBytes && noteCacheOrder.count > 1) {
             let evicted = noteCacheOrder.removeFirst()
-            noteCache.removeValue(forKey: evicted)
+            if let removed = noteCache.removeValue(forKey: evicted) {
+                noteCacheTotalBytes = max(0, noteCacheTotalBytes - removed.content.utf8.count)
+            }
         }
     }
 
