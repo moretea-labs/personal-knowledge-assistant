@@ -14,7 +14,8 @@ final class StarterGuideKitBoundaryTests: XCTestCase {
     func testLanguageFromPreferredLanguagesBoundaries() {
         XCTAssertEqual(LeafspanStarterGuideKit.Language.fromPreferredLanguages([]), .english)
         XCTAssertEqual(LeafspanStarterGuideKit.Language.fromPreferredLanguages(["en-US", "zh-Hans"]), .english)
-        XCTAssertEqual(LeafspanStarterGuideKit.Language.fromPreferredLanguages(["ja-JP", "zh-Hans"]), .english)
+        XCTAssertEqual(LeafspanStarterGuideKit.Language.fromPreferredLanguages(["ja-JP", "zh-Hans"]), .japanese)
+        XCTAssertEqual(LeafspanStarterGuideKit.Language.fromPreferredLanguages(["fr-FR", "zh-Hans"]), .english)
         XCTAssertEqual(LeafspanStarterGuideKit.Language.fromPreferredLanguages(["zh-Hans-CN"]), .simplifiedChinese)
         XCTAssertEqual(LeafspanStarterGuideKit.Language.fromPreferredLanguages(["ZH-Hant-TW"]), .simplifiedChinese)
         XCTAssertEqual(LeafspanStarterGuideKit.Language.fromPreferredLanguages(["zh"]), .simplifiedChinese)

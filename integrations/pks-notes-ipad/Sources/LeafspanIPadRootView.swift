@@ -12,6 +12,7 @@ struct LeafspanIPadRootView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var appLock: IPadAppLockController
     @EnvironmentObject private var purchases: LeafspanProPurchases
+    @Environment(\.locale) private var locale
 
     private enum RootTextPrompt: Identifiable {
         case newNote(parentURL: URL?, expectedRoot: URL?)
@@ -268,9 +269,10 @@ struct LeafspanIPadRootView: View {
             },
             onCreateStarterGuide: { parentURL in
                 guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                let selectedLanguage = LeafspanStudyLanguage.resolve(locale: locale)
                 Task {
                     guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot), !appLock.isLocked else { return }
-                    _ = await workspace.createStarterGuide(inDirectory: parentURL)
+                    _ = await workspace.createStarterGuide(inDirectory: parentURL, language: selectedLanguage)
                 }
             },
             onImportFile: { parentURL in

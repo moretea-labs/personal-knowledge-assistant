@@ -19,8 +19,7 @@ enum LeafspanOnboardingKit {
         in root: URL,
         language: AppLanguage
     ) async throws -> StarterGuideResult {
-        let sharedLanguage: LeafspanStarterGuideKit.Language =
-            language.resolved == .simplifiedChinese ? .simplifiedChinese : .english
+        let sharedLanguage = LeafspanStarterGuideKit.Language(studyLanguage: language.studyLanguage)
         let result = try await LeafspanStarterGuideKit.createStarterGuide(
             in: root,
             language: sharedLanguage

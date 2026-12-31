@@ -2968,9 +2968,8 @@ struct NotesWindow: View {
             model.chooseWorkspace()
             return
         }
-        let preferChinese = language.resolved == .simplifiedChinese
         do {
-            _ = try LeafspanTemplateKit.seedStarterTemplates(in: root, preferChinese: preferChinese)
+            _ = try LeafspanTemplateKit.seedStarterTemplates(in: root, language: language.studyLanguage)
             let folder = LeafspanTemplateKit.templatesDirectory(in: root)
             expandedFolderPaths.insert(folder.standardizedFileURL.path)
             model.refresh()

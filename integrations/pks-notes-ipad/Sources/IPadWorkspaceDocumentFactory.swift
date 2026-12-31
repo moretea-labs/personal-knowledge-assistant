@@ -219,12 +219,15 @@ enum IPadWorkspaceDocumentFactory {
         return LeafspanDocument(url: createdURL, kind: .markdown, modifiedAt: Date())
     }
 
-    static func createStarterGuide(in directory: URL) async throws -> (folder: LeafspanDocument, welcome: LeafspanDocument) {
-        let language = LeafspanStarterGuideKit.Language.fromPreferredLanguages()
+    static func createStarterGuide(
+        in directory: URL,
+        language: LeafspanStudyLanguage = IPadPDFDocumentHelpers.resolvedDigestLanguage()
+    ) async throws -> (folder: LeafspanDocument, welcome: LeafspanDocument) {
+        let guideLanguage = LeafspanStarterGuideKit.Language(studyLanguage: language)
         IPadWorkspaceSaveLifecycle.clearDeletionFences(at: directory)
         let result = try await LeafspanStarterGuideKit.createStarterGuide(
             in: directory,
-            language: language
+            language: guideLanguage
         )
         let welcomeDoc = LeafspanDocument(url: result.welcomeNoteURL, kind: .markdown, modifiedAt: Date())
         let folderDoc = LeafspanDocument(

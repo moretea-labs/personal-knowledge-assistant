@@ -9,10 +9,28 @@ public enum LeafspanStarterGuideKit {
     public enum Language: Sendable, Equatable {
         case english
         case simplifiedChinese
+        case japanese
+
+        public init(studyLanguage: LeafspanStudyLanguage) {
+            switch studyLanguage {
+            case .english:
+                self = .english
+            case .simplifiedChinese:
+                self = .simplifiedChinese
+            case .japanese:
+                self = .japanese
+            }
+        }
 
         public static func fromPreferredLanguages(_ languages: [String] = Locale.preferredLanguages) -> Language {
-            if let first = languages.first?.lowercased(), first.hasPrefix("zh") {
+            guard let first = languages.first?.lowercased() else {
+                return .english
+            }
+            if first.hasPrefix("zh") {
                 return .simplifiedChinese
+            }
+            if first.hasPrefix("ja") {
+                return .japanese
             }
             return .english
         }
@@ -70,37 +88,14 @@ public enum LeafspanStarterGuideKit {
         language: Language
     ) async throws -> Result {
         let fm = FileManager.default
-        let isChinese = language == .simplifiedChinese
-        let baseFolderName = isChinese ? "Leafspan 上手指南" : "Leafspan Starter Guide"
-
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
-
-        var folderURL = root.appendingPathComponent(baseFolderName, isDirectory: true)
-        var suffix = 2
-        while true {
-            if entryExists(atPath: folderURL.path, fileManager: fm) {
-                folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
-                suffix += 1
-                continue
-            }
-            do {
-                try fm.createDirectory(at: folderURL, withIntermediateDirectories: false)
-                break
-            } catch let error as NSError
-                where (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError)
-                || (error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST)) {
-                folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
-                suffix += 1
-            }
-        }
-
-        let welcomeName = isChinese ? "01-欢迎与核心工作流.md" : "01-Welcome & Core Workflows.md"
-        let pdfName = isChinese ? "02-PDF批注与引文样本.pdf" : "02-PDF Annotation & Citation Sample.pdf"
-        let studyName = isChinese ? "03-PDF阅读学习笔记.md" : "03-PDF Study Notes Sample.md"
-        let flowName = isChinese ? "04-产品思考流程.leafnote" : "04-Product Thinking Flow.leafnote"
-        let shortcutsName = isChinese ? "05-快捷键与进阶能力.md" : "05-Shortcuts & Advanced Workflows.md"
-        let showcaseName = isChinese ? "06-富媒体排版展示厅.md" : "06-Rich Formatting Showcase.md"
-
+        let names = StarterGuideFileNames.forLanguage(language)
+        let folderURL = try allocateStarterGuideFolder(in: root, baseFolderName: names.folder, fileManager: fm)
+        let welcomeName = names.welcome
+        let pdfName = names.pdf
+        let studyName = names.study
+        let flowName = names.flow
+        let shortcutsName = names.shortcuts
+        let showcaseName = names.showcase
         let welcomeURL = folderURL.appendingPathComponent(welcomeName)
         let pdfURL = folderURL.appendingPathComponent(pdfName)
         let studyURL = folderURL.appendingPathComponent(studyName)
@@ -115,7 +110,7 @@ public enum LeafspanStarterGuideKit {
         let encodedPDFName = encodeRelativeFilename(pdfName)
 
         let welcomeText = welcomeMarkdown(
-            isChinese: isChinese,
+            language: language,
             pdfFilename: pdfName,
             encodedPDFName: encodedPDFName,
             studyStem: studyStem,
@@ -125,11 +120,11 @@ public enum LeafspanStarterGuideKit {
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(welcomeText.utf8), to: welcomeURL)
 
-        let pdfData = try generateSamplePDFData(isChinese: isChinese)
+        let pdfData = try generateSamplePDFData(language: language)
         try LeafspanCoordinatedFileIO.coordinatedWrite(pdfData, to: pdfURL)
 
         let studyText = studyNoteMarkdown(
-            isChinese: isChinese,
+            language: language,
             welcomeStem: welcomeStem,
             shortcutsStem: shortcutsStem,
             pdfFilename: pdfName,
@@ -138,20 +133,20 @@ public enum LeafspanStarterGuideKit {
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(studyText.utf8), to: studyURL)
 
         let shortcutsText = shortcutsMarkdown(
-            isChinese: isChinese,
+            language: language,
             welcomeStem: welcomeStem,
             studyStem: studyStem
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(shortcutsText.utf8), to: shortcutsURL)
 
         let showcaseText = showcaseMarkdown(
-            isChinese: isChinese,
+            language: language,
             welcomeStem: welcomeStem,
             flowFilename: flowName
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(showcaseText.utf8), to: showcaseURL)
 
-        let descriptor = starterFlowchartDescriptor(isChinese: isChinese)
+        let descriptor = starterFlowchartDescriptor(language: language)
         let store = LeafspanInkPackageStore(rootURL: flowURL)
         try await store.createDocument(descriptor)
 
@@ -166,7 +161,7 @@ public enum LeafspanStarterGuideKit {
         )
     }
 
-    private static func entryExists(atPath path: String, fileManager: FileManager) -> Bool {
+    static func entryExists(atPath path: String, fileManager: FileManager) -> Bool {
         if fileManager.fileExists(atPath: path) {
             return true
         }
@@ -183,7 +178,7 @@ public enum LeafspanStarterGuideKit {
     // MARK: - Markdown Content
 
     private static func welcomeMarkdown(
-        isChinese: Bool,
+        language: Language,
         pdfFilename: String,
         encodedPDFName: String,
         studyStem: String,
@@ -191,7 +186,17 @@ public enum LeafspanStarterGuideKit {
         shortcutsStem: String,
         showcaseStem: String
     ) -> String {
-        if isChinese {
+        if language == .japanese {
+            return LeafspanStarterGuideJapaneseContent.japaneseWelcomeMarkdown(
+                pdfFilename: pdfFilename,
+                encodedPDFName: encodedPDFName,
+                studyStem: studyStem,
+                flowFilename: flowFilename,
+                shortcutsStem: shortcutsStem,
+                showcaseStem: showcaseStem
+            )
+        }
+        if language == .simplifiedChinese {
             return """
             # 欢迎使用 Leafspan
 
@@ -339,13 +344,21 @@ public enum LeafspanStarterGuideKit {
     }
 
     private static func studyNoteMarkdown(
-        isChinese: Bool,
+        language: Language,
         welcomeStem: String,
         shortcutsStem: String,
         pdfFilename: String,
         encodedPDFName: String
     ) -> String {
-        if isChinese {
+        if language == .japanese {
+            return LeafspanStarterGuideJapaneseContent.japaneseStudyNoteMarkdown(
+                welcomeStem: welcomeStem,
+                shortcutsStem: shortcutsStem,
+                pdfFilename: pdfFilename,
+                encodedPDFName: encodedPDFName
+            )
+        }
+        if language == .simplifiedChinese {
             return """
             # PDF 阅读学习笔记（示例）
 
@@ -401,11 +414,17 @@ public enum LeafspanStarterGuideKit {
     }
 
     private static func shortcutsMarkdown(
-        isChinese: Bool,
+        language: Language,
         welcomeStem: String,
         studyStem: String
     ) -> String {
-        if isChinese {
+        if language == .japanese {
+            return LeafspanStarterGuideJapaneseContent.japaneseShortcutsMarkdown(
+                welcomeStem: welcomeStem,
+                studyStem: studyStem
+            )
+        }
+        if language == .simplifiedChinese {
             return """
             # 快捷键与进阶能力
 
@@ -483,11 +502,17 @@ public enum LeafspanStarterGuideKit {
     }
 
     private static func showcaseMarkdown(
-        isChinese: Bool,
+        language: Language,
         welcomeStem: String,
         flowFilename: String
     ) -> String {
-        if isChinese {
+        if language == .japanese {
+            return LeafspanStarterGuideJapaneseContent.japaneseShowcaseMarkdown(
+                welcomeStem: welcomeStem,
+                flowFilename: flowFilename
+            )
+        }
+        if language == .simplifiedChinese {
             return """
             ---
             tags:
@@ -779,6 +804,10 @@ public enum LeafspanStarterGuideKit {
     // MARK: - Runtime 2-Page Sample PDF Generator (CoreGraphics + CoreText)
 
     public static func generateSamplePDFData(isChinese: Bool) throws -> Data {
+        try generateSamplePDFData(language: isChinese ? .simplifiedChinese : .english)
+    }
+
+    public static func generateSamplePDFData(language: Language) throws -> Data {
         let data = NSMutableData()
         var mediaBox = CGRect(x: 0, y: 0, width: 595, height: 842) // A4 portrait
 
@@ -787,7 +816,7 @@ public enum LeafspanStarterGuideKit {
             throw Error.pdfGenerationFailed
         }
 
-        let pages = samplePDFPages(isChinese: isChinese)
+        let pages = samplePDFPages(language: language)
         for (idx, page) in pages.enumerated() {
             ctx.beginPDFPage(nil)
             drawSamplePDFPage(page, pageNumber: idx + 1, totalPages: pages.count, in: ctx, bounds: mediaBox)
@@ -802,13 +831,13 @@ public enum LeafspanStarterGuideKit {
         return result
     }
 
-    private struct SamplePDFSection {
+    struct SamplePDFSection {
         let heading: String
         let paragraphs: [String]
         let callout: String?
     }
 
-    private struct SamplePDFPage {
+    struct SamplePDFPage {
         let kicker: String
         let title: String
         let subtitle: String
@@ -816,8 +845,11 @@ public enum LeafspanStarterGuideKit {
         let footer: String
     }
 
-    private static func samplePDFPages(isChinese: Bool) -> [SamplePDFPage] {
-        if isChinese {
+    private static func samplePDFPages(language: Language) -> [SamplePDFPage] {
+        if language == .japanese {
+            return LeafspanStarterGuideJapaneseContent.japaneseSamplePDFPages()
+        }
+        if language == .simplifiedChinese {
             return [
                 SamplePDFPage(
                     kicker: "LEAFSPAN STARTER SAMPLE · PAGE 1 / 2",
@@ -1219,7 +1251,7 @@ public enum LeafspanStarterGuideKit {
 
     // MARK: - Starter Flowchart (.leafnote)
 
-    private static func starterFlowchartDescriptor(isChinese: Bool) -> LeafspanInkDocumentDescriptor {
+    private static func starterFlowchartDescriptor(language: Language) -> LeafspanInkDocumentDescriptor {
         let pageID = LeafspanInkPageID(rawValue: "page-1")
         let layerID = LeafspanInkLayerID(rawValue: "layer-page-1")
         let cx = 2400.0
@@ -1242,29 +1274,63 @@ public enum LeafspanStarterGuideKit {
             ]
         )
 
+        let startTitle: String
+        let processTitle: String
+        let decisionTitle: String
+        let dbTitle: String
+        let stickyTitle: String
+        let mindMapEdge: String
+        let whiteboardEdge: String
+        switch language {
+        case .simplifiedChinese:
+            startTitle = "PDF 精读与高亮批注"
+            processTitle = "Markdown 笔记与双链"
+            decisionTitle = "梳理结构或画图？"
+            dbTitle = "一键投影思维导图"
+            stickyTitle = "试试顶部「风格」一键换主题！"
+            mindMapEdge = "导图大纲"
+            whiteboardEdge = "白板推演"
+        case .japanese:
+            startTitle = "PDF 精読＆ハイライト注釈"
+            processTitle = "Markdown ノート＆双方向リンク"
+            decisionTitle = "構成整理か図解か？"
+            dbTitle = "ワンクリックでマインドマップ投影"
+            stickyTitle = "上部「スタイル」で全体テーマを切替！"
+            mindMapEdge = "マインドマップ"
+            whiteboardEdge = "ホワイトボード"
+        case .english:
+            startTitle = "Read & Annotate PDFs"
+            processTitle = "Synthesize in Markdown"
+            decisionTitle = "Structure or Diagram?"
+            dbTitle = "Live Mind Map View"
+            stickyTitle = "Try switching whole-diagram style in the top bar!"
+            mindMapEdge = "Mind Map"
+            whiteboardEdge = "Whiteboard"
+        }
+
         let nStart = LeafspanDiagramMutator.addNode(
             to: &descriptor, pageID: pageID, shape: .rounded,
-            title: isChinese ? "PDF 精读与高亮批注" : "Read & Annotate PDFs",
+            title: startTitle,
             x: cx, y: cy - 190
         )
         let nProcess = LeafspanDiagramMutator.addNode(
             to: &descriptor, pageID: pageID, shape: .rectangle,
-            title: isChinese ? "Markdown 笔记与双链" : "Synthesize in Markdown",
+            title: processTitle,
             x: cx, y: cy - 60
         )
         let nDecision = LeafspanDiagramMutator.addNode(
             to: &descriptor, pageID: pageID, shape: .diamond,
-            title: isChinese ? "梳理结构或画图？" : "Structure or Diagram?",
+            title: decisionTitle,
             x: cx, y: cy + 85
         )
         let nDB = LeafspanDiagramMutator.addNode(
             to: &descriptor, pageID: pageID, shape: .database,
-            title: isChinese ? "一键投影思维导图" : "Live Mind Map View",
+            title: dbTitle,
             x: cx - 210, y: cy + 235
         )
         let nSticky = LeafspanDiagramMutator.addNode(
             to: &descriptor, pageID: pageID, shape: .sticky,
-            title: isChinese ? "试试顶部「风格」一键换主题！" : "Try switching whole-diagram style in the top bar!",
+            title: stickyTitle,
             x: cx + 220, y: cy + 235
         )
 
@@ -1273,15 +1339,87 @@ public enum LeafspanStarterGuideKit {
         if let c1 = LeafspanDiagramMutator.connectNodes(
             in: &descriptor, pageID: pageID, from: nDecision.id, to: nDB.id, style: .curved
         ), let idx = descriptor.connectors.firstIndex(where: { $0.id == c1.id }) {
-            descriptor.connectors[idx].label = isChinese ? "导图大纲" : "Mind Map"
+            descriptor.connectors[idx].label = mindMapEdge
         }
         if let c2 = LeafspanDiagramMutator.connectNodes(
             in: &descriptor, pageID: pageID, from: nDecision.id, to: nSticky.id, style: .curved
         ), let idx = descriptor.connectors.firstIndex(where: { $0.id == c2.id }) {
-            descriptor.connectors[idx].label = isChinese ? "白板推演" : "Whiteboard"
+            descriptor.connectors[idx].label = whiteboardEdge
         }
 
         LeafspanDiagramMutator.applyThemePreset(.colorful, to: &descriptor, pageID: pageID)
         return descriptor
+    }
+}
+
+
+private struct StarterGuideFileNames {
+    let folder: String
+    let welcome: String
+    let pdf: String
+    let study: String
+    let flow: String
+    let shortcuts: String
+    let showcase: String
+
+    static func forLanguage(_ language: LeafspanStarterGuideKit.Language) -> StarterGuideFileNames {
+        switch language {
+        case .simplifiedChinese:
+            return StarterGuideFileNames(
+                folder: "Leafspan 上手指南",
+                welcome: "01-欢迎与核心工作流.md",
+                pdf: "02-PDF批注与引文样本.pdf",
+                study: "03-PDF阅读学习笔记.md",
+                flow: "04-产品思考流程.leafnote",
+                shortcuts: "05-快捷键与进阶能力.md",
+                showcase: "06-富媒体排版展示厅.md"
+            )
+        case .japanese:
+            return StarterGuideFileNames(
+                folder: "Leafspan スタートガイド",
+                welcome: "01-ようこそ＆基本ワークフロー.md",
+                pdf: "02-PDF注釈と引用サンプル.pdf",
+                study: "03-PDF学習ノートサンプル.md",
+                flow: "04-プロダクト思考フロー.leafnote",
+                shortcuts: "05-ショートカット＆応用ワークフロー.md",
+                showcase: "06-リッチ書式ショーケース.md"
+            )
+        case .english:
+            return StarterGuideFileNames(
+                folder: "Leafspan Starter Guide",
+                welcome: "01-Welcome & Core Workflows.md",
+                pdf: "02-PDF Annotation & Citation Sample.pdf",
+                study: "03-PDF Study Notes Sample.md",
+                flow: "04-Product Thinking Flow.leafnote",
+                shortcuts: "05-Shortcuts & Advanced Workflows.md",
+                showcase: "06-Rich Formatting Showcase.md"
+            )
+        }
+    }
+}
+
+private func allocateStarterGuideFolder(
+    in root: URL,
+    baseFolderName: String,
+    fileManager fm: FileManager
+) throws -> URL {
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    var folderURL = root.appendingPathComponent(baseFolderName, isDirectory: true)
+    var suffix = 2
+    while true {
+        if LeafspanStarterGuideKit.entryExists(atPath: folderURL.path, fileManager: fm) {
+            folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
+            suffix += 1
+            continue
+        }
+        do {
+            try fm.createDirectory(at: folderURL, withIntermediateDirectories: false)
+            return folderURL
+        } catch let error as NSError
+            where (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError)
+            || (error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST)) {
+            folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
+            suffix += 1
+        }
     }
 }

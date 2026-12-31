@@ -315,9 +315,10 @@ struct IPadSettingsView: View {
         case .presentProPaywall:
             showingProPaywall = true
         case .createStarterGuideAndDismissSettings:
+            let selectedLanguage = studyLanguage
             dismiss()
             Task { @MainActor [workspace] in
-                _ = await workspace.createStarterGuide()
+                _ = await workspace.createStarterGuide(language: selectedLanguage)
             }
         case .dismissSettingsAndOpenWorkspacePicker:
             dismiss()

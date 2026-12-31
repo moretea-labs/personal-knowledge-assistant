@@ -1279,10 +1279,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-    func seedStarterTemplates() {
+    func seedStarterTemplates(language: LeafspanStudyLanguage = IPadPDFDocumentHelpers.resolvedDigestLanguage()) {
         guard let root else { return }
         do {
-            _ = try LeafspanTemplateKit.seedStarterTemplates(in: root)
+            _ = try LeafspanTemplateKit.seedStarterTemplates(in: root, language: language)
             availableTemplates = LeafspanTemplateKit.discoverTemplates(in: root)
             refresh()
         } catch {
@@ -1291,11 +1291,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func createStarterGuide(inDirectory customDir: URL? = nil) async -> LeafspanDocument? {
+    func createStarterGuide(inDirectory customDir: URL? = nil, language: LeafspanStudyLanguage = IPadPDFDocumentHelpers.resolvedDigestLanguage()) async -> LeafspanDocument? {
         guard let dir = customDir ?? creationDirectory() else { return nil }
         let expectedRoot = root?.standardizedFileURL
         do {
-            let guide = try await IPadWorkspaceDocumentFactory.createStarterGuide(in: dir)
+            let guide = try await IPadWorkspaceDocumentFactory.createStarterGuide(in: dir, language: language)
             guard !Task.isCancelled, LeafspanWorkspacePathUtilities.isSamePath(root, expectedRoot) else { return nil }
             applyLocalInsert(guide.folder)
             selectedDocument = guide.welcome

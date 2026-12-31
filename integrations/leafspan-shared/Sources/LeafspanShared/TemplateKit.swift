@@ -355,11 +355,25 @@ public enum LeafspanTemplateKit {
         return destination
     }
 
-    /// Seeds bilingual starter templates into `Templates/` without overwriting any existing files.
+    /// Seeds localized starter templates (EN/ZH/JA) into `Templates/` without overwriting any existing files.
     @discardableResult
     public static func seedStarterTemplates(
         in workspaceRoot: URL,
-        preferChinese: Bool = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true,
+        preferChinese: Bool,
+        fileManager: FileManager = .default
+    ) throws -> [URL] {
+        try seedStarterTemplates(
+            in: workspaceRoot,
+            language: preferChinese ? .simplifiedChinese : .english,
+            fileManager: fileManager
+        )
+    }
+
+    /// Seeds localized starter templates (EN/ZH/JA) into `Templates/` without overwriting any existing files.
+    @discardableResult
+    public static func seedStarterTemplates(
+        in workspaceRoot: URL,
+        language: LeafspanStudyLanguage = .resolve(),
         fileManager: FileManager = .default
     ) throws -> [URL] {
         let rootPath = workspaceRoot.standardizedFileURL.path
@@ -380,8 +394,10 @@ public enum LeafspanTemplateKit {
             try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         }
 
-        let templates: [(filename: String, content: String)] = preferChinese
-            ? [
+        let templates: [(filename: String, content: String)]
+        switch language {
+        case .simplifiedChinese:
+            templates = [
                 (
                     "每日记录.md",
                     """
@@ -449,7 +465,77 @@ public enum LeafspanTemplateKit {
                     """
                 )
             ]
-            : [
+        case .japanese:
+            templates = [
+                (
+                    "デイリーノート.md",
+                    """
+                    ---
+                    title: "{{title}}"
+                    date: {{date}}
+                    tags: [daily]
+                    status: active
+                    ---
+
+                    # {{date}} ({{weekday}})
+
+                    ## 今日の最優先事項
+                    - [ ] 
+
+                    ## メモ＆気づき
+                    - 
+
+                    ## ふりかえり
+                    - 
+                    """
+                ),
+                (
+                    "読書・論文ノート.md",
+                    """
+                    ---
+                    title: "{{title}}"
+                    date: {{date}}
+                    tags: [reading, study]
+                    status: draft
+                    ---
+
+                    # {{title}}
+
+                    ## 核心となる問いと要点
+                    - 
+
+                    ## 主な引用と根拠
+                    - 
+
+                    ## 残る疑問・発展メモ
+                    - 
+                    """
+                ),
+                (
+                    "議事録.md",
+                    """
+                    ---
+                    title: "{{title}}"
+                    date: {{date}}
+                    tags: [meeting]
+                    status: active
+                    ---
+
+                    # {{title}}
+
+                    - 日時：{{datetime}}
+                    - 参加者：
+
+                    ## 議論の要点
+                    - 
+
+                    ## 決定事項＆アクション
+                    - [ ] 
+                    """
+                )
+            ]
+        case .english:
+            templates = [
                 (
                     "Daily Note.md",
                     """
@@ -517,6 +603,7 @@ public enum LeafspanTemplateKit {
                     """
                 )
             ]
+        }
 
         var created: [URL] = []
         for item in templates {

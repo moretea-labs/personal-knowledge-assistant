@@ -71,6 +71,24 @@ final class TemplateKitTests: XCTestCase {
         XCTAssertEqual(secondNote.lastPathComponent, "Weekly Sync 2.md")
     }
 
+    func testSeedStarterTemplatesJapaneseCreatesThreeLocalizedTemplatesIdempotently() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("LeafspanTemplatesJA-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let seeded = try LeafspanTemplateKit.seedStarterTemplates(in: root, language: .japanese)
+        XCTAssertEqual(seeded.count, 3)
+        let names = Set(seeded.map(\.lastPathComponent))
+        XCTAssertEqual(names, Set(["デイリーノート.md", "読書・論文ノート.md", "議事録.md"]))
+
+        let seededAgain = try LeafspanTemplateKit.seedStarterTemplates(in: root, language: .japanese)
+        XCTAssertTrue(seededAgain.isEmpty)
+
+        let dailyContent = try String(contentsOf: root.appendingPathComponent("Templates/デイリーノート.md"), encoding: .utf8)
+        XCTAssertTrue(dailyContent.contains("今日の最優先事項"))
+    }
+
     func testDiscoverRejectsSymlinkTemplatesEscapingWorkspace() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("LeafspanTplRoot-\(UUID().uuidString)", isDirectory: true)

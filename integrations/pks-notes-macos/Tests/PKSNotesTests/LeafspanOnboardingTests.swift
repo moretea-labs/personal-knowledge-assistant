@@ -27,6 +27,11 @@ final class LeafspanOnboardingTests: XCTestCase {
         let zhResult2 = try await LeafspanOnboardingKit.createStarterGuide(in: root, language: .simplifiedChinese)
         XCTAssertNotEqual(zhResult.folderURL.path, zhResult2.folderURL.path)
         XCTAssertTrue(FileManager.default.fileExists(atPath: zhResult2.welcomeNoteURL.path))
+
+        let jaResult = try await LeafspanOnboardingKit.createStarterGuide(in: root, language: .japanese)
+        XCTAssertEqual(jaResult.folderURL.lastPathComponent, "Leafspan スタートガイド")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: jaResult.welcomeNoteURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: jaResult.samplePDFURL.path))
     }
 
     func testHelpCenterCatalogLocalizesAndFiltersAcrossENZHJA() throws {
