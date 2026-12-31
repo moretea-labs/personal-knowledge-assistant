@@ -193,6 +193,9 @@ struct IPadLocalGraphBrokenLinksSection: View {
                 Text(String(localized: "Relink"))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(relinkBrokenItem?.id == item.id ? .orange : accentColor)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("leafspan.localGraph.relinkBroken.\(item.link.rawTarget)")
@@ -219,6 +222,9 @@ struct IPadLocalGraphBrokenLinksSection: View {
                             .font(.caption2.weight(.semibold))
                     }
                     .foregroundStyle(accentColor)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(String(localized: "Create")): \(item.link.rawTarget)")
@@ -293,7 +299,7 @@ struct IPadLocalGraphRelinkPicker: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .frame(minHeight: 32)
+                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -376,14 +382,18 @@ struct IPadLocalGraphAmbiguousLinksSection: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                alignment: .leading
+                            )
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(String(localized: "Open")): \(candidate)")
                         .accessibilityIdentifier("leafspan.localGraph.ambiguous.\(item.link.rawTarget).\(candidate)")
 
-                        Button(String(localized: "Use")) {
+                        Button {
                             if let error = onRewriteLink(
                                 item.sourceRelativePath,
                                 item.link.rawTarget,
@@ -392,9 +402,17 @@ struct IPadLocalGraphAmbiguousLinksSection: View {
                             ) {
                                 onError(error)
                             }
+                        } label: {
+                            Text(String(localized: "Use"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(accentColor)
+                                .padding(.horizontal, 8)
+                                .frame(
+                                    minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                    minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
                         }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(accentColor)
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("leafspan.localGraph.disambiguate.\(candidate)")
                     }

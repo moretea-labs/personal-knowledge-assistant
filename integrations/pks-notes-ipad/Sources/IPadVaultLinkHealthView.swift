@@ -136,7 +136,7 @@ struct IPadVaultLinkHealthView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .frame(minHeight: 32)
+                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -168,23 +168,33 @@ struct IPadVaultLinkHealthView: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    Button(String(localized: "Relink")) {
+                    Button {
                         relinkTarget = item
                         relinkQuery = URL(fileURLWithPath: item.link.targetPathComponent)
                             .deletingPathExtension()
                             .lastPathComponent
+                    } label: {
+                        Text(String(localized: "Relink"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(accentColor)
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(accentColor)
                     .buttonStyle(.plain)
 
-                    Button(String(localized: "Create")) {
+                    Button {
                         if let err = onCreateMissingNote(item.sourceRelativePath, item.link.rawTarget) {
                             errorMessage = err
                         }
+                    } label: {
+                        Text(String(localized: "Create"))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(accentColor)
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(accentColor)
                     .buttonStyle(.plain)
                 }
                 .padding(10)
@@ -215,13 +225,21 @@ struct IPadVaultLinkHealthView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer()
-                            Button(String(localized: "Use")) {
+                            Button {
                                 if let err = onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
                                     errorMessage = err
                                 }
+                            } label: {
+                                Text(String(localized: "Use"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(accentColor)
+                                    .padding(.horizontal, 8)
+                                    .frame(
+                                        minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                        minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                                    )
+                                    .contentShape(Rectangle())
                             }
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(accentColor)
                             .buttonStyle(.plain)
                         }
                     }
