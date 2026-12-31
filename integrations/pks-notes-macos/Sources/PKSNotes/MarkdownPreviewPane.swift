@@ -948,14 +948,7 @@ struct MarkdownPreviewPane: View {
         let snapshotTitles = snapshot?.headingTitles ?? [:]
         let snapshotPreparing = snapshot.map { $0.revision != revision } ?? false
         let trackedHeadingLevels = Set(snapshotHeadings.map(\.level))
-        let bodyFont: Font = if let customBody = theme.bodyFontName {
-            .custom(customBody, size: theme.typography.bodySize + fontAdjustment)
-        } else {
-            .system(
-                size: theme.typography.bodySize + fontAdjustment,
-                design: theme.typography.design
-            )
-        }
+        let bodyFont = theme.resolvedBodyFont(size: theme.typography.bodySize + fontAdjustment)
         let notePath = model.selected?.path
         let rootPath = model.root?.path
         let imageProvider = LocalMarkdownImageProvider(note: model.selected, root: model.root)
@@ -1359,7 +1352,7 @@ extension Theme {
                 Text("\(configuration.itemNumber).")
                     .font(.system(size: bodySize * 0.94, weight: .regular))
                     .monospacedDigit()
-                    .foregroundStyle(theme.ink.opacity(0.45))
+                    .foregroundStyle(theme.listMarkerColor)
                     .relativeFrame(minWidth: .em(1.5), alignment: .trailing)
             }
             .bulletedListMarker { configuration in
@@ -1396,19 +1389,20 @@ extension Theme {
 
     @ViewBuilder
     private static func pksBulletedMarker(level: Int, theme: NotesTheme) -> some View {
+        let markerColor = theme.bulletMarkerColor(forLevel: level)
         Group {
             switch min(max(level, 1), 3) {
             case 1:
                 Circle()
-                    .fill(theme.ink.opacity(0.42))
+                    .fill(markerColor)
                     .frame(width: 4.5, height: 4.5)
             case 2:
                 Circle()
-                    .strokeBorder(theme.ink.opacity(0.45), lineWidth: 1)
+                    .strokeBorder(markerColor, lineWidth: 1)
                     .frame(width: 4.5, height: 4.5)
             default:
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(theme.ink.opacity(0.38))
+                    .fill(markerColor)
                     .frame(width: 4.5, height: 4.5)
             }
         }

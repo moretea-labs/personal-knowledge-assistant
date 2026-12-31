@@ -343,10 +343,7 @@ struct SecondaryNotePaneView: View {
                 } else {
                     let bodySize = theme.typography.bodySize + fontAdjustment
                     TextEditor(text: draftBinding)
-                        .font(.system(
-                            size: bodySize,
-                            design: theme.typography.design
-                        ))
+                        .font(theme.resolvedBodyFont(size: bodySize))
                         .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
                         .foregroundColor(theme.ink)
                         .tint(theme.linkColor)
@@ -358,6 +355,7 @@ struct SecondaryNotePaneView: View {
                                 language: language,
                                 bodySize: bodySize,
                                 design: theme.typography.design,
+                                bodyFont: theme.resolvedBodyFont(size: bodySize),
                                 ink: theme.ink
                             )
                         }
@@ -528,10 +526,7 @@ struct SecondaryNotePaneView: View {
                                     headingSectionID: nil,
                                     trackedHeadingLevels: trackedLevels
                                 ))
-                                .font(.system(
-                                    size: theme.typography.bodySize + fontAdjustment,
-                                    design: theme.typography.design
-                                ))
+                                .font(theme.resolvedBodyFont(size: theme.typography.bodySize + fontAdjustment))
                                 .markdownImageProvider(LocalMarkdownImageProvider(note: session.fileURL, root: root))
                                 .environment(\.openURL, OpenURLAction { url in
                                     SecondaryNoteLinkPolicy.previewOpenResult(

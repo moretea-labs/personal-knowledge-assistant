@@ -297,4 +297,59 @@ final class CommunityThemeTests: XCTestCase {
         let noneExternalAttrs = LiveMarkdownLinkStyleHelper.attributes(forURLString: "https://example.com", theme: noneLive)
         XCTAssertNil(noneExternalAttrs[.underlineStyle])
     }
+
+    func testResolvedBodyFontAndReadPreviewListMarkerColorParity() throws {
+        let raw = try Data(contentsOf: sampleURL)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["bodyFontName"] = "Helvetica"
+        json["typography"] = typo
+
+        var blocks = try XCTUnwrap(json["blocks"] as? [String: Any])
+        blocks["listMarkerColor"] = ["light": "#2F5F98", "dark": "#7FB2F0"]
+        json["blocks"] = blocks
+
+        let decoded = try CommunityThemeStore.decode(try JSONSerialization.data(withJSONObject: json))
+        let customTheme = NotesTheme.community(decoded)
+        XCTAssertEqual(customTheme.bodyFontName, "Helvetica")
+        XCTAssertEqual(customTheme.resolvedBodyFont(size: 16), .custom("Helvetica", size: 16))
+
+        typo["bodyFontName"] = "NonExistentLeafspanFontXYZ"
+        json["typography"] = typo
+        let fallbackTheme = NotesTheme.community(try CommunityThemeStore.decode(try JSONSerialization.data(withJSONObject: json)))
+        XCTAssertNil(fallbackTheme.bodyFontName)
+        XCTAssertEqual(fallbackTheme.resolvedBodyFont(size: 16), .system(size: 16, design: fallbackTheme.typography.design))
+
+        func srgbComponents(_ color: NSColor, appearance name: NSAppearance.Name) -> (CGFloat, CGFloat, CGFloat, CGFloat)? {
+            var resolved: NSColor?
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.sRGB)
+            }
+            guard let c = resolved else { return nil }
+            return (c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent)
+        }
+
+        let liveTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(customTheme, fontSize: 16, lineSpacing: 6)
+        let liveMarker = try XCTUnwrap(liveTheme.listMarkerColor)
+        let expectedMarker = NSColor(customTheme.listMarkerColor)
+        let bullet1 = NSColor(customTheme.bulletMarkerColor(forLevel: 1))
+        let bullet2 = NSColor(customTheme.bulletMarkerColor(forLevel: 2))
+        let bullet3 = NSColor(customTheme.bulletMarkerColor(forLevel: 3))
+
+        for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+            let liveRGBA = try XCTUnwrap(srgbComponents(liveMarker, appearance: appearanceName))
+            let expectedRGBA = try XCTUnwrap(srgbComponents(expectedMarker, appearance: appearanceName))
+            let b1RGBA = try XCTUnwrap(srgbComponents(bullet1, appearance: appearanceName))
+            let b2RGBA = try XCTUnwrap(srgbComponents(bullet2, appearance: appearanceName))
+            let b3RGBA = try XCTUnwrap(srgbComponents(bullet3, appearance: appearanceName))
+
+            XCTAssertEqual(liveRGBA.0, expectedRGBA.0, accuracy: 0.01)
+            XCTAssertEqual(liveRGBA.1, expectedRGBA.1, accuracy: 0.01)
+            XCTAssertEqual(liveRGBA.2, expectedRGBA.2, accuracy: 0.01)
+            XCTAssertEqual(liveRGBA.3, expectedRGBA.3, accuracy: 0.01)
+            XCTAssertEqual(b1RGBA.0, expectedRGBA.0, accuracy: 0.01)
+            XCTAssertEqual(b2RGBA.0, expectedRGBA.0, accuracy: 0.01)
+            XCTAssertEqual(b3RGBA.3, expectedRGBA.3 * 0.85, accuracy: 0.01)
+        }
+    }
 }

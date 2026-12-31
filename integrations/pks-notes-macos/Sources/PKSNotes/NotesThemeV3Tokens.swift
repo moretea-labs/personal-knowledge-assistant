@@ -39,4 +39,15 @@ extension NotesTheme {
         }
         return .subtle
     }
+
+    func resolvedBodyFont(size: CGFloat) -> Font {
+        if let customBody = bodyFontName {
+            return .custom(customBody, size: size)
+        }
+        return .system(size: size, design: typography.design)
+    }
+
+    func bulletMarkerColor(forLevel level: Int) -> Color {
+        min(max(level, 1), 3) == 3 ? listMarkerColor.opacity(0.85) : listMarkerColor
+    }
 }

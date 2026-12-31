@@ -267,6 +267,7 @@ struct ClassicSourceEmptyPlaceholderOverlay: View {
     let language: AppLanguage
     let bodySize: CGFloat
     let design: Font.Design
+    var bodyFont: Font? = nil
     let ink: Color
     var leadingPadding: CGFloat = NotesGeometry.markdownLineFragmentPadding
     var topPadding: CGFloat = NotesGeometry.markdownSectionVerticalInset
@@ -284,7 +285,7 @@ struct ClassicSourceEmptyPlaceholderOverlay: View {
                 }
                 Text(placeholder.text)
             }
-            .font(.system(size: bodySize, design: design))
+            .font(bodyFont ?? .system(size: bodySize, design: design))
             .foregroundColor(ink.opacity(0.36))
             .padding(.leading, leadingPadding)
             .padding(.top, topPadding)
@@ -356,7 +357,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 .onChange(of: editorFocused) { _, focused in
                     if focused { onFocusDidBegin?() }
                 }
-                .font(.system(size: bodySize, design: theme.typography.design))
+                .font(theme.resolvedBodyFont(size: bodySize))
                 .lineSpacing(lineSpacingValue)
                 .foregroundColor(theme.ink)
                 .tint(theme.linkColor)
@@ -368,6 +369,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                         language: appLanguage,
                         bodySize: bodySize,
                         design: theme.typography.design,
+                        bodyFont: theme.resolvedBodyFont(size: bodySize),
                         ink: theme.ink
                     )
                     .padding(.leading, layoutInsets?.horizontalInset ?? 0)
