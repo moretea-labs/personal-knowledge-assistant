@@ -2,7 +2,7 @@ import Foundation
 import LeafspanShared
 import UIKit
 import XCTest
-@testable import LeafspanIPad
+@testable import Leafspan
 
 final class LeafspanIPadSaveResilienceTests: XCTestCase {
     @MainActor
@@ -51,7 +51,7 @@ final class LeafspanIPadSaveResilienceTests: XCTestCase {
         XCTAssertTrue(IPadTransientSaveRetryPolicy.isTransient(wrapped))
 
         XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(CancellationError()))
-        XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(LeafspanPathSecurityError.symlinkDenied))
+        XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(LeafspanPathSecurityError.symlinkDetected("/tmp/link.pdf")))
         XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(LeafspanFrontmatterTagError.evictedPlaceholder))
         XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(CocoaError(.fileWriteNoPermission)))
         XCTAssertFalse(IPadTransientSaveRetryPolicy.isTransient(CocoaError(.fileWriteOutOfSpace)))
@@ -151,9 +151,12 @@ final class LeafspanIPadSaveResilienceTests: XCTestCase {
 
         do {
             try await IPadPDFWriteCoordinator.shared.writeDataThrowing(Data("%PDF-1.4\nupdated".utf8), to: symlink)
-            XCTFail("Expected symlinkDenied error")
+            XCTFail("Expected symlinkDetected error")
         } catch let error as LeafspanPathSecurityError {
-            XCTAssertEqual(error, .symlinkDenied)
+            guard case .symlinkDetected(let path) = error else {
+                return XCTFail("Expected symlinkDetected error, got \(error)")
+            }
+            XCTAssertEqual(path, symlink.standardizedFileURL.path)
         }
     }
 }

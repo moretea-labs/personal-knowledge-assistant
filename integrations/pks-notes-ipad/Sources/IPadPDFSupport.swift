@@ -37,7 +37,7 @@ actor IPadPDFWriteCoordinator {
         let fm = FileManager.default
         let normalizedTarget = targetURL.standardizedFileURL
         guard !LeafspanPathSecurity.isSymbolicLink(at: normalizedTarget, fileManager: fm) else {
-            throw LeafspanPathSecurityError.symlinkDenied
+            throw LeafspanPathSecurityError.symlinkDetected(normalizedTarget.path)
         }
         if !fm.fileExists(atPath: normalizedTarget.path),
            LeafspanCloudFileInspector.hasEvictedPlaceholder(at: normalizedTarget, fileManager: fm) {
@@ -67,7 +67,7 @@ actor IPadPDFWriteCoordinator {
         ) { coordinatedURL in
             do {
                 guard !LeafspanPathSecurity.isSymbolicLink(at: coordinatedURL, fileManager: fm) else {
-                    replaceError = LeafspanPathSecurityError.symlinkDenied
+                    replaceError = LeafspanPathSecurityError.symlinkDetected(coordinatedURL.path)
                     replaced = false
                     return
                 }
