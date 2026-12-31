@@ -530,4 +530,105 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(html.contains("<script src=\"mermaid.min.js\"></script>"))
         XCTAssertFalse(html.contains("/* katex js */"))
     }
+
+    func testDarkPrintPreservesDarkTokensAndV3ThemeTokensRenderFaithfully() {
+        let v3Theme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "lapis-v3-export",
+            name: "Lapis Export",
+            colors: .init(
+                canvas: .init(light: "#FAFBFD", dark: "#151A22"),
+                ink: .init(light: "#263242", dark: "#DFE6F0"),
+                codeBackground: .init(light: "#EEF2F7", dark: "#1F2633"),
+                link: .init(light: "#2F5F98", dark: "#7FB2F0")
+            ),
+            chrome: .init(
+                toolbarSurface: .init(light: "#F1F4F9", dark: "#10141B"),
+                glassTint: .init(light: "#EDF1F7", dark: "#1D2430"),
+                accent: .init(light: "#2F5F98", dark: "#7FB2F0")
+            ),
+            typography: .init(
+                fontDesign: "serif",
+                bodySize: 17,
+                heading1: 2.1,
+                heading2: 1.5,
+                heading3: 1.25,
+                headingWeight: "bold",
+                lineSpacing: 0.45,
+                pageWidth: 840,
+                codePadding: 18,
+                codeCorner: 12,
+                headingFontName: "Source Serif 4",
+                bodyFontName: "PingFang SC",
+                codeFontName: "JetBrains Mono",
+                headingLetterSpacing: 0.02,
+                bodyLetterSpacing: 0.01,
+                heading1Alignment: "center",
+                heading1Weight: "bold",
+                heading2Weight: "semibold",
+                heading3Weight: "medium"
+            ),
+            blocks: .init(
+                quoteRuleWidth: 4,
+                quoteOpacity: 0.9,
+                quoteItalic: true,
+                headingColor: .init(light: "#1E4678", dark: "#9AC5F8"),
+                heading1RuleStyle: "underlined",
+                heading2RuleStyle: "accentBar",
+                headingRuleColor: .init(light: "#B8CBE0", dark: "#32445C"),
+                blockquoteBackground: .init(light: "#EFF4FA", dark: "#1A2230"),
+                blockquoteBorderColor: .init(light: "#2F5F98", dark: "#7FB2F0"),
+                blockquoteCornerRadius: 14,
+                inlineCodeColor: .init(light: "#204068", dark: "#B9D7FA"),
+                inlineCodeBorder: .init(light: "#CFDCEB", dark: "#304156"),
+                tableHeaderBackground: .init(light: "#E6EEF7", dark: "#222C3B"),
+                tableStripeBackground: .init(light: "#F5F8FC", dark: "#19202B"),
+                tableBorderColor: .init(light: "#C9D7E8", dark: "#2C394C"),
+                horizontalRuleColor: .init(light: "#D0DCEB", dark: "#2D3B4E"),
+                listMarkerColor: .init(light: "#2F5F98", dark: "#7FB2F0"),
+                linkUnderlinePolicy: "subtle"
+            )
+        )
+
+        let lightHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: "# Title\n\n## Section\n\n> Quote\n\n[Link](https://example.com)",
+            options: LeafspanMarkdownExportOptions(
+                title: "Lapis Light",
+                theme: v3Theme,
+                isDark: false,
+                richAssetsDirectory: nil
+            )
+        )
+        XCTAssertTrue(lightHTML.contains("--heading-color: #1E4678;"))
+        XCTAssertTrue(lightHTML.contains("--bq-bg: #EFF4FA;"))
+        XCTAssertTrue(lightHTML.contains("--list-marker: #2F5F98;"))
+        XCTAssertTrue(lightHTML.contains("max-width: 840px;"))
+        XCTAssertTrue(lightHTML.contains("font-size: 17px;"))
+        XCTAssertTrue(lightHTML.contains("\"PingFang SC\", Georgia"))
+        XCTAssertTrue(lightHTML.contains("\"Source Serif 4\""))
+        XCTAssertTrue(lightHTML.contains("\"JetBrains Mono\""))
+        XCTAssertTrue(lightHTML.contains("text-align: center;"))
+        XCTAssertTrue(lightHTML.contains("h2 { font-size: 1.5em; font-weight: 600; border-left: 3.5px solid var(--accent);"))
+        XCTAssertTrue(lightHTML.contains("border-left: 4px solid var(--bq-border);"))
+        XCTAssertTrue(lightHTML.contains("border-radius: 0 14px 14px 0;"))
+        XCTAssertTrue(lightHTML.contains("font-style: italic;"))
+        XCTAssertTrue(lightHTML.contains("border: 1px solid #CFDCEB;"))
+        XCTAssertTrue(lightHTML.contains("tbody tr:nth-child(even) td { background: #F5F8FC; }"))
+        XCTAssertTrue(lightHTML.contains("text-decoration: underline;"))
+        XCTAssertTrue(lightHTML.contains("html, body { background: #FFFFFF; color: #1F2328;"))
+
+        let darkHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: "# Dark Title\n\nBody",
+            options: LeafspanMarkdownExportOptions(
+                title: "Lapis Dark",
+                theme: v3Theme,
+                isDark: true,
+                richAssetsDirectory: nil
+            )
+        )
+        XCTAssertTrue(darkHTML.contains("--bg: #151A22;"))
+        XCTAssertTrue(darkHTML.contains("--heading-color: #9AC5F8;"))
+        XCTAssertTrue(darkHTML.contains("print-color-adjust: exact;"))
+        XCTAssertFalse(darkHTML.contains("html, body { background: #FFFFFF; color: #1F2328;"))
+    }
 }

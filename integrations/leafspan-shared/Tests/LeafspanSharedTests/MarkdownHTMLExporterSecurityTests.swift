@@ -182,4 +182,44 @@ struct MarkdownHTMLExporterSecurityTests {
         #expect(html.contains("trust: false"))
         #expect(html.contains("securityLevel: 'strict'"))
     }
+
+    @Test("Malicious v3 font names and optional block colors are rejected without CSS injection")
+    func maliciousV3FontAndBlockTokensFallbackSafely() {
+        let hostileV3 = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "hostile-v3",
+            name: "Hostile V3",
+            colors: .init(
+                canvas: .init(light: "#FFFFFF", dark: "#111318"),
+                ink: .init(light: "#1F2328", dark: "#E6E8EC"),
+                codeBackground: .init(light: "#F6F8FA", dark: "#1B1F27"),
+                link: .init(light: "#2E7DE9", dark: "#7AA2F7")
+            ),
+            typography: .init(
+                headingFontName: "Evil\"; } </style><script>alert(1)</script>",
+                bodyFontName: "Bad;background:url(javascript:alert(2))",
+                codeFontName: "Mono' onload='alert(3)"
+            ),
+            blocks: .init(
+                headingColor: .init(light: "red;}</style>", dark: "expression(alert(4))"),
+                blockquoteBackground: .init(light: "url(https://evil.test)", dark: "#1E222A"),
+                inlineCodeBorder: .init(light: "#123456;alert(5)", dark: "#334455"),
+                tableStripeBackground: .init(light: "javascript:alert(6)", dark: "#191D24")
+            )
+        )
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: "# Heading\n\n`code`",
+            options: .init(title: "Hostile V3", theme: hostileV3, isDark: false, richAssetsDirectory: nil)
+        )
+        #expect(!html.contains("</style><script>alert(1)</script>"))
+        #expect(!html.contains("javascript:alert"))
+        #expect(!html.contains("expression("))
+        #expect(!html.contains("evil.test"))
+        #expect(!html.contains("alert(5)"))
+        #expect(!html.contains("onload="))
+        #expect(html.contains("--heading-color: #1F2328;"))
+        #expect(html.contains("--bq-bg: #F6F8FA;"))
+        #expect(!html.contains("tbody tr:nth-child(even)"))
+    }
 }

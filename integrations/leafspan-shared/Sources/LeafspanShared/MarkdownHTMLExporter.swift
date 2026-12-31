@@ -49,12 +49,10 @@ public enum LeafspanMarkdownHTMLExporter {
             assetInliner: assetInliner
         )
 
-        let bgHex = resolveColor(options.theme?.colors.canvas, isDark: options.isDark, fallback: options.isDark ? "#111318" : "#FFFFFF")
-        let surfaceHex = resolveColor(options.theme?.colors.codeBackground, isDark: options.isDark, fallback: options.isDark ? "#1B1F27" : "#F6F8FA")
-        let inkHex = resolveColor(options.theme?.colors.ink, isDark: options.isDark, fallback: options.isDark ? "#E6E8EC" : "#1F2328")
-        let mutedHex = options.isDark ? "#9AA4B2" : "#59636E"
-        let accentHex = resolveColor(options.theme?.chrome?.accent ?? options.theme?.colors.link, isDark: options.isDark, fallback: options.isDark ? "#7AA2F7" : "#2E7DE9")
-        let hairlineHex = options.isDark ? "#2D333B" : "#D8DEE4" 
+        let themeCSS = LeafspanMarkdownHTMLThemeCSS.buildStylesheet(
+            theme: options.theme,
+            isDark: options.isDark
+        )
 
         let richHead = buildRichAssetsHead(
             hasMath: rendered.hasMath,
@@ -66,9 +64,9 @@ public enum LeafspanMarkdownHTMLExporter {
             hasMath: rendered.hasMath,
             hasMermaid: rendered.hasMermaid,
             isDark: options.isDark,
-            inkHex: inkHex,
-            accentHex: accentHex,
-            surfaceHex: surfaceHex
+            inkHex: themeCSS.inkHex,
+            accentHex: themeCSS.accentHex,
+            surfaceHex: themeCSS.surfaceHex
         )
 
         let metaBanner = renderFrontmatterBanner(frontmatter)
@@ -83,147 +81,7 @@ public enum LeafspanMarkdownHTMLExporter {
         <title>\(safeTitle)</title>
         \(richHead)
         <style>
-        :root {
-          --bg: \(bgHex);
-          --surface: \(surfaceHex);
-          --ink: \(inkHex);
-          --muted: \(mutedHex);
-          --accent: \(accentHex);
-          --hairline: \(hairlineHex);
-        }
-        * { box-sizing: border-box; }
-        html, body {
-          margin: 0;
-          padding: 0;
-          background: var(--bg);
-          color: var(--ink);
-          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
-          font-size: 15px;
-          line-height: 1.72;
-          -webkit-font-smoothing: antialiased;
-        }
-        main.leafspan-doc {
-          max-width: 780px;
-          margin: 0 auto;
-          padding: 40px 36px 56px;
-        }
-        h1, h2, h3, h4, h5, h6 {
-          line-height: 1.3;
-          font-weight: 680;
-          margin: 1.45em 0 0.55em;
-          color: var(--ink);
-          page-break-after: avoid;
-          break-after: avoid;
-        }
-        h1 { font-size: 1.95em; margin-top: 0; padding-bottom: 0.3em; border-bottom: 1px solid var(--hairline); }
-        h2 { font-size: 1.45em; }
-        h3 { font-size: 1.2em; }
-        p { margin: 0.75em 0; }
-        a { color: var(--accent); text-decoration: none; }
-        a:hover { text-decoration: underline; }
-        .wikilink {
-          color: var(--accent);
-          background: color-mix(in srgb, var(--accent) 10%, transparent);
-          padding: 1px 5px;
-          border-radius: 4px;
-        }
-        .pdf-cite {
-          font-size: 0.85em;
-          font-weight: 500;
-          color: var(--accent);
-          background: color-mix(in srgb, var(--accent) 11%, transparent);
-          padding: 1px 6px;
-          border-radius: 999px;
-          white-space: nowrap;
-        }
-        blockquote {
-          margin: 1em 0;
-          padding: 0.5em 1em;
-          border-left: 3px solid var(--accent);
-          background: var(--surface);
-          border-radius: 0 8px 8px 0;
-          color: var(--muted);
-        }
-        blockquote p { margin: 0.35em 0; }
-        code {
-          font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
-          font-size: 0.88em;
-          background: var(--surface);
-          padding: 0.15em 0.4em;
-          border-radius: 5px;
-        }
-        pre {
-          margin: 1em 0;
-          padding: 14px 16px;
-          background: var(--surface);
-          border: 1px solid var(--hairline);
-          border-radius: 9px;
-          overflow-x: auto;
-          line-height: 1.5;
-          break-inside: avoid;
-        }
-        pre code { background: transparent; padding: 0; font-size: 0.86em; }
-        ul, ol { margin: 0.7em 0; padding-left: 1.65em; }
-        li { margin: 0.3em 0; }
-        li.task-item { list-style: none; margin-left: -1.3em; }
-        li.task-item input[type="checkbox"] { margin-right: 0.5em; accent-color: var(--accent); }
-        hr { border: 0; border-top: 1px solid var(--hairline); margin: 1.8em 0; }
-        table {
-          width: 100%;
-          border-collapse: collapse;
-          margin: 1.1em 0;
-          font-size: 0.94em;
-          break-inside: avoid;
-        }
-        th, td {
-          border: 1px solid var(--hairline);
-          padding: 8px 11px;
-          text-align: left;
-          vertical-align: top;
-        }
-        th { background: var(--surface); font-weight: 600; }
-        img { max-width: 100%; height: auto; border-radius: 6px; }
-        .leafspan-meta {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-          margin-bottom: 18px;
-          font-size: 0.82em;
-          color: var(--muted);
-        }
-        .leafspan-meta span {
-          background: var(--surface);
-          border: 1px solid var(--hairline);
-          padding: 2px 9px;
-          border-radius: 999px;
-        }
-        .leafspan-math-block {
-          margin: 1.1em 0;
-          padding: 10px 14px;
-          text-align: center;
-          overflow-x: auto;
-          break-inside: avoid;
-        }
-        .leafspan-mermaid {
-          margin: 1.2em 0;
-          padding: 12px;
-          background: var(--surface);
-          border: 1px solid var(--hairline);
-          border-radius: 10px;
-          text-align: center;
-          break-inside: avoid;
-        }
-        .leafspan-mermaid svg { max-width: 100%; height: auto; }
-        \(LeafspanDiagramStyle.css(scope: ".leafspan-mermaid", inkColor: inkHex))
-        @page {
-          size: auto;
-          margin: 18mm 16mm;
-        }
-        @media print {
-          html, body { background: #FFFFFF; color: #1F2328; font-size: 13.5px; }
-          main.leafspan-doc { max-width: none; padding: 0; }
-          a { color: #1F2328; text-decoration: none; }
-        }
+        \(themeCSS.css)
         </style>
         </head>
         <body>
@@ -235,26 +93,6 @@ public enum LeafspanMarkdownHTMLExporter {
         </body>
         </html>
         """
-    }
-
-    private static func resolveColor(
-        _ pair: LeafspanCommunityTheme.ColorPair?,
-        isDark: Bool,
-        fallback: String
-    ) -> String {
-        guard let pair else { return fallback }
-        return sanitizedHexColor(isDark ? pair.dark : pair.light, fallback: fallback)
-    }
-
-    private static func sanitizedHexColor(_ raw: String, fallback: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.range(
-            of: #"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"#,
-            options: .regularExpression
-        ) != nil else {
-            return fallback
-        }
-        return trimmed
     }
 
     // MARK: - Frontmatter & Reference Definitions
