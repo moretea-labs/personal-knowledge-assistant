@@ -139,7 +139,7 @@ struct IPadMarkdownExportSheet: View {
             throw CancellationError()
         }
         let isDark = useDarkAppearance
-        let activeCommunityTheme = communityTheme
+        let activeCommunityTheme = communityTheme ?? theme.sharedExportTheme()
         let title = documentTitle
         let markdown = try await IPadMarkdownExportService.loadFreshMarkdownForExport(document: targetDocument)
         try Task.checkCancellation()

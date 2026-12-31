@@ -467,4 +467,76 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
             XCTAssertFalse(flushCalled)
         }
     }
+
+    func testAllBuiltInPresetsExportValidV3SharedExportThemes() {
+        for preset in IPadThemePreset.allCases {
+            let active = IPadActiveTheme.from(preset: preset)
+            let exported = active.sharedExportTheme(fontStyle: .sans, readingScale: .comfortable)
+            XCTAssertEqual(exported.formatVersion, LeafspanCommunityTheme.latestFormatVersion, "preset=\(preset.rawValue)")
+            XCTAssertNil(exported.validationError(), "preset=\(preset.rawValue) failed: \(exported.validationError() ?? "")")
+        }
+
+        let lapis = IPadActiveTheme.from(preset: .lapis).sharedExportTheme(fontStyle: .serif, readingScale: .large)
+        XCTAssertEqual(lapis.typography.fontDesign, "serif")
+        XCTAssertEqual(lapis.typography.bodySize, 19.0)
+        XCTAssertEqual(lapis.blocks.heading2RuleStyle, "accentBar")
+        XCTAssertEqual(lapis.blocks.headingColor?.light, "#214A7B")
+        XCTAssertEqual(lapis.colors.link.light, "#2B5C99")
+
+        let newsprint = IPadActiveTheme.from(preset: .newsprint).sharedExportTheme(fontStyle: .sans, readingScale: .small)
+        XCTAssertEqual(newsprint.typography.bodySize, 14.0)
+        XCTAssertEqual(newsprint.blocks.heading1RuleStyle, "underlined")
+        XCTAssertEqual(newsprint.blocks.heading2RuleStyle, "underlined")
+        XCTAssertTrue(newsprint.blocks.quoteItalic)
+    }
+
+    func testRenderStandaloneHTMLAppliesBuiltInPresetV3TokensAndLongImageBackgroundColor() {
+        let newsprintExport = IPadActiveTheme.from(preset: .newsprint).sharedExportTheme()
+        let lightHTML = IPadMarkdownExportService.renderStandaloneHTML(
+            markdown: "# Issue\n\n## Section\n\n> Editorial quote\n\n[Link](https://example.com)",
+            title: "Issue",
+            sourceURL: nil,
+            theme: newsprintExport,
+            isDark: false
+        )
+        XCTAssertTrue(lightHTML.contains("--bg: #F4F0E6;"))
+        XCTAssertTrue(lightHTML.contains("--heading-color: #221E1A;"))
+        XCTAssertTrue(lightHTML.contains("font-style: italic;"))
+        XCTAssertTrue(lightHTML.contains("border-bottom: 1px solid var(--heading-rule);"))
+
+        let lightBg = IPadMarkdownExportService.resolvedLongImageBackgroundColor(theme: newsprintExport, isDark: false)
+        let darkBg = IPadMarkdownExportService.resolvedLongImageBackgroundColor(theme: newsprintExport, isDark: true)
+        XCTAssertEqual(lightBg, IPadThemePreset.hexColor("#F4F0E6"))
+        XCTAssertEqual(darkBg, IPadThemePreset.hexColor("#1D1B18"))
+
+        let fallbackLight = IPadMarkdownExportService.resolvedLongImageBackgroundColor(theme: nil, isDark: false)
+        XCTAssertEqual(fallbackLight, .white)
+    }
+
+    func testAppearanceStoreSharedExportThemeAndStarterExportReflectActiveSelection() throws {
+        let suiteName = "leafspan.export.parity.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = IPadAppearanceStore(
+            userDefaults: defaults,
+            communityStore: LeafspanCommunityThemeStore(directoryURL: dir),
+            loadInstalledAsync: false
+        )
+        store.selectPreset(.lapis)
+        let presetExport = store.sharedExportTheme
+        XCTAssertEqual(presetExport.id, "export-lapis")
+        XCTAssertEqual(presetExport.blocks.heading2RuleStyle, "accentBar")
+
+        let starterURL = try store.exportStarterThemeTempURL()
+        defer { try? FileManager.default.removeItem(at: starterURL) }
+        let starterData = try Data(contentsOf: starterURL)
+        let decodedStarter = try LeafspanCommunityThemeStore.decode(starterData)
+        XCTAssertEqual(decodedStarter.id, "starter-lapis")
+        XCTAssertEqual(decodedStarter.blocks.heading2RuleStyle, "accentBar")
+        XCTAssertNil(decodedStarter.validationError())
+    }
 }

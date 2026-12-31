@@ -610,8 +610,17 @@ final class IPadAppearanceStore: ObservableObject {
         installedCommunityThemes = communityStore.installed()
     }
 
+    var sharedExportTheme: LeafspanCommunityTheme {
+        if let community = activeCommunityTheme {
+            return community
+        }
+        return theme.sharedExportTheme(fontStyle: fontStyle, readingScale: readingScale)
+    }
+
     func exportStarterThemeTempURL() throws -> URL {
-        let starter = LeafspanCommunityTheme.starterTemplate()
+        let candidate = activeCommunityTheme
+            ?? theme.sharedExportTheme(fontStyle: fontStyle, readingScale: readingScale, idPrefix: "starter")
+        let starter = candidate.validationError() == nil ? candidate : LeafspanCommunityTheme.starterTemplate()
         let outURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(starter.id).\(LeafspanCommunityTheme.fileExtension)")
         try communityStore.export(starter, to: outURL)

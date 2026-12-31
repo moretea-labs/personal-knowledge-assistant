@@ -373,7 +373,7 @@ struct IPadDocumentHost: View {
                    !appLock.isNoteContentProtected(activeDoc.url) {
                     IPadMarkdownExportSheet(
                         document: activeDoc,
-                        communityTheme: appearance.activeCommunityTheme,
+                        communityTheme: appearance.sharedExportTheme,
                         theme: appearance.theme
                     )
                     .environmentObject(appLock)

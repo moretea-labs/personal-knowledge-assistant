@@ -13,7 +13,7 @@ enum IPadHeadingAlignment: Equatable {
     case center
 }
 
-enum IPadLinkUnderlinePolicy: Equatable {
+enum IPadLinkUnderlinePolicy: String, Equatable {
     case none
     case hoverOnly
     case subtle
@@ -260,6 +260,226 @@ struct IPadActiveTheme: Equatable {
             IPadThemePreset.pair("#B14B5C", "#E88B9A"),
             IPadThemePreset.pair("#3A748A", "#7ABFD6"),
         ]
+    }
+
+    /// Exports this active iPadOS/iPhone theme (including all v3 typography and surface tokens)
+    /// into a validated `LeafspanCommunityTheme` for HTML/PDF/long-image PNG/AirPrint export and starter packages.
+    func sharedExportTheme(
+        fontStyle: IPadReadingFontStyle = .sans,
+        readingScale: IPadReadingScale = .comfortable,
+        idPrefix: String = "export"
+    ) -> LeafspanCommunityTheme {
+        let canvasPair = Self.resolveOpaqueColorPair(canvas, lightFallback: "#FFFFFF", darkFallback: "#111318")
+        let inkPair = Self.resolveColorPair(ink, overCanvas: canvasPair)
+        let codeBgPair = Self.resolveColorPair(codeBackground, overCanvas: canvasPair)
+        let safeLinkPair = Self.ensureMinimumContrast(
+            Self.resolveColorPair(linkColor, overCanvas: canvasPair),
+            against: canvasPair,
+            minimumRatio: 3.0,
+            fallback: inkPair
+        )
+        let safeHeadingPair = Self.ensureMinimumContrast(
+            Self.resolveColorPair(headingColor, overCanvas: canvasPair),
+            against: canvasPair,
+            minimumRatio: 3.0,
+            fallback: inkPair
+        )
+        let rawID = "\(idPrefix)-\(preset.rawValue)"
+            .lowercased()
+            .replacingOccurrences(of: "[^a-z0-9-]", with: "-", options: .regularExpression)
+        let trimmedID = String(rawID.prefix(40))
+        let safeID = trimmedID.first?.isLetter == true ? trimmedID : "export-leafspan"
+        let cleanName = String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(50))
+
+        return LeafspanCommunityTheme(
+            formatVersion: LeafspanCommunityTheme.latestFormatVersion,
+            id: safeID,
+            name: cleanName.isEmpty ? "Leafspan" : cleanName,
+            colors: LeafspanCommunityTheme.Palette(
+                canvas: canvasPair,
+                ink: inkPair,
+                codeBackground: codeBgPair,
+                link: safeLinkPair
+            ),
+            chrome: LeafspanCommunityTheme.ChromePalette(
+                toolbarSurface: Self.resolveColorPair(sidebarCanvas, overCanvas: canvasPair),
+                glassTint: Self.resolveColorPair(surface, overCanvas: canvasPair),
+                accent: Self.resolveColorPair(accent, overCanvas: canvasPair)
+            ),
+            syntax: nil,
+            typography: sharedExportTypography(fontStyle: fontStyle, readingScale: readingScale),
+            blocks: sharedExportBlocks(canvasPair: canvasPair, safeHeadingPair: safeHeadingPair)
+        )
+    }
+
+    private func sharedExportTypography(
+        fontStyle: IPadReadingFontStyle,
+        readingScale: IPadReadingScale
+    ) -> LeafspanCommunityTheme.Typography {
+        let effectiveBodyDesign = fontStyle == .sans ? bodyDesign : fontStyle.fontDesign
+        let h1 = Double(heading1Scale).clamped(to: 1.5...3.0)
+        let h2 = min(h1 - 0.05, Double(heading2Scale).clamped(to: 1.2...2.3))
+        let h3 = min(h2 - 0.05, Double(heading3Scale).clamped(to: 1.05...1.8))
+        return LeafspanCommunityTheme.Typography(
+            fontDesign: Self.fontDesignName(effectiveBodyDesign),
+            bodySize: Double(readingScale.bodyPointSize).clamped(to: 14.0...24.0),
+            heading1: h1,
+            heading2: h2,
+            heading3: h3,
+            headingWeight: Self.fontWeightName(headingWeight),
+            lineSpacing: Double(readingScale.lineSpacing / max(readingScale.bodyPointSize, 1.0)).clamped(to: 0.08...0.8),
+            pageWidth: Double(readingScale.maxReadingWidth).clamped(to: 560.0...1100.0),
+            headingFontName: headingFontName,
+            bodyFontName: bodyFontName,
+            codeFontName: codeFontName,
+            headingLetterSpacing: headingLetterSpacing == 0 ? nil : Double(headingLetterSpacing).clamped(to: -0.08...0.20),
+            bodyLetterSpacing: bodyLetterSpacing == 0 ? nil : Double(bodyLetterSpacing).clamped(to: -0.05...0.15),
+            heading1Alignment: heading1Alignment == .center ? "center" : "leading",
+            heading1Weight: Self.fontWeightName(heading1Weight),
+            heading2Weight: Self.fontWeightName(heading2Weight),
+            heading3Weight: Self.fontWeightName(heading3Weight),
+            heading4: Double(heading4Scale).clamped(to: 1.0...1.6),
+            heading5: Double(heading5Scale).clamped(to: 0.95...1.4),
+            heading6: Double(heading6Scale).clamped(to: 0.9...1.3)
+        )
+    }
+
+    private func sharedExportBlocks(
+        canvasPair: LeafspanCommunityTheme.ColorPair,
+        safeHeadingPair: LeafspanCommunityTheme.ColorPair
+    ) -> LeafspanCommunityTheme.Blocks {
+        let h1Rule = heading1RuleStyle == .underlined ? "underlined" : "none"
+        let h2Rule: String = switch heading2RuleStyle {
+        case .underlined: "underlined"
+        case .accentBar: "accentBar"
+        case .none: "none"
+        }
+        return LeafspanCommunityTheme.Blocks(
+            quoteRuleWidth: 3.0,
+            quoteOpacity: 0.82,
+            quoteItalic: blockquoteItalic,
+            inlineCodeScale: 0.9,
+            codeBlockScale: 0.88,
+            headingColor: safeHeadingPair,
+            heading1RuleStyle: h1Rule,
+            heading2RuleStyle: h2Rule,
+            headingRuleColor: Self.resolveColorPair(headingRuleColor, overCanvas: canvasPair),
+            blockquoteBackground: Self.resolveColorPair(blockquoteBackground, overCanvas: canvasPair),
+            blockquoteBorderColor: Self.resolveColorPair(quoteBar, overCanvas: canvasPair),
+            blockquoteCornerRadius: Double(blockquoteCornerRadius).clamped(to: 0.0...24.0),
+            inlineCodeColor: Self.resolveColorPair(inlineCodeColor, overCanvas: canvasPair),
+            inlineCodeBorder: inlineCodeBorder.map { Self.resolveColorPair($0, overCanvas: canvasPair) },
+            tableHeaderBackground: Self.resolveColorPair(tableHeaderBackground, overCanvas: canvasPair),
+            tableStripeBackground: Self.resolveColorPair(tableStripeBackground, overCanvas: canvasPair),
+            tableBorderColor: Self.resolveColorPair(tableBorderColor, overCanvas: canvasPair),
+            horizontalRuleColor: Self.resolveColorPair(horizontalRuleColor, overCanvas: canvasPair),
+            listMarkerColor: Self.resolveColorPair(listMarkerColor, overCanvas: canvasPair),
+            linkUnderlinePolicy: linkUnderlinePolicy.rawValue
+        )
+    }
+
+    private static func fontDesignName(_ design: Font.Design) -> String {
+        switch design {
+        case .serif: "serif"
+        case .rounded: "rounded"
+        case .monospaced: "monospaced"
+        default: "default"
+        }
+    }
+
+    private static func fontWeightName(_ weight: Font.Weight) -> String {
+        switch weight {
+        case .bold: "bold"
+        case .semibold: "semibold"
+        case .regular: "regular"
+        default: "medium"
+        }
+    }
+
+    private static func resolveOpaqueColorPair(
+        _ color: Color,
+        lightFallback: String,
+        darkFallback: String
+    ) -> LeafspanCommunityTheme.ColorPair {
+        let lightHex = resolveHex(UIColor(color), style: .light, overHex: lightFallback)
+        let darkHex = resolveHex(UIColor(color), style: .dark, overHex: darkFallback)
+        return LeafspanCommunityTheme.ColorPair(light: lightHex, dark: darkHex)
+    }
+
+    private static func resolveColorPair(
+        _ color: Color,
+        overCanvas canvas: LeafspanCommunityTheme.ColorPair
+    ) -> LeafspanCommunityTheme.ColorPair {
+        let lightHex = resolveHex(UIColor(color), style: .light, overHex: canvas.light)
+        let darkHex = resolveHex(UIColor(color), style: .dark, overHex: canvas.dark)
+        return LeafspanCommunityTheme.ColorPair(light: lightHex, dark: darkHex)
+    }
+
+    private static func resolveHex(
+        _ color: UIColor,
+        style: UIUserInterfaceStyle,
+        overHex backgroundHex: String
+    ) -> String {
+        let resolved = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 1
+        if !resolved.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            if let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+               let converted = resolved.cgColor.converted(to: srgb, intent: .defaultIntent, options: nil),
+               let components = converted.components, components.count >= 3 {
+                r = components[0]
+                g = components[1]
+                b = components[2]
+                a = components.count >= 4 ? components[3] : 1
+            } else {
+                return backgroundHex
+            }
+        }
+        let clampedAlpha = a.clamped(to: 0...1)
+        let (bgR, bgG, bgB) = rgbComponents(fromHex: backgroundHex)
+        let outR = (r.clamped(to: 0...1) * clampedAlpha) + (bgR * (1 - clampedAlpha))
+        let outG = (g.clamped(to: 0...1) * clampedAlpha) + (bgG * (1 - clampedAlpha))
+        let outB = (b.clamped(to: 0...1) * clampedAlpha) + (bgB * (1 - clampedAlpha))
+        return String(
+            format: "#%02X%02X%02X",
+            Int((outR * 255).rounded()),
+            Int((outG * 255).rounded()),
+            Int((outB * 255).rounded())
+        )
+    }
+
+    private static func rgbComponents(fromHex hex: String) -> (CGFloat, CGFloat, CGFloat) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var value: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&value)
+        return (
+            CGFloat((value >> 16) & 0xFF) / 255.0,
+            CGFloat((value >> 8) & 0xFF) / 255.0,
+            CGFloat(value & 0xFF) / 255.0
+        )
+    }
+
+    private static func ensureMinimumContrast(
+        _ pair: LeafspanCommunityTheme.ColorPair,
+        against canvas: LeafspanCommunityTheme.ColorPair,
+        minimumRatio: Double,
+        fallback: LeafspanCommunityTheme.ColorPair
+    ) -> LeafspanCommunityTheme.ColorPair {
+        let light = LeafspanCommunityTheme.ColorPair.contrast(canvas.light, pair.light) >= minimumRatio
+            ? pair.light
+            : fallback.light
+        let dark = LeafspanCommunityTheme.ColorPair.contrast(canvas.dark, pair.dark) >= minimumRatio
+            ? pair.dark
+            : fallback.dark
+        return LeafspanCommunityTheme.ColorPair(light: light, dark: dark)
+    }
+}
+
+private extension Double {
+    func clamped(to range: ClosedRange<Double>) -> Double {
+        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
     }
 }
 

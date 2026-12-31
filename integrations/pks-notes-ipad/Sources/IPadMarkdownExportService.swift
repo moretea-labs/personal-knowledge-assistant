@@ -259,6 +259,21 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         return try Self.writeExportData(pdfData, to: outputURL)
     }
 
+    nonisolated static func resolvedLongImageBackgroundColor(
+        theme: LeafspanCommunityTheme?,
+        isDark: Bool
+    ) -> UIColor {
+        if let pair = theme?.colors.canvas {
+            let hex = isDark ? pair.dark : pair.light
+            if hex.range(of: "^#[0-9A-Fa-f]{6}$", options: .regularExpression) != nil {
+                return IPadThemePreset.hexColor(hex)
+            }
+        }
+        return isDark
+            ? UIColor(red: 0x11 / 255.0, green: 0x13 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
+            : .white
+    }
+
     func exportLongImagePNG(
         markdown: String,
         title: String,
@@ -277,9 +292,7 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
             isDark: isDark,
             continuousSinglePage: true
         )
-        let backgroundColor = isDark
-            ? UIColor(red: 0x11 / 255.0, green: 0x13 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
-            : .white
+        let backgroundColor = Self.resolvedLongImageBackgroundColor(theme: theme, isDark: isDark)
         let pngData = try await Task.detached(priority: .userInitiated) {
             try Self.rasterizePDFToLongPNG(
                 pdfData: pdfData,
