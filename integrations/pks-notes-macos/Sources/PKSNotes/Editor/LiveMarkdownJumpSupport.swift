@@ -145,6 +145,12 @@ enum LiveMarkdownCoordinatorSupport {
             highlightBackgroundColor: NSColor.systemYellow.withAlphaComponent(0.28),
             bodyDesign: nsDesign(typo.design),
             headingDesign: nsDesign(theme.headingDesign),
+            bodyFontName: theme.bodyFontName,
+            headingFontName: theme.headingFontName,
+            codeFontName: theme.codeFontName,
+            headingLetterSpacing: CGFloat(theme.headingLetterSpacing),
+            inlineCodeColor: NSColor(theme.inlineCodeColor),
+            horizontalRuleColor: NSColor(theme.horizontalRuleColor),
             headingUseSerifFont: theme.headingDesign == .serif,
             heading1Scale: min(1.94, max(1.45, CGFloat(typo.heading1) * 0.86)),
             heading2Scale: min(1.58, max(1.24, CGFloat(typo.heading2) * 0.96)),
@@ -185,7 +191,8 @@ enum LiveMarkdownCoordinatorSupport {
             size: fontSize,
             design: nsDesign(theme.typography.design),
             weight: .regular,
-            italic: false
+            italic: false,
+            fontName: theme.bodyFontName
         )
         let baseParagraph = NSMutableParagraphStyle()
         baseParagraph.lineSpacing = lineSpacing

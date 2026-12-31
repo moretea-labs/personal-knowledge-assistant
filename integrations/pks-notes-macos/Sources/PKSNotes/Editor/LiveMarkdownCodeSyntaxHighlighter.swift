@@ -4,18 +4,20 @@ enum LiveMarkdownFontCache {
     private struct Key: Hashable {
         let sizeTenths: Int
         let designRaw: String
+        let fontName: String
         let weightRaw: CGFloat
         let italic: Bool
     }
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cache: [Key: NSFont] = [:]
 
-    static func bodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> NSFont {
+    static func bodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool, fontName: String? = nil) -> NSFont {
         font(
             size: size,
             design: serif ? .serif : .default,
             weight: bold ? .semibold : .regular,
-            italic: italic
+            italic: italic,
+            fontName: fontName
         )
     }
 
@@ -23,11 +25,14 @@ enum LiveMarkdownFontCache {
         size: CGFloat,
         design: NSFontDescriptor.SystemDesign,
         weight: NSFont.Weight,
-        italic: Bool = false
+        italic: Bool = false,
+        fontName: String? = nil
     ) -> NSFont {
+        let normalizedName = fontName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let key = Key(
             sizeTenths: Int((size * 10).rounded()),
             designRaw: design.rawValue,
+            fontName: normalizedName,
             weightRaw: weight.rawValue,
             italic: italic
         )
@@ -39,7 +44,13 @@ enum LiveMarkdownFontCache {
         lock.unlock()
 
         let base: NSFont
-        if design == .monospaced {
+        if !normalizedName.isEmpty, let custom = NSFont(name: normalizedName, size: size) {
+            if weight.rawValue >= NSFont.Weight.semibold.rawValue {
+                base = NSFontManager.shared.convert(custom, toHaveTrait: .boldFontMask)
+            } else {
+                base = custom
+            }
+        } else if design == .monospaced {
             base = NSFont.monospacedSystemFont(ofSize: size, weight: weight)
         } else if design != .default,
                   let desc = NSFont.systemFont(ofSize: size, weight: weight).fontDescriptor.withDesign(design),
@@ -50,7 +61,7 @@ enum LiveMarkdownFontCache {
         }
         let resolved = italic ? NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask) : base
         lock.lock()
-        if cache.count > 192 { cache.removeAll(keepingCapacity: true) }
+        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
         cache[key] = resolved
         lock.unlock()
         return resolved

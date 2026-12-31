@@ -197,4 +197,42 @@ final class CommunityThemeTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("128 KB"))
         }
     }
+
+    func testCuratedGalleryPartitionCustomFontFallbackAndHeadingTransform() throws {
+        XCTAssertEqual(NotesTheme.curatedCases.count, 8)
+        XCTAssertEqual(NotesTheme.classicCases.count, 6)
+        XCTAssertEqual(Set(NotesTheme.curatedCases.map(\.rawValue)).union(NotesTheme.classicCases.map(\.rawValue)), Set(NotesTheme.allCases.map(\.rawValue)))
+        XCTAssertTrue(Set(NotesTheme.curatedCases.map(\.rawValue)).isDisjoint(with: Set(NotesTheme.classicCases.map(\.rawValue))))
+
+        XCTAssertEqual(NotesTheme.newsprint.heading1RuleStyle, .underlined)
+        XCTAssertEqual(NotesTheme.nord.heading2RuleStyle, .accentBar)
+
+        XCTAssertNotNil(NotesTheme.resolvedCustomFontName("Helvetica"))
+        XCTAssertNil(NotesTheme.resolvedCustomFontName("NonExistentLeafspanFontXYZ"))
+        XCTAssertNil(NotesTheme.resolvedCustomFontName("   "))
+
+        XCTAssertEqual(
+            NotesTheme.leafspan.chromeToolbarSurface(for: .light, tintsChrome: false),
+            NotesGeometry.secondaryToolbarSurface(for: .light)
+        )
+
+        let raw = try Data(contentsOf: sampleURL)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["headingTransform"] = "uppercase"
+        typo["headingFontName"] = "Helvetica"
+        typo["headingLetterSpacing"] = 0.04
+        json["typography"] = typo
+        let validData = try JSONSerialization.data(withJSONObject: json)
+        let decoded = try CommunityThemeStore.decode(validData)
+        let community = NotesTheme.community(decoded)
+        XCTAssertEqual(community.headingTransform, .uppercase)
+        XCTAssertEqual(community.headingFontName, "Helvetica")
+        XCTAssertEqual(community.headingLetterSpacing, 0.04, accuracy: 0.0001)
+
+        typo["headingTransform"] = "invalid-transform"
+        json["typography"] = typo
+        let invalidData = try JSONSerialization.data(withJSONObject: json)
+        XCTAssertThrowsError(try CommunityThemeStore.decode(invalidData))
+    }
 }

@@ -24,6 +24,16 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         [.leafspan, .lapis, .newsprint, .matcha, .system, .paper, .warm, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian, .solarized]
     }
 
+    /// Curated flagship themes shown in the primary gallery.
+    static let curatedCases: [NotesTheme] = [
+        .leafspan, .lapis, .newsprint, .matcha, .system, .nord, .tokyoNight, .warm
+    ]
+
+    /// Additional classic built-in presets tucked into a collapsible disclosure group.
+    static let classicCases: [NotesTheme] = [
+        .paper, .midnight, .graphite, .catppuccin, .obsidian, .solarized
+    ]
+
     init?(rawValue: String) {
         switch rawValue {
         case "leafspan": self = .leafspan
@@ -660,6 +670,49 @@ extension NotesTheme {
         }
     }
 
+    /// Returns the trimmed font name only when installed on this Mac; otherwise nil so callers fall back to `fontDesign`.
+    static func resolvedCustomFontName(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return NSFont(name: trimmed, size: 14) != nil ? trimmed : nil
+    }
+
+    var headingFontName: String? {
+        if case .community(let package) = self {
+            return Self.resolvedCustomFontName(package.typography.headingFontName)
+        }
+        return nil
+    }
+    var bodyFontName: String? {
+        if case .community(let package) = self {
+            return Self.resolvedCustomFontName(package.typography.bodyFontName)
+        }
+        return nil
+    }
+    var codeFontName: String? {
+        if case .community(let package) = self {
+            return Self.resolvedCustomFontName(package.typography.codeFontName)
+        }
+        return nil
+    }
+    var headingLetterSpacing: Double {
+        if case .community(let package) = self {
+            return package.typography.headingLetterSpacing ?? 0
+        }
+        switch self {
+        case .newsprint: return -0.01
+        case .lapis: return -0.005
+        default: return 0
+        }
+    }
+    var headingTransform: ReadingHeadingTransform {
+        if case .community(let package) = self,
+           package.typography.headingTransform == "uppercase" {
+            return .uppercase
+        }
+        return .none
+    }
     var headingDesign: Font.Design {
         if case .community(let package) = self { return package.typography.design }
         return self == .system || self == .leafspan ? .serif : typography.design
@@ -715,6 +768,7 @@ extension NotesTheme {
            package.blocks.heading1RuleStyle == "underlined" {
             return .underlined
         }
+        if self == .newsprint { return .underlined }
         return .none
     }
     var heading2RuleStyle: ReadingHeadingStyle {
@@ -727,7 +781,7 @@ extension NotesTheme {
             }
         }
         switch self {
-        case .lapis: return .accentBar
+        case .lapis, .nord: return .accentBar
         case .newsprint, .leafspan, .matcha: return .underlined
         default: return .none
         }
@@ -738,6 +792,53 @@ extension NotesTheme {
             return ruleColor.color()
         }
         return chromeAccent.opacity(0.22)
+    }
+    var inlineCodeColor: Color {
+        if case .community(let package) = self,
+           let color = package.blocks.inlineCodeColor {
+            return color.color()
+        }
+        switch self {
+        case .leafspan: return Self.pair("#9E4F28", "#F1BD99")
+        case .lapis: return Self.pair("#245085", "#93C5FD")
+        case .matcha: return Self.pair("#2F5E42", "#96D1AA")
+        case .newsprint: return Self.pair("#5E4230", "#E0BD99")
+        case .nord: return Self.pair("#4C6B94", "#88C0D0")
+        case .tokyoNight: return Self.pair("#6D40B5", "#BB9AF7")
+        case .warm: return Self.pair("#7A4A24", "#E0A45A")
+        default: return ink
+        }
+    }
+    var tableHeaderBackground: Color {
+        if case .community(let package) = self,
+           let bg = package.blocks.tableHeaderBackground {
+            return bg.color()
+        }
+        switch self {
+        case .lapis, .matcha, .nord: return chromeAccent.opacity(0.08)
+        default: return codeBackground.opacity(0.88)
+        }
+    }
+    var tableStripeBackground: Color {
+        if case .community(let package) = self,
+           let bg = package.blocks.tableStripeBackground {
+            return bg.color()
+        }
+        return ink.opacity(0.028)
+    }
+    var tableBorderColor: Color {
+        if case .community(let package) = self,
+           let color = package.blocks.tableBorderColor {
+            return color.color()
+        }
+        return ink.opacity(0.14)
+    }
+    var horizontalRuleColor: Color {
+        if case .community(let package) = self,
+           let color = package.blocks.horizontalRuleColor {
+            return color.color()
+        }
+        return headingRuleColor
     }
     var blockquoteBackground: Color {
         if case .community(let package) = self,
@@ -813,4 +914,9 @@ enum ReadingHeadingStyle: Equatable {
 enum ReadingHeadingAlignment: Equatable {
     case leading
     case center
+}
+
+enum ReadingHeadingTransform: Equatable {
+    case none
+    case uppercase
 }

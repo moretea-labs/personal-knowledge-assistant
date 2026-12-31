@@ -121,6 +121,7 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
         static let allowedDesigns: Set<String> = ["default", "serif", "rounded", "monospaced"]
         static let allowedWeights: Set<String> = ["regular", "medium", "semibold", "bold"]
         static let allowedAlignments: Set<String> = ["leading", "center"]
+        static let allowedTransforms: Set<String> = ["none", "uppercase"]
 
         let fontDesign: String
         let bodySize: Double
@@ -143,6 +144,7 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
         var headingLetterSpacing: Double? = nil
         var bodyLetterSpacing: Double? = nil
         var heading1Alignment: String? = nil
+        var headingTransform: String? = nil
         var heading1Weight: String? = nil
         var heading2Weight: String? = nil
         var heading3Weight: String? = nil
@@ -184,6 +186,7 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
             if let headingLetterSpacing, !(-0.08...0.20).contains(headingLetterSpacing) { return false }
             if let bodyLetterSpacing, !(-0.05...0.15).contains(bodyLetterSpacing) { return false }
             if let heading1Alignment, !Self.allowedAlignments.contains(heading1Alignment) { return false }
+            if let headingTransform, !Self.allowedTransforms.contains(headingTransform) { return false }
             if let heading1Weight, !Self.allowedWeights.contains(heading1Weight) { return false }
             if let heading2Weight, !Self.allowedWeights.contains(heading2Weight) { return false }
             if let heading3Weight, !Self.allowedWeights.contains(heading3Weight) { return false }

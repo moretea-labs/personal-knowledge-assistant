@@ -152,6 +152,7 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
         public static let allowedDesigns: Set<String> = ["default", "serif", "rounded", "monospaced"]
         public static let allowedWeights: Set<String> = ["regular", "medium", "semibold", "bold"]
         public static let allowedAlignments: Set<String> = ["leading", "center"]
+        public static let allowedTransforms: Set<String> = ["none", "uppercase"]
 
         public let fontDesign: String
         public let bodySize: Double
@@ -174,6 +175,7 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
         public let headingLetterSpacing: Double?
         public let bodyLetterSpacing: Double?
         public let heading1Alignment: String?
+        public let headingTransform: String?
         public let heading1Weight: String?
         public let heading2Weight: String?
         public let heading3Weight: String?
@@ -202,6 +204,7 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
             headingLetterSpacing: Double? = nil,
             bodyLetterSpacing: Double? = nil,
             heading1Alignment: String? = nil,
+            headingTransform: String? = nil,
             heading1Weight: String? = nil,
             heading2Weight: String? = nil,
             heading3Weight: String? = nil,
@@ -229,6 +232,7 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
             self.headingLetterSpacing = headingLetterSpacing
             self.bodyLetterSpacing = bodyLetterSpacing
             self.heading1Alignment = heading1Alignment
+            self.headingTransform = headingTransform
             self.heading1Weight = heading1Weight
             self.heading2Weight = heading2Weight
             self.heading3Weight = heading3Weight
@@ -271,6 +275,7 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
             if let headingLetterSpacing, !(-0.08...0.20).contains(headingLetterSpacing) { return false }
             if let bodyLetterSpacing, !(-0.05...0.15).contains(bodyLetterSpacing) { return false }
             if let heading1Alignment, !Self.allowedAlignments.contains(heading1Alignment) { return false }
+            if let headingTransform, !Self.allowedTransforms.contains(headingTransform) { return false }
             if let heading1Weight, !Self.allowedWeights.contains(heading1Weight) { return false }
             if let heading2Weight, !Self.allowedWeights.contains(heading2Weight) { return false }
             if let heading3Weight, !Self.allowedWeights.contains(heading3Weight) { return false }

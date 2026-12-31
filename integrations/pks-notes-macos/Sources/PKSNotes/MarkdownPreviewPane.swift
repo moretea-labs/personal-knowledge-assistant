@@ -948,10 +948,14 @@ struct MarkdownPreviewPane: View {
         let snapshotTitles = snapshot?.headingTitles ?? [:]
         let snapshotPreparing = snapshot.map { $0.revision != revision } ?? false
         let trackedHeadingLevels = Set(snapshotHeadings.map(\.level))
-        let bodyFont = Font.system(
-            size: theme.typography.bodySize + fontAdjustment,
-            design: theme.typography.design
-        )
+        let bodyFont: Font = if let customBody = theme.bodyFontName {
+            .custom(customBody, size: theme.typography.bodySize + fontAdjustment)
+        } else {
+            .system(
+                size: theme.typography.bodySize + fontAdjustment,
+                design: theme.typography.design
+            )
+        }
         let notePath = model.selected?.path
         let rootPath = model.root?.path
         let imageProvider = LocalMarkdownImageProvider(note: model.selected, root: model.root)
@@ -1333,9 +1337,20 @@ extension Theme {
                 LeafspanReadingBlockquoteView(configuration: configuration, theme: theme)
             }
             .code {
-                FontFamilyVariant(.monospaced)
+                if let customCode = theme.codeFontName {
+                    FontFamily(.custom(customCode))
+                } else {
+                    FontFamilyVariant(.monospaced)
+                }
                 FontSize(.em(theme.inlineCodeScale))
+                ForegroundColor(theme.inlineCodeColor)
                 BackgroundColor(theme.codeBackground)
+            }
+            .thematicBreak {
+                Rectangle()
+                    .fill(theme.horizontalRuleColor)
+                    .frame(height: 1)
+                    .markdownMargin(top: .rem(1.2), bottom: .rem(1.2))
             }
             .codeBlock { configuration in
                 LeafspanCodeBlockView(
@@ -1359,6 +1374,7 @@ extension Theme {
                     .markdownTextStyle { if configuration.row == 0 { FontWeight(.semibold) } }
                     .relativePadding(.horizontal, length: .em(0.68))
                     .relativePadding(.vertical, length: .em(0.4))
+                    .background(configuration.row == 0 ? theme.tableHeaderBackground : .clear)
             }
     }
 }

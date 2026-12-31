@@ -65,6 +65,10 @@ struct LeafspanLiveMarkdownTheme {
     let useSerifFont: Bool
     let bodyDesign: NSFontDescriptor.SystemDesign
     let headingDesign: NSFontDescriptor.SystemDesign
+    let bodyFontName: String?
+    let headingFontName: String?
+    let codeFontName: String?
+    let headingLetterSpacing: CGFloat
     let inkColor: NSColor
     let mutedInkColor: NSColor
     let syntaxRevealColor: NSColor
@@ -72,6 +76,8 @@ struct LeafspanLiveMarkdownTheme {
     let linkColor: NSColor
     let codeBackgroundColor: NSColor
     let codeTextColor: NSColor
+    let inlineCodeColor: NSColor?
+    let horizontalRuleColor: NSColor?
     let highlightBackgroundColor: NSColor
 
     let headingUseSerifFont: Bool
@@ -114,6 +120,12 @@ struct LeafspanLiveMarkdownTheme {
         highlightBackgroundColor: NSColor,
         bodyDesign: NSFontDescriptor.SystemDesign? = nil,
         headingDesign: NSFontDescriptor.SystemDesign? = nil,
+        bodyFontName: String? = nil,
+        headingFontName: String? = nil,
+        codeFontName: String? = nil,
+        headingLetterSpacing: CGFloat = 0,
+        inlineCodeColor: NSColor? = nil,
+        horizontalRuleColor: NSColor? = nil,
         headingUseSerifFont: Bool? = nil,
         heading1Scale: CGFloat = 1.65,
         heading2Scale: CGFloat = 1.38,
@@ -147,6 +159,10 @@ struct LeafspanLiveMarkdownTheme {
         self.useSerifFont = useSerifFont || resolvedBodyDesign == .serif
         self.bodyDesign = resolvedBodyDesign
         self.headingDesign = headingDesign ?? (resolvedHeadingUseSerif ? .serif : resolvedBodyDesign)
+        self.bodyFontName = bodyFontName
+        self.headingFontName = headingFontName
+        self.codeFontName = codeFontName
+        self.headingLetterSpacing = headingLetterSpacing
         self.inkColor = inkColor
         self.mutedInkColor = mutedInkColor
         self.syntaxRevealColor = syntaxRevealColor
@@ -154,6 +170,8 @@ struct LeafspanLiveMarkdownTheme {
         self.linkColor = linkColor
         self.codeBackgroundColor = codeBackgroundColor
         self.codeTextColor = codeTextColor
+        self.inlineCodeColor = inlineCodeColor
+        self.horizontalRuleColor = horizontalRuleColor
         self.highlightBackgroundColor = highlightBackgroundColor
         self.headingUseSerifFont = resolvedHeadingUseSerif || self.headingDesign == .serif
         self.heading1Scale = heading1Scale
@@ -280,8 +298,9 @@ enum MacLiveMarkdownInlineStyler {
         monoFont: NSFont
     ) {
         let resolvedDesign = fontDesign ?? theme.bodyDesign
+        let resolvedFontName = preserveBold ? theme.headingFontName : theme.bodyFontName
         let spanMonoFont = baseFontSize > theme.bodyFontSize
-            ? MacLiveMarkdownStyler.cachedMonoFont(size: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
+            ? MacLiveMarkdownStyler.cachedMonoFont(size: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular, fontName: theme.codeFontName)
             : monoFont
         func styleMarker(_ range: NSRange) {
             if isActiveLine {
@@ -293,14 +312,14 @@ enum MacLiveMarkdownInlineStyler {
 
         switch span {
         case .bold(let content, let lead, let trail):
-            applyFontTrait(.boldFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, fontDesign: resolvedDesign, baseWeight: baseWeight, baseItalic: baseItalic)
+            applyFontTrait(.boldFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, fontDesign: resolvedDesign, fontName: resolvedFontName, baseWeight: baseWeight, baseItalic: baseItalic)
             styleMarker(lead); styleMarker(trail)
         case .italic(let content, let lead, let trail):
-            applyFontTrait(.italicFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, fontDesign: resolvedDesign, baseWeight: baseWeight, baseItalic: baseItalic)
+            applyFontTrait(.italicFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, fontDesign: resolvedDesign, fontName: resolvedFontName, baseWeight: baseWeight, baseItalic: baseItalic)
             styleMarker(lead); styleMarker(trail)
         case .boldItalic(let content, let lead, let trail):
             let resolvedWeight: NSFont.Weight = preserveBold ? .bold : .semibold
-            storage.addAttribute(.font, value: LiveMarkdownFontCache.font(size: baseFontSize, design: resolvedDesign, weight: resolvedWeight, italic: true), range: content)
+            storage.addAttribute(.font, value: LiveMarkdownFontCache.font(size: baseFontSize, design: resolvedDesign, weight: resolvedWeight, italic: true, fontName: resolvedFontName), range: content)
             styleMarker(lead); styleMarker(trail)
         case .strikethrough(let content, let lead, let trail):
             storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: theme.mutedInkColor], range: content)
@@ -309,7 +328,7 @@ enum MacLiveMarkdownInlineStyler {
             storage.addAttribute(.backgroundColor, value: theme.highlightBackgroundColor, range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineCode(let content, let lead, let trail):
-            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.codeTextColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor], range: content)
+            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.inlineCodeColor ?? theme.codeTextColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor], range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
             let mathFont = LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: true, bold: preserveBold, italic: true)
@@ -376,6 +395,7 @@ enum MacLiveMarkdownInlineStyler {
         baseFontSize: CGFloat,
         preserveBold: Bool,
         fontDesign: NSFontDescriptor.SystemDesign,
+        fontName: String? = nil,
         baseWeight: NSFont.Weight,
         baseItalic: Bool
     ) {
@@ -385,7 +405,8 @@ enum MacLiveMarkdownInlineStyler {
             size: baseFontSize,
             design: fontDesign,
             weight: unstyledWeight,
-            italic: baseItalic
+            italic: baseItalic,
+            fontName: fontName
         )
         let boldTargetWeight: NSFont.Weight = unstyledWeight == .bold ? .bold : .semibold
         var effective = NSRange(location: 0, length: 0)
@@ -396,7 +417,8 @@ enum MacLiveMarkdownInlineStyler {
                 size: baseFontSize,
                 design: fontDesign,
                 weight: (preserveBold || trait == .boldFontMask) ? boldTargetWeight : unstyledWeight,
-                italic: baseItalic || trait == .italicFontMask
+                italic: baseItalic || trait == .italicFontMask,
+                fontName: fontName
             )
             storage.addAttribute(.font, value: resolved, range: content)
             return
@@ -419,7 +441,8 @@ enum MacLiveMarkdownInlineStyler {
                     size: baseFontSize,
                     design: fontDesign,
                     weight: bold ? boldTargetWeight : unstyledWeight,
-                    italic: italic
+                    italic: italic,
+                    fontName: fontName
                 ),
                 range: subrange
             )
@@ -546,7 +569,8 @@ enum MacLiveMarkdownBlockStyler {
             size: (theme.bodyFontSize * scale).rounded(),
             design: theme.headingDesign,
             weight: resolvedWeight,
-            italic: false
+            italic: false,
+            fontName: theme.headingFontName
         )
         let before = level == 1 ? theme.headingSpacingBeforeH1 : theme.headingSpacingBeforeH2
         let after = theme.headingSpacingAfter
@@ -575,6 +599,9 @@ enum MacLiveMarkdownBlockStyler {
             .foregroundColor: theme.headingColor ?? theme.inkColor,
             .paragraphStyle: p
         ]
+        if level <= 3, theme.headingLetterSpacing != 0 {
+            attrs[.kern] = theme.headingLetterSpacing * font.pointSize
+        }
         if ruleStyle != .none {
             let decoColor = ruleStyle == .accentBar
                 ? (theme.listMarkerColor ?? theme.accentColor)

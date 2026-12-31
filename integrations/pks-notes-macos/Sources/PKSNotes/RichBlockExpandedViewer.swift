@@ -97,8 +97,8 @@ struct LeafspanExpandableTableBlock: View {
             ScrollView(.horizontal) {
                 configuration.label
                     .fixedSize(horizontal: false, vertical: true)
-                    .markdownTableBorderStyle(.init(color: theme.ink.opacity(0.14)))
-                    .markdownTableBackgroundStyle(.alternatingRows(theme.canvas, theme.codeBackground))
+                    .markdownTableBorderStyle(.init(color: theme.tableBorderColor))
+                    .markdownTableBackgroundStyle(.alternatingRows(theme.canvas, theme.tableStripeBackground))
             }
             .scrollIndicators(.automatic)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

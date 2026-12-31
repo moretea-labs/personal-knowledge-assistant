@@ -12,6 +12,7 @@ struct LeafspanReadingHeading1View: View {
     var body: some View {
         let type = theme.typography
         let isCentered = centerDocumentTitle || theme.heading1Alignment == .center
+        let tracking = theme.headingLetterSpacing * type.bodySize * type.heading1
         let label = configuration.label
             .markdownHeadingLocator(
                 configuration.content,
@@ -21,7 +22,12 @@ struct LeafspanReadingHeading1View: View {
             )
             .fontDesign(theme.headingDesign)
             .foregroundStyle(theme.headingColor)
+            .tracking(tracking)
+            .textCase(theme.headingTransform == .uppercase ? .uppercase : nil)
             .markdownTextStyle {
+                if let customFont = theme.headingFontName {
+                    FontFamily(.custom(customFont))
+                }
                 FontWeight(theme.heading1Weight)
                 FontSize(.em(type.heading1))
             }
@@ -62,6 +68,7 @@ struct LeafspanReadingHeading2View: View {
 
     var body: some View {
         let type = theme.typography
+        let tracking = theme.headingLetterSpacing * type.bodySize * type.heading2
         let base = configuration.label
             .markdownHeadingLocator(
                 configuration.content,
@@ -71,7 +78,12 @@ struct LeafspanReadingHeading2View: View {
             )
             .fontDesign(theme.headingDesign)
             .foregroundStyle(theme.headingColor)
+            .tracking(tracking)
+            .textCase(theme.headingTransform == .uppercase ? .uppercase : nil)
             .markdownTextStyle {
+                if let customFont = theme.headingFontName {
+                    FontFamily(.custom(customFont))
+                }
                 FontWeight(theme.heading2Weight)
                 FontSize(.em(type.heading2))
             }
@@ -116,6 +128,7 @@ struct LeafspanReadingSubheadingView: View {
 
     var body: some View {
         let weight = level == 3 ? theme.heading3Weight : .semibold
+        let tracking = level <= 3 ? theme.headingLetterSpacing * theme.typography.bodySize * scale : 0
         let base = configuration.label
             .markdownHeadingLocator(
                 configuration.content,
@@ -123,7 +136,12 @@ struct LeafspanReadingSubheadingView: View {
                 sectionID: headingSectionID,
                 enabled: isTracked
             )
+            .tracking(tracking)
+            .textCase(level <= 3 && theme.headingTransform == .uppercase ? .uppercase : nil)
             .markdownTextStyle {
+                if level <= 3, let customFont = theme.headingFontName {
+                    FontFamily(.custom(customFont))
+                }
                 FontWeight(weight)
                 FontSize(.em(scale))
             }

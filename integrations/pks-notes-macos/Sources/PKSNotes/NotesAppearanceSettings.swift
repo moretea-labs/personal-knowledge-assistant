@@ -22,6 +22,7 @@ struct NotesAppearanceSettings: View {
     @State private var themeMessage: String?
     @State private var removalTarget: CommunityReadingTheme?
     @State private var confirmingRemoval = false
+    @State private var showClassicThemes = false
 
     private var appearance: AppAppearance { AppAppearance.restored(appearanceID) }
     private var language: AppLanguage { AppLanguage.restored(languageID) }
@@ -101,7 +102,7 @@ struct NotesAppearanceSettings: View {
             settingsGroup(title: language.localized(en: "Theme", zh: "主题", ja: "テーマ")) {
                 let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
                 LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(NotesTheme.allCases) { option in
+                    ForEach(NotesTheme.curatedCases) { option in
                         ThemeSwatchCard(
                             option: option,
                             title: language.text(option.name),
@@ -130,6 +131,32 @@ struct NotesAppearanceSettings: View {
                         }
                     }
                 }
+
+                DisclosureGroup(isExpanded: $showClassicThemes) {
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(NotesTheme.classicCases) { option in
+                            ThemeSwatchCard(
+                                option: option,
+                                title: language.text(option.name),
+                                selected: theme == option,
+                                tintsChrome: tintsChrome
+                            ) {
+                                themeID = option.rawValue
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Text(language.localized(
+                        en: "More Classic Themes (\(NotesTheme.classicCases.count))",
+                        zh: "更多经典内置主题（\(NotesTheme.classicCases.count)）",
+                        ja: "その他のクラシックテーマ（\(NotesTheme.classicCases.count)）"
+                    ))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.top, 4)
+                .accessibilityIdentifier("pks-theme-classic-disclosure")
 
                 Toggle(isOn: $tintsChrome) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -239,7 +266,12 @@ struct NotesAppearanceSettings: View {
         .padding(28)
         }
         .frame(width: 500, height: 660)
-        .onAppear { installedThemes = CommunityThemeStore.application.installed() }
+        .onAppear {
+            installedThemes = CommunityThemeStore.application.installed()
+            if NotesTheme.classicCases.contains(theme) {
+                showClassicThemes = true
+            }
+        }
         .sheet(item: $previewTheme) { communityPreview($0) }
         .confirmationDialog(language.text("Remove Theme?"),
                             isPresented: $confirmingRemoval, titleVisibility: .visible) {

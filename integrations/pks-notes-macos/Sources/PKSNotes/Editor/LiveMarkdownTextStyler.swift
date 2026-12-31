@@ -19,8 +19,8 @@ enum MacLiveMarkdownStyler {
             source,
             externalReferenceDefinitions: externalReferenceDefinitions
         )
-        let baseFont = LiveMarkdownFontCache.font(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false)
-        let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
+        let baseFont = LiveMarkdownFontCache.font(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false, fontName: theme.bodyFontName)
+        let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular, fontName: theme.codeFontName)
         let hiddenFont = Self.cachedHiddenFont
         let baseParagraph = makeBaseParagraph(lineSpacing: theme.lineSpacing)
 
@@ -136,8 +136,8 @@ enum MacLiveMarkdownStyler {
 
         guard !changedLines.isEmpty else { return true }
 
-        let baseFont = LiveMarkdownFontCache.font(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false)
-        let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
+        let baseFont = LiveMarkdownFontCache.font(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false, fontName: theme.bodyFontName)
+        let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular, fontName: theme.codeFontName)
         let hiddenFont = Self.cachedHiddenFont
         let baseAttrs: [NSAttributedString.Key: Any] = [
             .font: baseFont,
@@ -193,17 +193,26 @@ enum MacLiveMarkdownStyler {
         return built
     }
 
-    static func cachedMonoFont(size: CGFloat, weight: NSFont.Weight, digits: Bool = false) -> NSFont {
-        let key = "\(Int((size * 10).rounded()))|\(weight.rawValue)|\(digits)"
+    static func cachedMonoFont(size: CGFloat, weight: NSFont.Weight, digits: Bool = false, fontName: String? = nil) -> NSFont {
+        let normalizedName = fontName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeName = (normalizedName?.isEmpty == false && !digits) ? normalizedName : nil
+        let key = "\(Int((size * 10).rounded()))|\(weight.rawValue)|\(digits)|\(activeName ?? "")"
         styleCacheLock.lock()
         if let existing = monoFontCache[key] {
             styleCacheLock.unlock()
             return existing
         }
         styleCacheLock.unlock()
-        let built = digits
-            ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
-            : NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        let built: NSFont
+        if let activeName, let custom = NSFont(name: activeName, size: size) {
+            built = weight.rawValue >= NSFont.Weight.semibold.rawValue
+                ? NSFontManager.shared.convert(custom, toHaveTrait: .boldFontMask)
+                : custom
+        } else {
+            built = digits
+                ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+                : NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        }
         styleCacheLock.lock()
         if monoFontCache.count >= 48 { monoFontCache.removeAll(keepingCapacity: true) }
         monoFontCache[key] = built
@@ -408,7 +417,8 @@ enum MacLiveMarkdownStyler {
                 size: theme.bodyFontSize,
                 design: theme.bodyDesign,
                 weight: .regular,
-                italic: true
+                italic: true,
+                fontName: theme.bodyFontName
             )
         }
         storage.addAttributes(bqAttrs, range: line.lineRange)
@@ -629,7 +639,7 @@ enum MacLiveMarkdownStyler {
             .paragraphStyle: p
         ]
         if !isActive {
-            attrs[.leafspanHorizontalRule] = theme.mutedInkColor.withAlphaComponent(0.30)
+            attrs[.leafspanHorizontalRule] = theme.horizontalRuleColor ?? theme.mutedInkColor.withAlphaComponent(0.30)
         }
         storage.addAttributes(attrs, range: line.lineRange)
     }
