@@ -26,12 +26,43 @@ struct MacVaultLinkHealthSheet: View {
     let onCreateMissingNote: (_ sourceRelativePath: String, _ rawTarget: String) -> String?
     let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) async -> String?
 
-    @State private var selectedTab: Tab = .broken
+    struct TriageState: Equatable {
+        var selectedTab: Tab = .broken
+        var relinkTarget: LeafspanResolvedLink?
+        var relinkSearchQuery = ""
+        var actionFeedback: String?
+        var actionIsError = false
+
+        mutating func selectTab(_ tab: Tab) {
+            selectedTab = tab
+            relinkTarget = nil
+            actionFeedback = nil
+            actionIsError = false
+        }
+
+        mutating func toggleRelink(for item: LeafspanResolvedLink) {
+            if relinkTarget?.id == item.id {
+                relinkTarget = nil
+            } else {
+                relinkTarget = item
+                relinkSearchQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
+                actionFeedback = nil
+                actionIsError = false
+            }
+        }
+
+        mutating func clearFeedback() {
+            actionFeedback = nil
+            actionIsError = false
+        }
+
+        mutating func reconcileBrokenLinks(_ brokenLinks: [LeafspanResolvedLink]) {
+            relinkTarget = LeafspanDocumentLinkRepair.reconciledRelinkTarget(relinkTarget, in: brokenLinks)
+        }
+    }
+
+    @State private var triage = TriageState()
     @State private var filterQuery = ""
-    @State private var relinkTarget: LeafspanResolvedLink?
-    @State private var relinkSearchQuery = ""
-    @State private var actionFeedback: String?
-    @State private var actionIsError = false
     @State private var isRepairing = false
 
     private var filteredBroken: [LeafspanResolvedLink] {
@@ -65,7 +96,7 @@ struct MacVaultLinkHealthSheet: View {
     private var relinkCandidates: [LeafspanIndexedDocument] {
         LeafspanDocumentLinkRepair.relinkCandidates(
             in: workspaceIndex,
-            query: relinkSearchQuery,
+            query: triage.relinkSearchQuery,
             limit: 24
         )
     }
@@ -124,35 +155,39 @@ struct MacVaultLinkHealthSheet: View {
             .textFieldStyle(.roundedBorder)
             .accessibilityIdentifier("pks-link-health-filter")
 
-            if let actionFeedback {
+            if let actionFeedback = triage.actionFeedback {
                 HStack(spacing: 6) {
-                    Image(systemName: actionIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(actionIsError ? .red : .green)
+                    Image(systemName: triage.actionIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(triage.actionIsError ? .red : .green)
                     Text(actionFeedback)
                         .font(.caption)
-                        .foregroundStyle(actionIsError ? .red : .secondary)
+                        .foregroundStyle(triage.actionIsError ? .red : .secondary)
                         .lineLimit(2)
                     Spacer()
                     Button {
-                        self.actionFeedback = nil
+                        triage.clearFeedback()
                     } label: {
                         Image(systemName: "xmark")
                             .font(.caption2)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help(language.localized(en: "Dismiss", zh: "关闭提示", ja: "閉じる"))
+                    .accessibilityLabel(language.localized(en: "Dismiss", zh: "关闭提示", ja: "閉じる"))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
 
-            if let targetItem = relinkTarget {
+            if let targetItem = triage.relinkTarget {
                 relinkPickerCard(for: targetItem)
             }
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    switch selectedTab {
+                    switch triage.selectedTab {
                     case .broken:
                         if filteredBroken.isEmpty {
                             emptyState(
@@ -195,21 +230,20 @@ struct MacVaultLinkHealthSheet: View {
         .frame(minWidth: 520, minHeight: 440)
         .onAppear {
             if report.brokenLinks.isEmpty && !report.ambiguousLinks.isEmpty {
-                selectedTab = .ambiguous
+                triage.selectedTab = .ambiguous
             } else if report.brokenLinks.isEmpty && report.ambiguousLinks.isEmpty && !report.orphanDocuments.isEmpty {
-                selectedTab = .orphans
+                triage.selectedTab = .orphans
             }
         }
         .onChange(of: report.brokenLinks) { _, newBroken in
-            relinkTarget = LeafspanDocumentLinkRepair.reconciledRelinkTarget(relinkTarget, in: newBroken)
+            triage.reconcileBrokenLinks(newBroken)
         }
     }
 
     private func tabPill(_ tab: Tab, icon: String, label: String, count: Int, tint: Color) -> some View {
-        let isSelected = selectedTab == tab
+        let isSelected = triage.selectedTab == tab
         return Button {
-            selectedTab = tab
-            relinkTarget = nil
+            triage.selectTab(tab)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: icon)
@@ -270,11 +304,20 @@ struct MacVaultLinkHealthSheet: View {
                         .truncationMode(.middle)
                 }
                 .buttonStyle(.plain)
+                .help(language.localized(
+                    en: "Open \"\(item.sourceRelativePath)\"",
+                    zh: "打开「\(item.sourceRelativePath)」",
+                    ja: "「\(item.sourceRelativePath)」を開く"
+                ))
+                .accessibilityLabel(language.localized(
+                    en: "Open \"\(item.sourceRelativePath)\"",
+                    zh: "打开「\(item.sourceRelativePath)」",
+                    ja: "「\(item.sourceRelativePath)」を開く"
+                ))
             }
             Spacer(minLength: 8)
             Button(language.localized(en: "Relink…", zh: "重新链接…", ja: "再リンク…")) {
-                relinkTarget = item
-                relinkSearchQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
+                triage.toggleRelink(for: item)
             }
             .controlSize(.small)
             .accessibilityIdentifier("pks-link-health-relink-\(item.link.rawTarget)")
@@ -282,18 +325,18 @@ struct MacVaultLinkHealthSheet: View {
             if canCreate {
                 Button(language.localized(en: "Create", zh: "新建", ja: "作成")) {
                     if let error = onCreateMissingNote(item.sourceRelativePath, item.link.rawTarget) {
-                        actionFeedback = error
-                        actionIsError = true
+                        triage.actionFeedback = error
+                        triage.actionIsError = true
                     } else {
-                        if relinkTarget?.id == item.id {
-                            relinkTarget = nil
+                        if triage.relinkTarget?.id == item.id {
+                            triage.relinkTarget = nil
                         }
-                        actionFeedback = language.localized(
+                        triage.actionFeedback = language.localized(
                             en: "Created note for \"\(item.link.rawTarget)\"",
                             zh: "已新建笔记「\(item.link.rawTarget)」",
                             ja: "「\(item.link.rawTarget)」を作成しました"
                         )
-                        actionIsError = false
+                        triage.actionIsError = false
                     }
                 }
                 .controlSize(.small)
@@ -321,6 +364,16 @@ struct MacVaultLinkHealthSheet: View {
                         .truncationMode(.middle)
                 }
                 .buttonStyle(.plain)
+                .help(language.localized(
+                    en: "Open \"\(item.sourceRelativePath)\"",
+                    zh: "打开「\(item.sourceRelativePath)」",
+                    ja: "「\(item.sourceRelativePath)」を開く"
+                ))
+                .accessibilityLabel(language.localized(
+                    en: "Open \"\(item.sourceRelativePath)\"",
+                    zh: "打开「\(item.sourceRelativePath)」",
+                    ja: "「\(item.sourceRelativePath)」を開く"
+                ))
             }
             ForEach(item.ambiguousCandidates, id: \.self) { candidate in
                 HStack(spacing: 8) {
@@ -339,15 +392,15 @@ struct MacVaultLinkHealthSheet: View {
                         Task { @MainActor in
                             defer { isRepairing = false }
                             if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
-                                actionFeedback = error
-                                actionIsError = true
+                                triage.actionFeedback = error
+                                triage.actionIsError = true
                             } else {
-                                actionFeedback = language.localized(
+                                triage.actionFeedback = language.localized(
                                     en: "Updated link to \"\(candidate)\"",
                                     zh: "已将链接指向「\(candidate)」",
                                     ja: "リンク先を「\(candidate)」に更新しました"
                                 )
-                                actionIsError = false
+                                triage.actionIsError = false
                             }
                         }
                     }
@@ -400,7 +453,7 @@ struct MacVaultLinkHealthSheet: View {
                 .font(.caption.weight(.semibold))
                 Spacer()
                 Button(language.localized(en: "Cancel", zh: "取消", ja: "キャンセル")) {
-                    relinkTarget = nil
+                    triage.relinkTarget = nil
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
@@ -408,7 +461,7 @@ struct MacVaultLinkHealthSheet: View {
             }
             TextField(
                 language.localized(en: "Search existing notes…", zh: "搜索既有笔记…", ja: "既存ノートを検索…"),
-                text: $relinkSearchQuery
+                text: $triage.relinkSearchQuery
             )
             .textFieldStyle(.roundedBorder)
             ScrollView {
@@ -431,16 +484,16 @@ struct MacVaultLinkHealthSheet: View {
                                 Task { @MainActor in
                                     defer { isRepairing = false }
                                     if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
-                                        actionFeedback = error
-                                        actionIsError = true
+                                        triage.actionFeedback = error
+                                        triage.actionIsError = true
                                     } else {
-                                        actionFeedback = language.localized(
+                                        triage.actionFeedback = language.localized(
                                             en: "Relinked \"\(item.link.rawTarget)\" → \"\(doc.title)\"",
                                             zh: "已将「\(item.link.rawTarget)」重新链接至「\(doc.title)」",
                                             ja: "「\(item.link.rawTarget)」を「\(doc.title)」に再リンクしました"
                                         )
-                                        actionIsError = false
-                                        relinkTarget = nil
+                                        triage.actionIsError = false
+                                        triage.relinkTarget = nil
                                     }
                                 }
                             } label: {

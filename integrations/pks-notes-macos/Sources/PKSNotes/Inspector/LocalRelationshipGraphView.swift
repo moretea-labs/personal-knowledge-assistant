@@ -237,10 +237,20 @@ struct LocalRelationshipGraphView: View {
         }
     }
 
+    nonisolated static func resolvedInlineCreationError(
+        current: String?,
+        outcomeError: String?,
+        reportErrorInline: Bool
+    ) -> String? {
+        guard reportErrorInline else { return current }
+        return outcomeError
+    }
+
     private func createMissingNote(
         sourceRelativePath: String,
         rawTarget: String,
-        openCreated: Bool
+        openCreated: Bool,
+        reportErrorInline: Bool = true
     ) -> String? {
         let outcome = Self.createMissingNoteOnDisk(
             sourceRelativePath: sourceRelativePath,
@@ -249,7 +259,11 @@ struct LocalRelationshipGraphView: View {
             language: language
         )
         if let created = outcome.createdURL {
-            brokenLinkCreationError = nil
+            brokenLinkCreationError = Self.resolvedInlineCreationError(
+                current: brokenLinkCreationError,
+                outcomeError: nil,
+                reportErrorInline: reportErrorInline
+            )
             if let root,
                let existing = workspaceIndex,
                let createdRel = LeafspanDocumentLinkGraphLayout.relativePath(of: created, in: root) {
@@ -267,7 +281,11 @@ struct LocalRelationshipGraphView: View {
             zh: "无法新建缺失笔记。",
             ja: "不足しているノートを作成できませんでした。"
         )
-        brokenLinkCreationError = message
+        brokenLinkCreationError = Self.resolvedInlineCreationError(
+            current: brokenLinkCreationError,
+            outcomeError: message,
+            reportErrorInline: reportErrorInline
+        )
         return message
     }
 
@@ -390,7 +408,12 @@ struct LocalRelationshipGraphView: View {
                     theme: theme,
                     onOpenPath: onOpenPath,
                     onCreateMissingNote: { sourceRel, rawTarget in
-                        createMissingNote(sourceRelativePath: sourceRel, rawTarget: rawTarget, openCreated: false)
+                        createMissingNote(
+                            sourceRelativePath: sourceRel,
+                            rawTarget: rawTarget,
+                            openCreated: false,
+                            reportErrorInline: false
+                        )
                     },
                     onRewriteLink: { sourceRel, rawTarget, targetRel, preferFolder in
                         await rewriteLink(

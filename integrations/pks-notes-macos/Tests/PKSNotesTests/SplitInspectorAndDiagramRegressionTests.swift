@@ -530,4 +530,75 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
         )
         XCTAssertEqual(candidates.first?.relativePath, "Notes/MissingNote.md")
     }
+
+    func testMacVaultLinkHealthTriageStateClearsStaleFeedbackTogglesRelinkAndIsolatesInlineErrors() {
+        let brokenItem = LeafspanResolvedLink(
+            sourceRelativePath: "Notes/Index.md",
+            link: LeafspanIndexedLink(
+                rawTarget: "Folder/MissingTarget#Section",
+                targetPathComponent: "Folder/MissingTarget",
+                headingAnchor: "Section",
+                displayLabel: nil,
+                lineNumber: 4,
+                contextSnippet: "[[Folder/MissingTarget#Section]]",
+                sourceKind: .wikilink
+            ),
+            status: .broken(rawTarget: "Folder/MissingTarget#Section")
+        )
+        var triage = MacVaultLinkHealthSheet.TriageState()
+        triage.actionFeedback = "Created note"
+        triage.actionIsError = true
+
+        // Opening Relink clears stale feedback and populates suggested query stem.
+        triage.toggleRelink(for: brokenItem)
+        XCTAssertEqual(triage.relinkTarget, brokenItem)
+        XCTAssertEqual(triage.relinkSearchQuery, "MissingTarget")
+        XCTAssertNil(triage.actionFeedback)
+        XCTAssertFalse(triage.actionIsError)
+
+        // Clicking Relink on the active row toggles it closed.
+        triage.toggleRelink(for: brokenItem)
+        XCTAssertNil(triage.relinkTarget)
+
+        // Switching tabs clears both active relink target and stale feedback.
+        triage.toggleRelink(for: brokenItem)
+        triage.actionFeedback = "Relink failed"
+        triage.actionIsError = true
+        triage.selectTab(.ambiguous)
+        XCTAssertEqual(triage.selectedTab, .ambiguous)
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertNil(triage.actionFeedback)
+        XCTAssertFalse(triage.actionIsError)
+
+        // Reconciling broken links drops relinkTarget once resolved.
+        triage.selectTab(.broken)
+        triage.toggleRelink(for: brokenItem)
+        triage.reconcileBrokenLinks([])
+        XCTAssertNil(triage.relinkTarget)
+
+        // Modal sheet Create failures must not overwrite Inspector inline error state.
+        XCTAssertEqual(
+            LocalRelationshipGraphView.resolvedInlineCreationError(
+                current: "Existing inline error",
+                outcomeError: "Modal sheet error",
+                reportErrorInline: false
+            ),
+            "Existing inline error"
+        )
+        XCTAssertEqual(
+            LocalRelationshipGraphView.resolvedInlineCreationError(
+                current: "Existing inline error",
+                outcomeError: "New inline error",
+                reportErrorInline: true
+            ),
+            "New inline error"
+        )
+        XCTAssertNil(
+            LocalRelationshipGraphView.resolvedInlineCreationError(
+                current: "Existing inline error",
+                outcomeError: nil,
+                reportErrorInline: true
+            )
+        )
+    }
 }
