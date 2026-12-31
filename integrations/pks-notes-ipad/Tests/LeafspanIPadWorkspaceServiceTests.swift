@@ -1239,4 +1239,97 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         let resolvedAfter = afterReport.brokenLinks.filter { $0.link.rawTarget != "TopicA" }
         XCTAssertNil(LeafspanDocumentLinkRepair.reconciledRelinkTarget(topicALink, in: resolvedAfter))
     }
+
+    func testIPadVaultLinkHealthTriageStateTogglesRelinkClearsStaleBannerAndReconciles() {
+        let brokenA = LeafspanResolvedLink(
+            sourceRelativePath: "Notes/Alpha.md",
+            link: LeafspanIndexedLink(
+                rawTarget: "Folder/MissingA#Heading",
+                targetPathComponent: "Folder/MissingA",
+                headingAnchor: "Heading",
+                displayLabel: nil,
+                lineNumber: 3,
+                contextSnippet: "[[Folder/MissingA#Heading]]",
+                sourceKind: .wikilink
+            ),
+            status: .broken(rawTarget: "Folder/MissingA#Heading")
+        )
+        let brokenB = LeafspanResolvedLink(
+            sourceRelativePath: "Notes/Beta.md",
+            link: LeafspanIndexedLink(
+                rawTarget: "Board.leafnote",
+                targetPathComponent: "Board.leafnote",
+                headingAnchor: nil,
+                displayLabel: nil,
+                lineNumber: 8,
+                contextSnippet: "[[Board.leafnote]]",
+                sourceKind: .wikilink
+            ),
+            status: .broken(rawTarget: "Board.leafnote")
+        )
+
+        var triage = IPadVaultLinkHealthView.TriageState()
+        triage.feedbackMessage = "Created missing note"
+
+        // Tapping Relink opens the card with suggested stem query and clears stale feedback.
+        triage.toggleRelink(for: brokenA)
+        XCTAssertEqual(triage.relinkTarget, brokenA)
+        XCTAssertEqual(triage.relinkQuery, "MissingA")
+        XCTAssertNil(triage.feedbackMessage)
+
+        // Tapping Relink on the active row toggles it closed and clears the query.
+        triage.toggleRelink(for: brokenA)
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkQuery, "")
+
+        // Switching tabs clears active relink target, query, and feedback banner.
+        triage.toggleRelink(for: brokenA)
+        triage.feedbackMessage = "Relinked link"
+        triage.selectTab(.ambiguous)
+        XCTAssertEqual(triage.selectedTab, .ambiguous)
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkQuery, "")
+        XCTAssertNil(triage.feedbackMessage)
+
+        // Create failure preserves active relink target, clears feedback, and records error.
+        triage.selectTab(.broken)
+        triage.toggleRelink(for: brokenA)
+        triage.feedbackMessage = "Stale banner"
+        triage.recordCreatedMissingNote(for: brokenB, error: "Locked note", successMessage: "Created missing note")
+        XCTAssertEqual(triage.relinkTarget, brokenA)
+        XCTAssertNil(triage.feedbackMessage)
+        XCTAssertEqual(triage.errorMessage, "Locked note")
+
+        // Create success on a different item leaves brokenA relink open and shows confirmation.
+        triage.errorMessage = nil
+        triage.recordCreatedMissingNote(for: brokenB, error: nil, successMessage: "Created missing note")
+        XCTAssertEqual(triage.relinkTarget, brokenA)
+        XCTAssertEqual(triage.feedbackMessage, "Created missing note")
+
+        // Create success on the active relink item closes the relink card.
+        triage.recordCreatedMissingNote(for: brokenA, error: nil, successMessage: "Created missing note")
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkQuery, "")
+
+        // Rewrite failure keeps relink open; rewrite success closes relink and sets banner.
+        triage.toggleRelink(for: brokenB)
+        triage.recordRewriteOutcome(error: "Could not locate link", successMessage: "Relinked link", clearRelinkTarget: true)
+        XCTAssertEqual(triage.relinkTarget, brokenB)
+        XCTAssertEqual(triage.errorMessage, "Could not locate link")
+        XCTAssertNil(triage.feedbackMessage)
+
+        triage.errorMessage = nil
+        triage.recordRewriteOutcome(error: nil, successMessage: "Relinked link", clearRelinkTarget: true)
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkQuery, "")
+        XCTAssertEqual(triage.feedbackMessage, "Relinked link")
+
+        // Reconciling broken links drops active target and query once resolved externally.
+        triage.toggleRelink(for: brokenA)
+        triage.reconcileBrokenLinks([brokenA, brokenB])
+        XCTAssertEqual(triage.relinkTarget, brokenA)
+        triage.reconcileBrokenLinks([brokenB])
+        XCTAssertNil(triage.relinkTarget)
+        XCTAssertEqual(triage.relinkQuery, "")
+    }
 }

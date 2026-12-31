@@ -21,17 +21,80 @@ struct IPadVaultLinkHealthView: View {
     let onCreateMissingNote: (_ sourceRelativePath: String, _ rawTarget: String) -> String?
     let onRewriteLink: (_ sourceRelativePath: String, _ rawTarget: String, _ targetRelativePath: String, _ preferFolderQualified: Bool) async -> String?
 
-    @State private var selectedTab: Tab = .broken
-    @State private var relinkTarget: LeafspanResolvedLink?
-    @State private var relinkQuery = ""
-    @State private var feedbackMessage: String?
-    @State private var errorMessage: String?
+    struct TriageState: Equatable {
+        var selectedTab: Tab = .broken
+        var relinkTarget: LeafspanResolvedLink?
+        var relinkQuery = ""
+        var feedbackMessage: String?
+        var errorMessage: String?
+
+        mutating func selectTab(_ tab: Tab) {
+            selectedTab = tab
+            relinkTarget = nil
+            relinkQuery = ""
+            feedbackMessage = nil
+        }
+
+        mutating func toggleRelink(for item: LeafspanResolvedLink) {
+            if relinkTarget?.id == item.id {
+                relinkTarget = nil
+                relinkQuery = ""
+            } else {
+                relinkTarget = item
+                relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
+                feedbackMessage = nil
+            }
+        }
+
+        mutating func reconcileBrokenLinks(_ brokenLinks: [LeafspanResolvedLink]) {
+            relinkTarget = LeafspanDocumentLinkRepair.reconciledRelinkTarget(relinkTarget, in: brokenLinks)
+            if relinkTarget == nil {
+                relinkQuery = ""
+            }
+        }
+
+        mutating func recordCreatedMissingNote(
+            for item: LeafspanResolvedLink,
+            error: String?,
+            successMessage: String
+        ) {
+            if let error {
+                errorMessage = error
+                feedbackMessage = nil
+            } else {
+                if relinkTarget?.id == item.id {
+                    relinkTarget = nil
+                    relinkQuery = ""
+                }
+                feedbackMessage = successMessage
+            }
+        }
+
+        mutating func recordRewriteOutcome(
+            error: String?,
+            successMessage: String,
+            clearRelinkTarget: Bool
+        ) {
+            if let error {
+                errorMessage = error
+                feedbackMessage = nil
+            } else {
+                if clearRelinkTarget {
+                    relinkTarget = nil
+                    relinkQuery = ""
+                }
+                feedbackMessage = successMessage
+            }
+        }
+    }
+
+    @State private var triage = TriageState()
     @State private var isRepairing = false
 
     private var relinkCandidates: [LeafspanIndexedDocument] {
         LeafspanDocumentLinkRepair.relinkCandidates(
             in: workspaceIndex,
-            query: relinkQuery,
+            query: triage.relinkQuery,
             limit: 12,
             excludingRelativePaths: protectedRelativePaths
         )
@@ -53,23 +116,16 @@ struct IPadVaultLinkHealthView: View {
 
             Divider()
 
-            if feedbackMessage != nil || relinkTarget != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let feedbackMessage {
-                        feedbackBanner(feedbackMessage)
-                    }
-                    if let targetItem = relinkTarget {
-                        relinkCard(for: targetItem)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-                .padding(.bottom, 4)
+            if let feedbackMessage = triage.feedbackMessage {
+                feedbackBanner(feedbackMessage)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
             }
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    switch selectedTab {
+                    switch triage.selectedTab {
                     case .broken:
                         brokenTabContent
                     case .ambiguous:
@@ -81,31 +137,32 @@ struct IPadVaultLinkHealthView: View {
                 .padding(14)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(idealWidth: 380, maxWidth: .infinity, idealHeight: 480, maxHeight: .infinity, alignment: .top)
         .adaptivePopoverFrame(width: 380, height: 480)
         .navigationTitle(String(localized: "Vault Link Health"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             if report.brokenLinks.isEmpty && !report.ambiguousLinks.isEmpty {
-                selectedTab = .ambiguous
+                triage.selectedTab = .ambiguous
             } else if report.brokenLinks.isEmpty && report.ambiguousLinks.isEmpty && !report.orphanDocuments.isEmpty {
-                selectedTab = .orphans
+                triage.selectedTab = .orphans
             }
         }
-        .onChange(of: selectedTab) { _, _ in
-            relinkTarget = nil
-            feedbackMessage = nil
+        .onChange(of: triage.selectedTab) { _, _ in
+            triage.relinkTarget = nil
+            triage.relinkQuery = ""
+            triage.feedbackMessage = nil
         }
         .onChange(of: report.brokenLinks) { _, newBroken in
-            relinkTarget = LeafspanDocumentLinkRepair.reconciledRelinkTarget(relinkTarget, in: newBroken)
+            triage.reconcileBrokenLinks(newBroken)
         }
         .alert(
             String(localized: "Action Failed"),
-            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+            isPresented: Binding(get: { triage.errorMessage != nil }, set: { if !$0 { triage.errorMessage = nil } })
         ) {
-            Button(String(localized: "OK"), role: .cancel) { errorMessage = nil }
+            Button(String(localized: "OK"), role: .cancel) { triage.errorMessage = nil }
         } message: {
-            Text(errorMessage ?? "")
+            Text(triage.errorMessage ?? "")
         }
     }
 
@@ -120,7 +177,7 @@ struct IPadVaultLinkHealthView: View {
                 .lineLimit(2)
             Spacer()
             Button {
-                feedbackMessage = nil
+                triage.feedbackMessage = nil
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption2)
@@ -141,12 +198,22 @@ struct IPadVaultLinkHealthView: View {
 
     private func relinkCard(for targetItem: LeafspanResolvedLink) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(targetItem.link.rawTarget)
-                    .font(.caption.monospaced().weight(.semibold))
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(targetItem.link.rawTarget)
+                        .font(.caption.monospaced().weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(targetItem.sourceRelativePath)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Spacer()
                 Button {
-                    relinkTarget = nil
+                    triage.relinkTarget = nil
+                    triage.relinkQuery = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
@@ -160,7 +227,7 @@ struct IPadVaultLinkHealthView: View {
                 .accessibilityLabel(String(localized: "Cancel"))
                 .accessibilityIdentifier("leafspan.linkHealth.relinkCancel")
             }
-            TextField(String(localized: "Search existing notes…"), text: $relinkQuery)
+            TextField(String(localized: "Search existing notes…"), text: $triage.relinkQuery)
                 .textFieldStyle(.roundedBorder)
                 .font(.caption)
                 .autocorrectionDisabled()
@@ -192,13 +259,12 @@ struct IPadVaultLinkHealthView: View {
                         isRepairing = true
                         Task { @MainActor in
                             defer { isRepairing = false }
-                            if let err = await onRewriteLink(targetItem.sourceRelativePath, targetItem.link.rawTarget, doc.relativePath, false) {
-                                errorMessage = err
-                                feedbackMessage = nil
-                            } else {
-                                relinkTarget = nil
-                                feedbackMessage = String(localized: "Relinked link")
-                            }
+                            let err = await onRewriteLink(targetItem.sourceRelativePath, targetItem.link.rawTarget, doc.relativePath, false)
+                            triage.recordRewriteOutcome(
+                                error: err,
+                                successMessage: String(localized: "Relinked link"),
+                                clearRelinkTarget: true
+                            )
                         }
                     } label: {
                         HStack(spacing: 6) {
@@ -233,6 +299,7 @@ struct IPadVaultLinkHealthView: View {
                 .font(.caption.monospaced().weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+                .truncationMode(.middle)
             Text(item.sourceRelativePath)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -270,49 +337,59 @@ struct IPadVaultLinkHealthView: View {
                     sourceRelativePath: item.sourceRelativePath,
                     workspaceRoot: workspaceRoot
                 )
-                HStack(spacing: 8) {
-                    sourceInfoHeader(for: item)
-                    Spacer(minLength: 4)
-                    Button {
-                        relinkTarget = item
-                        relinkQuery = LeafspanDocumentLinkRepair.suggestedRelinkQuery(for: item.link)
-                        feedbackMessage = nil
-                    } label: {
-                        Text(String(localized: "Relink"))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(accentColor)
-                            .padding(.horizontal, 6)
-                            .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("leafspan.linkHealth.relink.\(item.link.rawTarget)")
-
-                    if canCreate {
+                let isRelinking = triage.relinkTarget?.id == item.id
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        sourceInfoHeader(for: item)
+                        Spacer(minLength: 4)
                         Button {
-                            if let err = onCreateMissingNote(item.sourceRelativePath, item.link.rawTarget) {
-                                errorMessage = err
-                                feedbackMessage = nil
-                            } else {
-                                if relinkTarget?.id == item.id {
-                                    relinkTarget = nil
-                                }
-                                feedbackMessage = String(localized: "Created missing note")
-                            }
+                            triage.toggleRelink(for: item)
                         } label: {
-                            Text(String(localized: "Create"))
+                            Text(String(localized: "Relink"))
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(accentColor)
-                                .padding(.horizontal, 6)
+                                .foregroundStyle(isRelinking ? .orange : accentColor)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 8)
                                 .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(isRelinking ? Color.orange.opacity(0.14) : Color.clear)
+                                )
                                 .contentShape(Rectangle())
                         }
+                        .disabled(isRepairing)
                         .buttonStyle(.plain)
-                        .accessibilityIdentifier("leafspan.linkHealth.create.\(item.link.rawTarget)")
+                        .accessibilityIdentifier("leafspan.linkHealth.relink.\(item.link.rawTarget)")
+
+                        if canCreate {
+                            Button {
+                                let err = onCreateMissingNote(item.sourceRelativePath, item.link.rawTarget)
+                                triage.recordCreatedMissingNote(
+                                    for: item,
+                                    error: err,
+                                    successMessage: String(localized: "Created missing note")
+                                )
+                            } label: {
+                                Text(String(localized: "Create"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(accentColor)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 6)
+                                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                                    .contentShape(Rectangle())
+                            }
+                            .disabled(isRepairing)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("leafspan.linkHealth.create.\(item.link.rawTarget)")
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    if isRelinking {
+                        relinkCard(for: item)
                     }
                 }
-                .padding(10)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
         }
     }
@@ -367,12 +444,12 @@ struct IPadVaultLinkHealthView: View {
                                 isRepairing = true
                                 Task { @MainActor in
                                     defer { isRepairing = false }
-                                    if let err = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true) {
-                                        errorMessage = err
-                                        feedbackMessage = nil
-                                    } else {
-                                        feedbackMessage = String(localized: "Updated link target")
-                                    }
+                                    let err = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, candidate, true)
+                                    triage.recordRewriteOutcome(
+                                        error: err,
+                                        successMessage: String(localized: "Updated link target"),
+                                        clearRelinkTarget: false
+                                    )
                                 }
                             } label: {
                                 Text(String(localized: "Use"))
@@ -436,9 +513,9 @@ struct IPadVaultLinkHealthView: View {
     }
 
     private func tabButton(_ tab: Tab, title: String, count: Int) -> some View {
-        let isSelected = selectedTab == tab
+        let isSelected = triage.selectedTab == tab
         return Button {
-            selectedTab = tab
+            triage.selectTab(tab)
         } label: {
             Text("\(title) (\(count))")
                 .font(.caption.weight(isSelected ? .semibold : .medium).monospacedDigit())

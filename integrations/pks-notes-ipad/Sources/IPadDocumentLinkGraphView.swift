@@ -508,6 +508,7 @@ struct IPadLocalGraphPopover: View {
                 }
             }
         }
+        .frame(idealWidth: 380, idealHeight: 480)
         .adaptivePopoverFrame(width: 380, height: 480)
         .onChange(of: centerURL) { _, newURL in
             focusedRelativePath = nil

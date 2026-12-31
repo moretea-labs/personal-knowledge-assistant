@@ -3218,6 +3218,13 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(cancelRelink.waitForExistence(timeout: 4))
         cancelRelink.tap()
 
+        // Tapping Relink twice on the same row toggles the relink card open and closed.
+        relinkLeafnote.tap()
+        let toggledSearchField = app.textFields["Search existing notes…"]
+        XCTAssertTrue(toggledSearchField.waitForExistence(timeout: 4))
+        relinkLeafnote.tap()
+        XCTAssertFalse(toggledSearchField.waitForExistence(timeout: 2), "Second tap on active Relink button should toggle card closed")
+
         relinkLeafnote.tap()
         let secondSearchField = app.textFields["Search existing notes…"]
         XCTAssertTrue(secondSearchField.waitForExistence(timeout: 4))
