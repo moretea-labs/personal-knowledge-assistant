@@ -3466,12 +3466,51 @@ final class NotesModel: ObservableObject {
         }
     }
 
-    private typealias RelocationSurfaceSnapshot = DualPaneRelocationCoordinator.SurfaceSnapshot
-    private typealias PreparedRelocationLinks = DualPaneRelocationCoordinator.PreparedLinks
-
-    private struct ValidatedCopyRequest {
-        let target, folder, destination, root: URL
-        let targetIsDirectory: Bool
+    private func makeTransferHost() -> WorkspaceItemTransferCoordinator.Host {
+        WorkspaceItemTransferCoordinator.Host(
+            root: { [weak self] in self?.root },
+            canManage: { [weak self] item in self?.canManage(item) ?? false },
+            selected: { [weak self] in self?.selected },
+            previewPDF: { [weak self] in self?.previewPDF },
+            setPreviewPDF: { [weak self] value in self?.previewPDF = value },
+            previewImage: { [weak self] in self?.previewImage },
+            setPreviewImage: { [weak self] value in self?.previewImage = value },
+            previewLeafnote: { [weak self] in self?.previewLeafnote },
+            setPreviewLeafnote: { [weak self] value in self?.previewLeafnote = value },
+            requestedNote: { [weak self] in self?.requestedNote },
+            draftRevision: { [weak self] in self?.draftRevision ?? 0 },
+            isDirty: { [weak self] in self?.isDirty ?? false },
+            draft: { [weak self] in self?.draft ?? "" },
+            baseline: { [weak self] in self?.baseline ?? "" },
+            applyRelocatedRelatedEdit: { [weak self] edit in
+                guard let self else { return }
+                self.persistenceCoordinator.cancelAutoSave()
+                self.baseline = edit.updated
+                self.draft = edit.updated
+                self.persistenceCoordinator.cancelAutoSave()
+                if self.autoSavePending { self.autoSavePending = false }
+                self.savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
+            },
+            fileOperationInProgress: { [weak self] in self?.fileOperationInProgress },
+            setFileOperationInProgress: { [weak self] value in self?.fileOperationInProgress = value },
+            secondarySessions: { [weak self] in self?.secondarySessionRegistry.activeSessions() ?? [] },
+            confirmLeavingNote: { [weak self] decision in self?.confirmLeavingNote(decision: decision) ?? false },
+            saveAsync: { [weak self] in await self?.saveAsync() ?? false },
+            invalidateGlobalFileIndex: { [weak self] in self?.invalidateGlobalFileIndex() },
+            ensureGlobalFileIndex: { [weak self] in await self?.ensureGlobalFileIndex() ?? false },
+            globalFileIndexSnapshot: { [weak self] in self?.globalFileIndexSnapshot },
+            applyPathMutation: { [weak self] mutation in self?.applyPathMutation(mutation) ?? false },
+            patchGlobalFileIndex: { [weak self] transform in self?.patchGlobalFileIndex(transform) ?? false },
+            refresh: { [weak self] preserveIndex in self?.refresh(preserveGlobalFileIndex: preserveIndex) },
+            scheduleFilesystemMutationRefresh: { [weak self] parentFolders, globalIndexHandled in
+                self?.scheduleFilesystemMutationRefresh(
+                    parentFolders: parentFolders,
+                    globalIndexHandled: globalIndexHandled
+                )
+            },
+            loadNote: { [weak self] url in self?.loadNote(url) },
+            setMessage: { [weak self] value in self?.message = value }
+        )
     }
 
     /// Rename in-place without changing the original file type or moving it
@@ -3479,535 +3518,31 @@ final class NotesModel: ObservableObject {
     @discardableResult
     func renameItem(_ item: URL, to enteredName: String,
                     navigationDecision: UnsavedNoteDecision? = nil) async -> URL? {
-        let target = item.standardizedFileURL
-        guard canManage(target) else {
-            message = AppLanguage.current.text("Only existing files inside the notes folder can be renamed.")
-            return nil
-        }
-        let stem = enteredName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !stem.isEmpty, stem != ".", stem != "..", !stem.hasPrefix("."),
-              !stem.contains("/"), !stem.contains("\\"), !stem.contains(":"),
-              !stem.contains("\0") else {
-            message = AppLanguage.current.text("Enter a filename without slashes or special path characters.")
-            return nil
-        }
-        let isOpaquePackage = WorkspaceFiles.isOpaqueDocumentPackage(target)
-        let isFolder = !isOpaquePackage && ((try? target.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true)
-        let suffix = isFolder || target.pathExtension.isEmpty ? "" : "." + target.pathExtension
-        let bareName = !suffix.isEmpty && stem.lowercased().hasSuffix(suffix.lowercased())
-            ? String(stem.dropLast(suffix.count)) : stem
-        guard !bareName.isEmpty else { message = AppLanguage.current.text("Enter a valid filename."); return nil }
-        let destination = target.deletingLastPathComponent()
-            .appendingPathComponent(bareName + suffix).standardizedFileURL
-        guard let root, WorkspaceFiles.contains(destination, in: root) else {
-            message = AppLanguage.current.text("The new name is outside the notes folder."); return nil
-        }
-        if destination == target { return target }
-        guard !LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: destination, replacing: target) else {
-            message = AppLanguage.current.text("A file or folder with this name already exists."); return nil
-        }
-        return await relocateItem(
-            from: target,
-            to: destination,
-            isDirectory: isFolder,
-            root: root,
-            parentFolders: [target.deletingLastPathComponent()],
-            failureKey: "Could not rename file",
-            navigationDecision: navigationDecision
+        await WorkspaceItemTransferCoordinator.renameItem(
+            item,
+            to: enteredName,
+            navigationDecision: navigationDecision,
+            host: makeTransferHost()
         )
     }
 
     @discardableResult
     func copyItem(_ item: URL, to directory: URL) async -> URL? {
-        guard let request = validateCopyRequest(item: item, to: directory) else { return nil }
-        let target = request.target
-        let folder = request.folder
-        let destination = request.destination
-        let targetIsDirectory = request.targetIsDirectory
-        let root = request.root
-
-        let selectedInsideCopy = isInside(selected, item: target)
-        if selectedInsideCopy && isDirty {
-            guard await saveAsync(), !isDirty else { return nil }
-        }
-        let copySessions = secondarySessionRegistry.activeSessions()
-        let secondaryCopyState = await DualPaneRelocationCoordinator.flushDirtySessionsInsideTarget(
-            target: target,
-            sessions: copySessions
+        await WorkspaceItemTransferCoordinator.copyItem(
+            item,
+            to: directory,
+            host: makeTransferHost()
         )
-        if let errorMessage = secondaryCopyState.errorMessage {
-            message = errorMessage
-            return nil
-        }
-        guard fileOperationInProgress == nil else {
-            message = AppLanguage.current.text("Another file operation is still in progress.")
-            return nil
-        }
-        fileOperationInProgress = target
-        defer {
-            if fileOperationInProgress?.standardizedFileURL == target {
-                fileOperationInProgress = nil
-            }
-        }
-
-        guard await hydrateCopySourceIfNeeded(target, isDirectory: targetIsDirectory, root: root) else { return nil }
-
-        let selectedBeforeCopy = selected
-        let draftRevisionBeforeCopy = draftRevision
-        let isMarkdown = ["md", "markdown"].contains(target.pathExtension.lowercased())
-        guard let repair = await prepareCopyLinkRepair(
-            from: target,
-            to: destination,
-            isDirectory: targetIsDirectory,
-            isMarkdown: isMarkdown,
-            root: root
-        ) else { return nil }
-
-        guard selected == selectedBeforeCopy,
-              (!selectedInsideCopy || draftRevision == draftRevisionBeforeCopy),
-              DualPaneRelocationCoordinator.verifySessionsUnchangedForCopy(
-                  target: target,
-                  sessions: secondarySessionRegistry.activeSessions(),
-                  recordedRevisions: secondaryCopyState.revisionsBySessionID
-              ),
-              repair.direct.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true,
-              repair.folder.map(WorkspaceLinkRelocation.relatedSourcesAreCurrent) ?? true else {
-            message = AppLanguage.current.text("The file changed while preparing the file operation. Try again.")
-            return nil
-        }
-
-        let copyError = await Task.detached(priority: .userInitiated) { () -> Error? in
-            do {
-                try LeafspanSafeFileCopier.copyItemSafely(
-                    from: target,
-                    to: destination,
-                    workspaceRoot: root
-                )
-                return nil
-            } catch {
-                return error
-            }
-        }.value
-        if let copyError {
-            message = "\(AppLanguage.current.text("Could not copy item")): \(WorkspaceSafeCopyHelper.copyFailureReason(for: copyError))"
-            return nil
-        }
-
-        await finalizeCopyOutcome(
-            from: target,
-            to: destination,
-            folder: folder,
-            directRepair: repair.direct,
-            folderRepair: repair.folder
-        )
-        return destination
     }
 
     @discardableResult
     func moveItem(_ item: URL, to directory: URL,
                   navigationDecision: UnsavedNoteDecision? = nil) async -> URL? {
-        let target = item.standardizedFileURL
-        let folder = directory.standardizedFileURL
-        guard canManage(target), let root,
-              (folder == root.standardizedFileURL || WorkspaceFiles.contains(folder, in: root)) else {
-            message = AppLanguage.current.text("Choose a destination inside the notes folder."); return nil
-        }
-        var info = Darwin.stat()
-        guard folder.path.withCString({ Darwin.lstat($0, &info) }) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
-            message = AppLanguage.current.text("Choose an existing destination folder."); return nil
-        }
-        var targetInfo = Darwin.stat()
-        guard target.path.withCString({ Darwin.lstat($0, &targetInfo) }) == 0 else {
-            message = AppLanguage.current.text("The original item is no longer available."); return nil
-        }
-        let targetIsDirectory = (targetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
-        if targetIsDirectory && (folder == target || folder.path.hasPrefix(target.path + "/")) {
-            message = AppLanguage.current.text("A folder cannot be moved inside itself."); return nil
-        }
-
-        let destination = folder.appendingPathComponent(target.lastPathComponent).standardizedFileURL
-        if destination == target { return target }
-        guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination) else {
-            message = AppLanguage.current.text("The destination already contains an item with this name."); return nil
-        }
-        return await relocateItem(
-            from: target,
-            to: destination,
-            isDirectory: targetIsDirectory,
-            root: root,
-            parentFolders: [target.deletingLastPathComponent(), folder],
-            failureKey: "Could not move item",
-            navigationDecision: navigationDecision
-        )
-    }
-
-    private func relocateItem(
-        from target: URL,
-        to destination: URL,
-        isDirectory: Bool,
-        root: URL,
-        parentFolders: [URL],
-        failureKey: String,
-        navigationDecision: UnsavedNoteDecision?
-    ) async -> URL? {
-        let snapshot = captureRelocationSurfaceSnapshot(for: target)
-        if snapshot.affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
-        if !snapshot.affected && isDirty {
-            guard await saveAsync(), !isDirty else { return nil }
-        }
-        guard let secondaryPrep = await DualPaneRelocationCoordinator.prepareDirtySessionsForRelocation(
-            target: target,
-            root: root,
-            sessions: secondarySessionRegistry.activeSessions(),
-            decision: navigationDecision
-        ) else { return nil }
-        if let errorMessage = secondaryPrep.errorMessage {
-            message = errorMessage
-            return nil
-        }
-        guard fileOperationInProgress == nil else {
-            message = AppLanguage.current.text("Another file operation is still in progress.")
-            return nil
-        }
-        fileOperationInProgress = target
-        defer {
-            if fileOperationInProgress?.standardizedFileURL == target {
-                fileOperationInProgress = nil
-            }
-        }
-        guard let plans = await prepareRelocationLinks(
-            from: target,
-            to: destination,
-            isDirectory: isDirectory,
-            root: root
-        ) else { return nil }
-
-        let selectedRelatedEdit = snapshot.selected.flatMap { selected in
-            plans.related.edits.first {
-                $0.source.standardizedFileURL == selected.standardizedFileURL
-            }
-        }
-        guard verifyRelocationStateUnchanged(
-            target: target,
-            snapshot: snapshot,
-            plans: plans,
-            selectedRelatedEdit: selectedRelatedEdit,
-            secondarySnapshot: secondaryPrep.snapshot,
-            navigationDecision: navigationDecision
-        ) else { return nil }
-
-        do {
-            try LeafspanCoordinatedFileIO.coordinatedMove(from: target, to: destination)
-            await finalizeRelocation(
-                from: target,
-                to: destination,
-                isDirectory: isDirectory,
-                parentFolders: parentFolders,
-                snapshot: snapshot,
-                plans: plans,
-                selectedRelatedEdit: selectedRelatedEdit
-            )
-            return destination
-        } catch {
-            message = "\(AppLanguage.current.text(failureKey)): \(error.localizedDescription)"
-            return nil
-        }
-    }
-
-    private func captureRelocationSurfaceSnapshot(for target: URL) -> RelocationSurfaceSnapshot {
-        let affected = isInside(selected, item: target)
-            || isInside(previewPDF, item: target)
-            || isInside(previewImage, item: target)
-            || isInside(previewLeafnote, item: target)
-            || isInside(requestedNote, item: target)
-        return RelocationSurfaceSnapshot(
-            selected: selected, pdf: previewPDF, image: previewImage,
-            leafnote: previewLeafnote, requested: requestedNote,
-            draftRevision: draftRevision, affected: affected
-        )
-    }
-
-    private func prepareRelocationLinks(
-        from target: URL,
-        to destination: URL,
-        isDirectory: Bool,
-        root: URL
-    ) async -> PreparedRelocationLinks? {
-        invalidateGlobalFileIndex()
-        guard await ensureGlobalFileIndex(), self.root == root else {
-            message = AppLanguage.current.text("The file changed while preparing the path change. Try again.")
-            return nil
-        }
-        guard let fileIndex = globalFileIndexSnapshot else {
-            message = AppLanguage.current.text("The file index is not ready. Try again.")
-            return nil
-        }
-        switch await DualPaneRelocationCoordinator.prepareRelocationLinks(
-            from: target,
-            to: destination,
-            isDirectory: isDirectory,
-            root: root,
-            fileIndex: fileIndex
-        ) {
-        case .success(let prepared):
-            return prepared
-        case .failure(let error):
-            message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
-            return nil
-        }
-    }
-
-    private func verifyRelocationStateUnchanged(
-        target: URL,
-        snapshot: RelocationSurfaceSnapshot,
-        plans: PreparedRelocationLinks,
-        selectedRelatedEdit: WorkspaceLinkRelocation.RelatedEdit?,
-        secondarySnapshot: DualPaneRelocationCoordinator.SecondarySnapshot,
-        navigationDecision: UnsavedNoteDecision?
-    ) -> Bool {
-        let surfacesUnchanged = selected == snapshot.selected
-            && previewPDF == snapshot.pdf
-            && previewImage == snapshot.image
-            && previewLeafnote == snapshot.leafnote
-            && requestedNote == snapshot.requested
-        let draftUnchanged = (!snapshot.affected || draftRevision == snapshot.draftRevision)
-            && (selectedRelatedEdit == nil || (!isDirty && draftRevision == snapshot.draftRevision))
-        let sourcesCurrent = (plans.own.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true)
-            && WorkspaceLinkRelocation.relatedSourcesAreCurrent(plans.related)
-        guard surfacesUnchanged, draftUnchanged, sourcesCurrent else {
-            message = selectedRelatedEdit != nil && isDirty
-                ? AppLanguage.current.text("Save or resolve the current note before changing this path because one of its links must be updated.")
-                : AppLanguage.current.text("The file changed while preparing the path change. Try again.")
-            return false
-        }
-        if let secondaryError = DualPaneRelocationCoordinator.verifySessionsUnchanged(
-            target: target,
-            relatedEdits: plans.related.edits,
-            sessions: secondarySessionRegistry.activeSessions(),
-            snapshot: secondarySnapshot,
-            decision: navigationDecision
-        ) {
-            message = secondaryError
-            return false
-        }
-        return true
-    }
-
-    private func finalizeRelocation(
-        from target: URL,
-        to destination: URL,
-        isDirectory: Bool,
-        parentFolders: [URL],
-        snapshot: RelocationSurfaceSnapshot,
-        plans: PreparedRelocationLinks,
-        selectedRelatedEdit: WorkspaceLinkRelocation.RelatedEdit?
-    ) async {
-        let applyResult = await DualPaneRelocationCoordinator.applyRelocationLinksAndHistory(
-            from: target,
-            to: destination,
-            isDirectory: isDirectory,
-            workspaceRoot: root,
-            plans: plans
-        )
-
-        let repaired = applyResult.ownRepaired
-        let relatedRepaired = applyResult.relatedOutcome.succeeded
-        if relatedRepaired, !snapshot.affected, let edit = selectedRelatedEdit,
-           selected?.standardizedFileURL == edit.source.standardizedFileURL,
-           draft == edit.original, baseline == edit.original {
-            persistenceCoordinator.cancelAutoSave()
-            baseline = edit.updated
-            draft = edit.updated
-            persistenceCoordinator.cancelAutoSave()
-            if autoSavePending { autoSavePending = false }
-            savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
-        }
-        DualPaneRelocationCoordinator.syncSessionsAfterRelocation(
-            from: target,
-            to: destination,
-            sessions: secondarySessionRegistry.activeSessions(),
-            ownPrepared: plans.own,
-            ownRepaired: repaired,
-            relatedPlan: plans.related,
-            relatedRepaired: relatedRepaired
-        )
-        rebaseRelocatedSurfaces(snapshot: snapshot, from: target, to: destination)
-        LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
-        LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
-        let indexPatched = applyPathMutation(.init(oldURL: target, newURL: destination))
-        if isDirectory {
-            // Rebuild the lazy tree conservatively, while preserving the complete
-            // flat-file snapshot when the exact path rebase already updated it.
-            refresh(preserveGlobalFileIndex: indexPatched)
-        } else {
-            scheduleFilesystemMutationRefresh(
-                parentFolders: parentFolders,
-                globalIndexHandled: indexPatched
-            )
-        }
-        message = DualPaneRelocationCoordinator.relocationStatusMessage(
-            ownRepaired: repaired,
-            relatedRepaired: relatedRepaired,
-            plans: plans,
-            relatedOutcome: applyResult.relatedOutcome,
-            historyRelocationFailed: applyResult.historyFailed
-        )
-    }
-
-    private func rebaseRelocatedSurfaces(
-        snapshot: RelocationSurfaceSnapshot,
-        from target: URL,
-        to destination: URL
-    ) {
-        func rebased(_ url: URL?) -> URL? {
-            guard let url, isInside(url, item: target) else { return nil }
-            let lhs = url.standardizedFileURL.path
-            let rhs = target.standardizedFileURL.path
-            if lhs == rhs { return destination }
-            return destination.appendingPathComponent(String(lhs.dropFirst(rhs.count + 1)))
-        }
-
-        if let newSelected = rebased(snapshot.selected) ?? rebased(snapshot.requested) {
-            loadNote(newSelected)
-        } else if let newPDF = rebased(snapshot.pdf) {
-            previewPDF = newPDF
-        } else if let newImage = rebased(snapshot.image) {
-            previewImage = newImage
-        } else if let newLeafnote = rebased(snapshot.leafnote) {
-            previewLeafnote = newLeafnote
-        }
-    }
-
-    private func validateCopyRequest(item: URL, to directory: URL) -> ValidatedCopyRequest? {
-        let target = item.standardizedFileURL
-        let folder = directory.standardizedFileURL
-        guard canManage(target), let root,
-              (folder == root.standardizedFileURL || WorkspaceFiles.contains(folder, in: root)) else {
-            message = AppLanguage.current.text("Choose a destination inside the notes folder.")
-            return nil
-        }
-        var info = Darwin.stat()
-        guard folder.path.withCString({ Darwin.lstat($0, &info) }) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
-            message = AppLanguage.current.text("Choose an existing destination folder.")
-            return nil
-        }
-        var targetInfo = Darwin.stat()
-        guard target.path.withCString({ Darwin.lstat($0, &targetInfo) }) == 0 else {
-            message = AppLanguage.current.text("The original item is no longer available.")
-            return nil
-        }
-        let targetIsDirectory = (targetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
-        if targetIsDirectory && (folder == target || folder.path.hasPrefix(target.path + "/")) {
-            message = AppLanguage.current.text("A folder cannot be copied inside itself.")
-            return nil
-        }
-        let destination = folder.appendingPathComponent(target.lastPathComponent).standardizedFileURL
-        guard destination != target, !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination) else {
-            message = AppLanguage.current.text("The destination already contains an item with this name.")
-            return nil
-        }
-        return ValidatedCopyRequest(target: target, folder: folder, destination: destination, root: root, targetIsDirectory: targetIsDirectory)
-    }
-
-    private func hydrateCopySourceIfNeeded(_ target: URL, isDirectory: Bool, root: URL) async -> Bool {
-        guard !Task.isCancelled else { return false }
-        do {
-            try await WorkspaceSafeCopyHelper.hydrateAndValidateSource(target, isDirectory: isDirectory)
-            try Task.checkCancellation()
-        } catch is CancellationError {
-            return false
-        } catch {
-            let failure = AppLanguage.current.text("Could not copy item")
-            message = "\(failure): \(WorkspaceSafeCopyHelper.copyFailureReason(for: error))"
-            return false
-        }
-
-        guard LeafspanWorkspacePathUtilities.isSamePath(self.root, root),
-              WorkspaceFiles.contains(target, in: root) else {
-            message = AppLanguage.current.text("The original item is no longer available.")
-            return false
-        }
-        var hydratedTargetInfo = Darwin.stat()
-        let expectedMode = isDirectory ? mode_t(S_IFDIR) : mode_t(S_IFREG)
-        guard target.path.withCString({ Darwin.lstat($0, &hydratedTargetInfo) }) == 0,
-              (hydratedTargetInfo.st_mode & mode_t(S_IFMT)) == expectedMode else {
-            message = AppLanguage.current.text("The original item is no longer available.")
-            return false
-        }
-        return true
-    }
-
-    private func prepareCopyLinkRepair(
-        from target: URL,
-        to destination: URL,
-        isDirectory: Bool,
-        isMarkdown: Bool,
-        root: URL
-    ) async -> (direct: WorkspaceLinkRelocation.Prepared?, folder: WorkspaceLinkRelocation.RelatedPlan?)? {
-        guard isDirectory || isMarkdown else { return (nil, nil) }
-        invalidateGlobalFileIndex()
-        guard await ensureGlobalFileIndex(), self.root == root else {
-            message = AppLanguage.current.text("The file changed while preparing the file operation. Try again.")
-            return nil
-        }
-        guard let fileIndex = globalFileIndexSnapshot else {
-            message = AppLanguage.current.text("The file index is not ready. Try again.")
-            return nil
-        }
-        if isDirectory {
-            do {
-                let folderRepair = try await WorkspaceLinkRelocation.prepareCopiedSources(
-                    from: target,
-                    to: destination,
-                    root: root,
-                    fileIndex: fileIndex
-                )
-                return (nil, folderRepair)
-            } catch {
-                message = "\(AppLanguage.current.text("Could not prepare file operation")): \(error.localizedDescription)"
-                return nil
-            }
-        }
-        do {
-            let directRepair = try await WorkspaceLinkRelocation.prepare(
-                from: target,
-                to: destination,
-                root: root,
-                fileIndex: fileIndex
-            )
-            return (directRepair, nil)
-        } catch {
-            message = "\(AppLanguage.current.text("Could not prepare file operation")): \(error.localizedDescription)"
-            return nil
-        }
-    }
-
-    private func finalizeCopyOutcome(
-        from target: URL,
-        to destination: URL,
-        folder: URL,
-        directRepair: WorkspaceLinkRelocation.Prepared?,
-        folderRepair: WorkspaceLinkRelocation.RelatedPlan?
-    ) async {
-        let applyResult = await DualPaneRelocationCoordinator.applyCopyLinks(
-            to: destination,
-            directRepair: directRepair,
-            folderRepair: folderRepair
-        )
-        let indexPatched = patchGlobalFileIndex {
-            $0.copyingSubtree(from: target, to: destination)
-        }
-        scheduleFilesystemMutationRefresh(
-            parentFolders: [folder],
-            globalIndexHandled: indexPatched
-        )
-
-        message = DualPaneRelocationCoordinator.copyStatusMessage(
-            directRepair: directRepair,
-            folderRepair: folderRepair,
-            applyResult: applyResult
+        await WorkspaceItemTransferCoordinator.moveItem(
+            item,
+            to: directory,
+            navigationDecision: navigationDecision,
+            host: makeTransferHost()
         )
     }
 
