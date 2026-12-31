@@ -390,25 +390,36 @@ final class CommunityThemeBoundaryTests: XCTestCase {
         XCTAssertNotNil(store.load(id: "typora-lapis-study"))
         XCTAssertEqual(store.installed().map(\.id), ["typora-lapis-study"])
 
-        // Rejects symlinked CSS file
+        // Rejects symlinked CSS file with CSS-specific error
         let symlinkCSS = root.appendingPathComponent("linked.css")
         try FileManager.default.createSymbolicLink(at: symlinkCSS, withDestinationURL: cssURL)
         XCTAssertThrowsError(try store.importTyporaCSS(symlinkCSS)) { error in
-            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidCSSFile)
+            XCTAssertTrue((error as? LeafspanCommunityThemeError)?.localizedDescription(for: .english).contains("128 KB") == true)
         }
 
-        // Rejects oversized CSS file (> 128 KB)
+        // Rejects oversized CSS file (> 128 KB) with CSS-specific limit message
         let hugeCSS = root.appendingPathComponent("huge.css")
         try Data(repeating: 0x20, count: TyporaThemeConverter.maxCSSBytes + 1).write(to: hugeCSS)
         XCTAssertThrowsError(try store.importTyporaCSS(hugeCSS)) { error in
-            XCTAssertEqual(error as? LeafspanCommunityThemeError, .fileTooLarge)
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .cssFileTooLarge)
+            let message = (error as? LeafspanCommunityThemeError)?.localizedDescription(for: .english) ?? ""
+            XCTAssertTrue(message.contains("128 KB"))
+            XCTAssertFalse(message.contains("64 KB"))
         }
 
-        // Rejects empty CSS file
+        // Rejects empty CSS file with CSS-specific error
         let emptyCSS = root.appendingPathComponent("empty.css")
         try Data().write(to: emptyCSS)
         XCTAssertThrowsError(try store.importTyporaCSS(emptyCSS)) { error in
-            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidCSSFile)
+        }
+
+        // Rejects whitespace-only CSS file with TyporaThemeConversionError.emptyInput
+        let blankCSS = root.appendingPathComponent("blank.css")
+        try Data("   \n\t  ".utf8).write(to: blankCSS)
+        XCTAssertThrowsError(try store.importTyporaCSS(blankCSS)) { error in
+            XCTAssertEqual(error as? TyporaThemeConversionError, .emptyInput)
         }
     }
 

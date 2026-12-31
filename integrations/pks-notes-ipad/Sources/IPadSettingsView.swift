@@ -203,10 +203,10 @@ struct IPadSettingsView: View {
                             showStatus(String(format: String(localized: "Imported theme \"%@\""), imported.name))
                         }
                     } catch {
-                        presentError(error.localizedDescription, title: String(localized: "Theme Error"))
+                        presentError(appearance.localizedThemeError(error, locale: locale), title: String(localized: "Theme Error"))
                     }
                 case .failure(let error):
-                    presentError(error.localizedDescription, title: String(localized: "Theme Error"))
+                    presentError(appearance.localizedThemeError(error, locale: locale), title: String(localized: "Theme Error"))
                 }
             }
             .sheet(isPresented: $showingFeatureGuide, onDismiss: {
@@ -442,7 +442,7 @@ struct IPadSettingsView: View {
                     let starterURL = try appearance.exportStarterThemeTempURL()
                     exportedTemplateShare = IPadShareRequest(items: [starterURL])
                 } catch {
-                    presentError(error.localizedDescription, title: String(localized: "Theme Error"))
+                    presentError(appearance.localizedThemeError(error, locale: locale), title: String(localized: "Theme Error"))
                 }
             } label: {
                 Label(String(localized: "Export Theme Template…"), systemImage: "square.and.arrow.up")
@@ -505,7 +505,7 @@ struct IPadSettingsView: View {
                     try appearance.deleteCommunityTheme(id: community.id)
                     showStatus(String(localized: "Removed theme"))
                 } catch {
-                    presentError(error.localizedDescription, title: String(localized: "Theme Error"))
+                    presentError(appearance.localizedThemeError(error, locale: locale), title: String(localized: "Theme Error"))
                 }
             } label: {
                 Label(String(localized: "Delete"), systemImage: "trash")

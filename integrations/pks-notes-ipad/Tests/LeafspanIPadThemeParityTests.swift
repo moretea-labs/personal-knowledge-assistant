@@ -904,6 +904,47 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(serifKern, 0.9, accuracy: 0.01)
     }
 
+    @MainActor
+    func testTyporaCSSImportErrorsLocalizeAndReport128KBLimit() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-ipad-typora-err-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = LeafspanCommunityThemeStore(directoryURL: root.appendingPathComponent("Themes", isDirectory: true))
+        let appearance = IPadAppearanceStore(communityStore: store)
+
+        let hugeCSS = root.appendingPathComponent("oversized.css")
+        try Data(repeating: 0x20, count: TyporaThemeConverter.maxCSSBytes + 1).write(to: hugeCSS)
+        do {
+            _ = try appearance.importTyporaCSS(from: hugeCSS)
+            XCTFail("Expected oversized Typora CSS import to fail")
+        } catch {
+            let en = appearance.localizedThemeError(error, locale: Locale(identifier: "en_US"))
+            let zh = appearance.localizedThemeError(error, locale: Locale(identifier: "zh_Hans"))
+            let ja = appearance.localizedThemeError(error, locale: Locale(identifier: "ja_JP"))
+            XCTAssertTrue(en.contains("128 KB"))
+            XCTAssertFalse(en.contains("64 KB"))
+            XCTAssertTrue(zh.contains("128 KB"))
+            XCTAssertTrue(ja.contains("128 KB"))
+            XCTAssertNotEqual(en, zh)
+            XCTAssertNotEqual(en, ja)
+        }
+
+        let blankCSS = root.appendingPathComponent("blank.css")
+        try Data("  \n\t ".utf8).write(to: blankCSS)
+        do {
+            _ = try appearance.importTyporaCSS(from: blankCSS)
+            XCTFail("Expected blank Typora CSS import to fail")
+        } catch {
+            let en = appearance.localizedThemeError(error, locale: Locale(identifier: "en_US"))
+            let zh = appearance.localizedThemeError(error, locale: Locale(identifier: "zh_Hans"))
+            let ja = appearance.localizedThemeError(error, locale: Locale(identifier: "ja_JP"))
+            XCTAssertNotEqual(en, zh)
+            XCTAssertNotEqual(en, ja)
+        }
+    }
+
     private func assertResolvedColorPair(
         _ color: Color,
         lightHex: String,

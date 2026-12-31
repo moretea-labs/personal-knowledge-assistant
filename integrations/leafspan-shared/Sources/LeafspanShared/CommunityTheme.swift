@@ -454,8 +454,10 @@ public struct LeafspanCommunityTheme: Codable, Hashable, Identifiable, Sendable 
 
 public enum LeafspanCommunityThemeError: LocalizedError, Equatable, Sendable {
     case invalidFile
+    case invalidCSSFile
     case invalidIdentifier
     case fileTooLarge
+    case cssFileTooLarge
     case invalidJSON
     case validationFailed(String)
 
@@ -471,6 +473,12 @@ public enum LeafspanCommunityThemeError: LocalizedError, Equatable, Sendable {
                 zh: "请选择小于 64 KB 的常规 .leafspan-theme 或 .json 文件。",
                 ja: "64 KB 未満の通常の .leafspan-theme または .json ファイルを選択してください。"
             )
+        case .invalidCSSFile:
+            return language.localized(
+                en: "Choose a regular Typora .css file smaller than 128 KB.",
+                zh: "请选择小于 128 KB 的常规 Typora .css 文件。",
+                ja: "128 KB 未満の通常の Typora .css ファイルを選択してください。"
+            )
         case .invalidIdentifier:
             return language.localized(
                 en: "Invalid theme identifier.",
@@ -482,6 +490,12 @@ public enum LeafspanCommunityThemeError: LocalizedError, Equatable, Sendable {
                 en: "Theme file exceeds the 64 KB limit.",
                 zh: "主题文件超出 64 KB 上限。",
                 ja: "テーマファイルが 64 KB の上限を超えています。"
+            )
+        case .cssFileTooLarge:
+            return language.localized(
+                en: "The Typora CSS file exceeds the 128 KB conversion limit.",
+                zh: "Typora CSS 文件超出 128 KB 转换上限。",
+                ja: "Typora CSS ファイルが 128 KB の変換上限を超えています。"
             )
         case .invalidJSON:
             return language.localized(
@@ -607,32 +621,47 @@ public struct LeafspanCommunityThemeStore: Sendable {
         return targetURL.standardizedFileURL
     }
 
+    public static func localizedErrorMessage(
+        for error: Error,
+        language: LeafspanStudyLanguage
+    ) -> String? {
+        if let themeError = error as? LeafspanCommunityThemeError {
+            return themeError.localizedDescription(for: language)
+        }
+        if let typoraError = error as? TyporaThemeConversionError {
+            return typoraError.localizedDescription(for: language)
+        }
+        return nil
+    }
+
     private func readBoundedRegularFile(
         _ url: URL,
         allowedExtensions: Set<String>,
-        maxBytes: Int = Self.maxBytes
+        maxBytes: Int = Self.maxBytes,
+        invalidFileError: LeafspanCommunityThemeError = .invalidFile,
+        tooLargeError: LeafspanCommunityThemeError = .fileTooLarge
     ) throws -> Data {
         guard allowedExtensions.contains(url.pathExtension.lowercased()),
               !Self.isSymbolicLink(at: url),
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
-            throw LeafspanCommunityThemeError.invalidFile
+            throw invalidFileError
         }
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
               values.isRegularFile == true,
               values.isSymbolicLink != true,
               let size = values.fileSize,
               size > 0 else {
-            throw LeafspanCommunityThemeError.invalidFile
+            throw invalidFileError
         }
         guard size <= maxBytes else {
-            throw LeafspanCommunityThemeError.fileTooLarge
+            throw tooLargeError
         }
         let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         guard !data.isEmpty else {
-            throw LeafspanCommunityThemeError.invalidFile
+            throw invalidFileError
         }
         guard data.count <= maxBytes else {
-            throw LeafspanCommunityThemeError.fileTooLarge
+            throw tooLargeError
         }
         return data
     }
@@ -695,10 +724,12 @@ public struct LeafspanCommunityThemeStore: Sendable {
         let data = try readBoundedRegularFile(
             url,
             allowedExtensions: ["css"],
-            maxBytes: TyporaThemeConverter.maxCSSBytes
+            maxBytes: TyporaThemeConverter.maxCSSBytes,
+            invalidFileError: .invalidCSSFile,
+            tooLargeError: .cssFileTooLarge
         )
         guard case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
-            throw LeafspanCommunityThemeError.invalidFile
+            throw LeafspanCommunityThemeError.invalidCSSFile
         }
         let stem = url.deletingPathExtension().lastPathComponent
         let cleanedStem = stem

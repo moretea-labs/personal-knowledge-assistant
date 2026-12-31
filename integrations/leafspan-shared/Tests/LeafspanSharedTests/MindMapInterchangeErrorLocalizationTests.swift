@@ -158,12 +158,41 @@ struct MindMapInterchangeErrorLocalizationTests {
 
     @Test("Community theme, path security, backup, ink package, starter guide, and text encoding failures localize to EN/ZH/JA")
     func securityBackupThemeAndInkFailuresTrilingual() {
-        let themeCases: [LeafspanCommunityThemeError] = [.invalidFile, .invalidIdentifier, .fileTooLarge, .invalidJSON]
+        let themeCases: [LeafspanCommunityThemeError] = [
+            .invalidFile,
+            .invalidCSSFile,
+            .invalidIdentifier,
+            .fileTooLarge,
+            .cssFileTooLarge,
+            .invalidJSON,
+        ]
         for failure in themeCases {
             assertDistinctTrilingual { failure.localizedDescription(for: $0) }
             #expect(failure.errorDescription?.isEmpty == false)
         }
+        for lang in LeafspanStudyLanguage.allCases {
+            let invalidCSS = LeafspanCommunityThemeError.invalidCSSFile.localizedDescription(for: lang)
+            let tooLargeCSS = LeafspanCommunityThemeError.cssFileTooLarge.localizedDescription(for: lang)
+            #expect(invalidCSS.contains("128 KB"))
+            #expect(invalidCSS.contains(".css"))
+            #expect(!invalidCSS.contains("64 KB"))
+            #expect(tooLargeCSS.contains("128 KB"))
+            #expect(!tooLargeCSS.contains("64 KB"))
+            #expect(LeafspanCommunityThemeStore.localizedErrorMessage(for: LeafspanCommunityThemeError.cssFileTooLarge, language: lang) == tooLargeCSS)
+        }
         #expect(LeafspanCommunityThemeError.validationFailed("custom detail").localizedDescription(for: .japanese) == "custom detail")
+
+        let typoraCases: [TyporaThemeConversionError] = [.emptyInput, .inputTooLarge, .invalidThemeName]
+        for failure in typoraCases {
+            assertDistinctTrilingual { failure.localizedDescription(for: $0) }
+            #expect(failure.errorDescription?.isEmpty == false)
+            for lang in LeafspanStudyLanguage.allCases {
+                #expect(LeafspanCommunityThemeStore.localizedErrorMessage(for: failure, language: lang) == failure.localizedDescription(for: lang))
+            }
+        }
+        for lang in LeafspanStudyLanguage.allCases {
+            #expect(TyporaThemeConversionError.inputTooLarge.localizedDescription(for: lang).contains("128 KB"))
+        }
 
         let pathSecurityCases: [LeafspanPathSecurityError] = [
             .emptyPath,

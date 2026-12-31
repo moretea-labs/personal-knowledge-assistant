@@ -22,13 +22,29 @@ public enum TyporaThemeConversionError: LocalizedError, Equatable, Sendable {
     case invalidThemeName
 
     public var errorDescription: String? {
+        localizedDescription(for: .resolve())
+    }
+
+    public func localizedDescription(for language: LeafspanStudyLanguage) -> String {
         switch self {
         case .emptyInput:
-            return "The Typora CSS file is empty."
+            return language.localized(
+                en: "The Typora CSS file is empty.",
+                zh: "Typora CSS 文件为空。",
+                ja: "Typora CSS ファイルが空です。"
+            )
         case .inputTooLarge:
-            return "The Typora CSS file exceeds the 128 KB conversion limit."
+            return language.localized(
+                en: "The Typora CSS file exceeds the 128 KB conversion limit.",
+                zh: "Typora CSS 文件超出 128 KB 转换上限。",
+                ja: "Typora CSS ファイルが 128 KB の変換上限を超えています。"
+            )
         case .invalidThemeName:
-            return "Could not derive a valid theme name."
+            return language.localized(
+                en: "Could not derive a valid theme name.",
+                zh: "无法生成有效的主题名称。",
+                ja: "有効なテーマ名を生成できませんでした。"
+            )
         }
     }
 }

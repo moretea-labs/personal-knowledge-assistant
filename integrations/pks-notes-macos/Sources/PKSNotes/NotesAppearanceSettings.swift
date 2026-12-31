@@ -509,7 +509,7 @@ struct NotesAppearanceSettings: View {
             previewImportReport = nil
             previewTheme = .community(imported)
         } catch {
-            themeMessage = language.text(error.localizedDescription)
+            themeMessage = localizedThemeError(error)
         }
     }
 
@@ -543,7 +543,7 @@ struct NotesAppearanceSettings: View {
             previewImportReport = (result.mappedRules, result.skippedRules)
             previewTheme = .community(result.theme)
         } catch {
-            themeMessage = language.text(error.localizedDescription)
+            themeMessage = localizedThemeError(error)
         }
     }
 
@@ -562,7 +562,7 @@ struct NotesAppearanceSettings: View {
             }
             themeMessage = nil
         } catch {
-            themeMessage = language.text(error.localizedDescription)
+            themeMessage = localizedThemeError(error)
         }
     }
 
@@ -577,9 +577,14 @@ struct NotesAppearanceSettings: View {
             installedThemes = CommunityThemeStore.application.installed()
             themeMessage = nil
         } catch {
-            themeMessage = language.text(error.localizedDescription)
+            themeMessage = localizedThemeError(error)
         }
         removalTarget = nil
+    }
+
+    private func localizedThemeError(_ error: Error) -> String {
+        LeafspanCommunityThemeStore.localizedErrorMessage(for: error, language: language.studyLanguage)
+            ?? language.text(error.localizedDescription)
     }
 
     private func communityPreview(_ candidate: NotesTheme) -> some View {

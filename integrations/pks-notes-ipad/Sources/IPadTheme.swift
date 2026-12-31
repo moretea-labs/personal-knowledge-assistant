@@ -656,6 +656,12 @@ final class IPadAppearanceStore: ObservableObject {
         return result
     }
 
+    func localizedThemeError(_ error: Error, locale: Locale) -> String {
+        let language = LeafspanStudyLanguage.resolve(locale: locale)
+        return LeafspanCommunityThemeStore.localizedErrorMessage(for: error, language: language)
+            ?? error.localizedDescription
+    }
+
     func deleteCommunityTheme(id: String) throws {
         try communityStore.delete(id: id)
         if storedCommunityThemeID == id { storedCommunityThemeID = "" }
