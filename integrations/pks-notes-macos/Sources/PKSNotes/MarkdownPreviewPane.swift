@@ -427,7 +427,7 @@ struct MarkdownPreviewContentView: View, Equatable {
 @MainActor
 enum MarkdownReadingThemeCache {
     struct Key: Hashable {
-        let themeID: String
+        let theme: NotesTheme
         let fontAdjustmentBits: UInt64
         let lineAdjustmentBits: UInt64
         let centerDocumentTitle: Bool
@@ -442,7 +442,7 @@ enum MarkdownReadingThemeCache {
             headingSectionID: Int?,
             trackedHeadingLevels: Set<Int>
         ) {
-            self.themeID = theme.rawValue
+            self.theme = theme
             self.fontAdjustmentBits = fontAdjustment.bitPattern
             self.lineAdjustmentBits = lineAdjustment.bitPattern
             self.centerDocumentTitle = centerDocumentTitle
@@ -1266,30 +1266,23 @@ extension Theme {
         let lineHeight = max(0.08, type.lineSpacing + lineAdjustment)
         return Theme.basic
             .text {
+                FontFamily(NotesThemeInlineStyling.markdownBodyFontFamily(theme))
                 ForegroundColor(theme.ink)
                 FontSize(bodySize)
             }
-            .strong {
-                FontWeight(.semibold)
-            }
-            .link {
-                ForegroundColor(theme.linkColor)
-            }
+            .strong { FontWeight(.semibold) }
+            .link { ForegroundColor(theme.linkColor) }
             .heading1 { configuration in
                 LeafspanReadingHeading1View(
-                    configuration: configuration,
-                    theme: theme,
-                    centerDocumentTitle: centerDocumentTitle,
-                    headingSectionID: headingSectionID,
+                    configuration: configuration, theme: theme,
+                    centerDocumentTitle: centerDocumentTitle, headingSectionID: headingSectionID,
                     isTracked: trackedHeadingLevels.contains(1)
                 )
             }
             .heading2 { configuration in
                 LeafspanReadingHeading2View(
-                    configuration: configuration,
-                    theme: theme,
-                    headingSectionID: headingSectionID,
-                    isTracked: trackedHeadingLevels.contains(2)
+                    configuration: configuration, theme: theme,
+                    headingSectionID: headingSectionID, isTracked: trackedHeadingLevels.contains(2)
                 )
             }
             .heading3 { configuration in

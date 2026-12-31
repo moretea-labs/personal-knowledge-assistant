@@ -8,12 +8,52 @@ enum NotesThemeStarterPackageBuilder {
         if case .community(let package) = theme {
             return package
         }
-        let hexPair = starterHexPalette(for: theme)
-        let typo = theme.typography
-        return CommunityReadingTheme(
+        return buildBuiltInPackage(
+            for: theme,
             formatVersion: CommunityReadingTheme.currentFormatVersion,
             id: "custom-\(theme.rawValue)",
-            name: "\(theme.name) Custom",
+            name: "\(theme.name) Custom"
+        )
+    }
+
+    static func buildSharedExportTheme(for theme: NotesTheme) -> LeafspanCommunityTheme {
+        if case .community(let package) = theme {
+            return package.toSharedCommunityTheme()
+        }
+        return buildBuiltInPackage(
+            for: theme,
+            formatVersion: LeafspanCommunityTheme.latestFormatVersion,
+            id: "export-\(theme.rawValue)",
+            name: theme.name
+        ).toSharedCommunityTheme()
+    }
+
+    private static func buildBuiltInPackage(
+        for theme: NotesTheme,
+        formatVersion: Int,
+        id: String,
+        name: String
+    ) -> CommunityReadingTheme {
+        let hexPair = starterHexPalette(for: theme)
+        let typo = theme.typography
+        let canvasPair = hexPair.colors.canvas
+        let h1Rule: String = theme.heading1RuleStyle == .underlined ? "underlined" : "none"
+        let h2Rule: String = switch theme.heading2RuleStyle {
+        case .underlined: "underlined"
+        case .accentBar: "accentBar"
+        case .none: "none"
+        }
+        let safeHeadingColor = ensureMinimumContrast(
+            resolveCommunityColorPair(theme.headingColor, overCanvas: canvasPair),
+            against: canvasPair,
+            minimumRatio: 3.0,
+            fallback: hexPair.colors.ink
+        )
+
+        return CommunityReadingTheme(
+            formatVersion: formatVersion,
+            id: id,
+            name: name,
             colors: hexPair.colors,
             chrome: hexPair.chrome,
             syntax: hexPair.syntax,
@@ -31,72 +71,14 @@ enum NotesThemeStarterPackageBuilder {
                 quoteInset: Double(typo.quoteInset),
                 codePadding: Double(typo.codePadding),
                 codeCorner: Double(typo.codeCorner),
-                listSpacing: typo.listSpacing
-            ),
-            blocks: CommunityReadingTheme.Blocks(
-                quoteRuleWidth: Double(theme.quoteRuleWidth),
-                quoteOpacity: theme.quoteTextOpacity,
-                quoteItalic: theme.quoteItalic,
-                inlineCodeScale: theme.inlineCodeScale,
-                codeBlockScale: theme.codeBlockScale
-            )
-        )
-    }
-
-    static func buildSharedExportTheme(for theme: NotesTheme) -> LeafspanCommunityTheme {
-        if case .community(let package) = theme {
-            return package.toSharedCommunityTheme()
-        }
-        let hexPair = starterHexPalette(for: theme)
-        let typo = theme.typography
-        let canvasPair = hexPair.colors.canvas
-        let h1Rule: String = theme.heading1RuleStyle == .underlined ? "underlined" : "none"
-        let h2Rule: String = switch theme.heading2RuleStyle {
-        case .underlined: "underlined"
-        case .accentBar: "accentBar"
-        case .none: "none"
-        }
-
-        return LeafspanCommunityTheme(
-            formatVersion: LeafspanCommunityTheme.latestFormatVersion,
-            id: "export-\(theme.rawValue)",
-            name: theme.name,
-            colors: LeafspanCommunityTheme.Palette(
-                canvas: toSharedPair(canvasPair),
-                ink: toSharedPair(hexPair.colors.ink),
-                codeBackground: toSharedPair(hexPair.colors.codeBackground),
-                link: toSharedPair(hexPair.colors.link)
-            ),
-            chrome: LeafspanCommunityTheme.ChromePalette(
-                toolbarSurface: toSharedPair(hexPair.chrome.toolbarSurface),
-                glassTint: toSharedPair(hexPair.chrome.glassTint),
-                accent: toSharedPair(hexPair.chrome.accent)
-            ),
-            syntax: LeafspanCommunityTheme.SyntaxPalette(
-                keyword: toSharedPair(hexPair.syntax.keyword),
-                string: toSharedPair(hexPair.syntax.string),
-                comment: toSharedPair(hexPair.syntax.comment),
-                type: toSharedPair(hexPair.syntax.type),
-                number: toSharedPair(hexPair.syntax.number),
-                function: toSharedPair(hexPair.syntax.function)
-            ),
-            typography: LeafspanCommunityTheme.Typography(
-                fontDesign: fontDesignName(typo.design),
-                bodySize: typo.bodySize,
-                heading1: typo.heading1,
-                heading2: typo.heading2,
-                heading3: typo.heading3,
-                headingWeight: fontWeightName(typo.headingWeight),
-                lineSpacing: typo.lineSpacing,
-                paragraphSpacing: typo.paragraphSpacing,
-                headingSpacing: typo.headingSpacing,
-                pageWidth: Double(typo.pageWidth),
-                quoteInset: Double(typo.quoteInset),
-                codePadding: Double(typo.codePadding),
-                codeCorner: Double(typo.codeCorner),
                 listSpacing: typo.listSpacing,
+                headingFontName: theme.headingFontName,
+                bodyFontName: theme.bodyFontName,
+                codeFontName: theme.codeFontName,
                 headingLetterSpacing: theme.headingLetterSpacing == 0 ? nil : theme.headingLetterSpacing,
+                bodyLetterSpacing: theme.bodyLetterSpacing == 0 ? nil : theme.bodyLetterSpacing,
                 heading1Alignment: theme.heading1Alignment == .center ? "center" : "leading",
+                headingTransform: theme.headingTransform == .uppercase ? "uppercase" : "none",
                 heading1Weight: fontWeightName(theme.heading1Weight),
                 heading2Weight: fontWeightName(theme.heading2Weight),
                 heading3Weight: fontWeightName(theme.heading3Weight),
@@ -104,25 +86,26 @@ enum NotesThemeStarterPackageBuilder {
                 heading5: theme.heading5Scale,
                 heading6: theme.heading6Scale
             ),
-            blocks: LeafspanCommunityTheme.Blocks(
+            blocks: CommunityReadingTheme.Blocks(
                 quoteRuleWidth: Double(theme.quoteRuleWidth),
                 quoteOpacity: theme.quoteTextOpacity,
                 quoteItalic: theme.quoteItalic,
                 inlineCodeScale: theme.inlineCodeScale,
                 codeBlockScale: theme.codeBlockScale,
-                headingColor: resolveColorPair(theme.headingColor, overCanvas: canvasPair),
+                headingColor: safeHeadingColor,
                 heading1RuleStyle: h1Rule,
                 heading2RuleStyle: h2Rule,
-                headingRuleColor: resolveColorPair(theme.headingRuleColor, overCanvas: canvasPair),
-                blockquoteBackground: resolveColorPair(theme.blockquoteBackground, overCanvas: canvasPair),
-                blockquoteBorderColor: resolveColorPair(theme.blockquoteBorderColor, overCanvas: canvasPair),
+                headingRuleColor: resolveCommunityColorPair(theme.headingRuleColor, overCanvas: canvasPair),
+                blockquoteBackground: resolveCommunityColorPair(theme.blockquoteBackground, overCanvas: canvasPair),
+                blockquoteBorderColor: resolveCommunityColorPair(theme.blockquoteBorderColor, overCanvas: canvasPair),
                 blockquoteCornerRadius: Double(theme.quoteCornerRadius),
-                inlineCodeColor: resolveColorPair(theme.inlineCodeColor, overCanvas: canvasPair),
-                tableHeaderBackground: resolveColorPair(theme.tableHeaderBackground, overCanvas: canvasPair),
-                tableStripeBackground: resolveColorPair(theme.tableStripeBackground, overCanvas: canvasPair),
-                tableBorderColor: resolveColorPair(theme.tableBorderColor, overCanvas: canvasPair),
-                horizontalRuleColor: resolveColorPair(theme.horizontalRuleColor, overCanvas: canvasPair),
-                listMarkerColor: resolveColorPair(theme.listMarkerColor, overCanvas: canvasPair),
+                inlineCodeColor: resolveCommunityColorPair(theme.inlineCodeColor, overCanvas: canvasPair),
+                inlineCodeBorder: theme.inlineCodeBorder.map { resolveCommunityColorPair($0, overCanvas: canvasPair) },
+                tableHeaderBackground: resolveCommunityColorPair(theme.tableHeaderBackground, overCanvas: canvasPair),
+                tableStripeBackground: resolveCommunityColorPair(theme.tableStripeBackground, overCanvas: canvasPair),
+                tableBorderColor: resolveCommunityColorPair(theme.tableBorderColor, overCanvas: canvasPair),
+                horizontalRuleColor: resolveCommunityColorPair(theme.horizontalRuleColor, overCanvas: canvasPair),
+                listMarkerColor: resolveCommunityColorPair(theme.listMarkerColor, overCanvas: canvasPair),
                 linkUnderlinePolicy: theme.linkUnderlinePolicy.rawValue
             )
         )
@@ -146,17 +129,28 @@ enum NotesThemeStarterPackageBuilder {
         }
     }
 
-    private static func toSharedPair(_ pair: CommunityReadingTheme.ColorPair) -> LeafspanCommunityTheme.ColorPair {
-        LeafspanCommunityTheme.ColorPair(light: pair.light, dark: pair.dark)
-    }
-
-    private static func resolveColorPair(
+    private static func resolveCommunityColorPair(
         _ color: Color,
         overCanvas canvas: CommunityReadingTheme.ColorPair
-    ) -> LeafspanCommunityTheme.ColorPair {
+    ) -> CommunityReadingTheme.ColorPair {
         let lightHex = resolveHex(NSColor(color), appearanceName: .aqua, overHex: canvas.light)
         let darkHex = resolveHex(NSColor(color), appearanceName: .darkAqua, overHex: canvas.dark)
-        return LeafspanCommunityTheme.ColorPair(light: lightHex, dark: darkHex)
+        return CommunityReadingTheme.ColorPair(light: lightHex, dark: darkHex)
+    }
+
+    private static func ensureMinimumContrast(
+        _ pair: CommunityReadingTheme.ColorPair,
+        against canvas: CommunityReadingTheme.ColorPair,
+        minimumRatio: Double,
+        fallback: CommunityReadingTheme.ColorPair
+    ) -> CommunityReadingTheme.ColorPair {
+        let light = CommunityReadingTheme.ColorPair.contrast(canvas.light, pair.light) >= minimumRatio
+            ? pair.light
+            : fallback.light
+        let dark = CommunityReadingTheme.ColorPair.contrast(canvas.dark, pair.dark) >= minimumRatio
+            ? pair.dark
+            : fallback.dark
+        return CommunityReadingTheme.ColorPair(light: light, dark: dark)
     }
 
     private static func resolveHex(

@@ -187,3 +187,14 @@ struct LeafspanReadingBlockquoteView: View {
         .markdownMargin(top: .rem(0.6), bottom: .rem(type.paragraphSpacing))
     }
 }
+
+extension NotesThemeInlineStyling {
+    /// Body font family applied to MarkdownUI `.text` so custom `bodyFontName` and preset
+    /// `.serif`/`.rounded`/`.monospaced` designs take effect in macOS Read Preview.
+    static func markdownBodyFontFamily(_ theme: NotesTheme) -> FontProperties.Family {
+        if let customBody = theme.bodyFontName {
+            return .custom(customBody)
+        }
+        return .system(theme.typography.design)
+    }
+}

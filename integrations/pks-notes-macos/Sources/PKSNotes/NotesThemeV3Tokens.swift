@@ -17,27 +17,19 @@ enum NotesLinkUnderlinePolicy: String, Equatable {
 
 extension NotesTheme {
     var bodyLetterSpacing: Double {
-        if case .community(let package) = self {
-            return package.typography.bodyLetterSpacing ?? 0
-        }
-        return 0
+        guard case .community(let package) = self else { return 0 }
+        return package.typography.bodyLetterSpacing ?? 0
     }
 
     var inlineCodeBorder: Color? {
-        if case .community(let package) = self,
-           let border = package.blocks.inlineCodeBorder {
-            return border.color()
-        }
-        return nil
+        guard case .community(let package) = self else { return nil }
+        return package.blocks.inlineCodeBorder?.color()
     }
 
     var linkUnderlinePolicy: NotesLinkUnderlinePolicy {
-        if case .community(let package) = self,
-           let raw = package.blocks.linkUnderlinePolicy,
-           let parsed = NotesLinkUnderlinePolicy(rawValue: raw) {
-            return parsed
-        }
-        return .subtle
+        guard case .community(let package) = self,
+              let raw = package.blocks.linkUnderlinePolicy else { return .subtle }
+        return NotesLinkUnderlinePolicy(rawValue: raw) ?? .subtle
     }
 
     func resolvedBodyFont(size: CGFloat) -> Font {

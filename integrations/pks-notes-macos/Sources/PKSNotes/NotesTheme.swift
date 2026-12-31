@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Whole-app presentation theme covering content canvas, workspace chrome harmony,
 /// and lexical code syntax highlighting. Notes remain plain Markdown on disk.
-enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
+enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable, Hashable {
     case leafspan
     case lapis
     case newsprint
@@ -80,6 +80,17 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     }
 
     var id: String { rawValue }
+
+    static func == (lhs: NotesTheme, rhs: NotesTheme) -> Bool {
+        switch (lhs, rhs) {
+        case (.community(let a), .community(let b)): return a == b
+        default: return lhs.rawValue == rhs.rawValue
+        }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        if case .community(let pkg) = self { hasher.combine(pkg) } else { hasher.combine(rawValue) }
+    }
 
     var name: String {
         switch self {
