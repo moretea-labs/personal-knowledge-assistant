@@ -115,6 +115,9 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
+    var tagSuggestions: [LeafspanTagSummary] = []
+    var onResolveNoteHeadings: ((String) -> [String])? = nil
+    var onCreateWikiLinkNote: ((String) -> String?)? = nil
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
     var scrollToRange: Binding<NSRange?>? = nil
@@ -138,6 +141,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
                 bodyDesignOverride: appearance.fontStyle == .sans ? nil : appearance.fontStyle.fontDesign,
                 onOpenTags: onOpenTags, onOpenLink: onOpenLink,
                 workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL, wikiLinkCandidates: wikiLinkCandidates,
+                tagSuggestions: tagSuggestions, onResolveNoteHeadings: onResolveNoteHeadings, onCreateWikiLinkNote: onCreateWikiLinkNote,
                 headings: headings, scrollToHeadingID: scrollToHeadingID, scrollToRange: scrollToRange, undoBridge: undoBridge,
                 onCommitProgrammaticEdit: onCommitProgrammaticEdit,
                 isFocusMode: isFocusMode,

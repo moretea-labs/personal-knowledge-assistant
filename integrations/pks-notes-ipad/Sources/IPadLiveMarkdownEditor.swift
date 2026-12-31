@@ -15,6 +15,9 @@ struct IPadLiveMarkdownEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
+    var tagSuggestions: [LeafspanTagSummary] = []
+    var onResolveNoteHeadings: ((String) -> [String])? = nil
+    var onCreateWikiLinkNote: ((String) -> String?)? = nil
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
     var scrollToRange: Binding<NSRange?>? = nil
@@ -397,6 +400,23 @@ struct IPadLiveMarkdownEditor: View {
                 candidates: wikiLinkCandidates,
                 currentNoteURL: currentNoteURL,
                 workspaceRoot: workspaceRoot,
+                theme: theme,
+                currentHeadings: headings,
+                maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                horizontalPadding: horizontalPadding,
+                bottomPadding: isFocusMode ? 20 : 76,
+                hasMarkedText: activeMarkedText,
+                onInsertedRange: { requestedFocusRange = $0 },
+                onCommitEdit: { before, after, caretRange in
+                    applySuggestionBarEdit(before: before, after: after, caretRange: caretRange)
+                },
+                onResolveNoteHeadings: onResolveNoteHeadings,
+                onCreateAndLink: onCreateWikiLinkNote
+            )
+            IPadTagSuggestionBar(
+                text: $text,
+                selection: selectionRange,
+                tags: tagSuggestions,
                 theme: theme,
                 maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
                 horizontalPadding: horizontalPadding,

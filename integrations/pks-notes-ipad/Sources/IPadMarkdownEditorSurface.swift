@@ -158,6 +158,21 @@ struct IPadMarkdownEditorSurface: View {
             workspaceRoot: workspace.root,
             currentNoteURL: url,
             wikiLinkCandidates: workspace.wikiLinkCandidates,
+            tagSuggestions: workspace.tagIndex.tags,
+            onResolveNoteHeadings: {
+                IPadWikiLinkAutocompleteSupport.headings(
+                    forNoteQuery: $0,
+                    workspace: workspace,
+                    protectedPaths: appLock.contentProtectedNotePaths
+                )
+            },
+            onCreateWikiLinkNote: {
+                IPadWikiLinkAutocompleteSupport.createNoteForWikiLink(
+                    title: $0,
+                    near: url,
+                    workspace: workspace
+                )
+            },
             headings: headings,
             scrollToHeadingID: $scrollToHeadingID,
             scrollToRange: $scrollToRange,

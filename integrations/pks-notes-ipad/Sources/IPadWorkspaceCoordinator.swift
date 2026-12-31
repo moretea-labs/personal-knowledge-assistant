@@ -511,11 +511,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     private func rebuildWikiLinkCandidates() {
-        let visibleDocs = IPadLockedNotePrivacyPolicy.filterDocuments(
-            flattenedOpenableDocuments,
-            protectedPaths: contentProtectedPaths
+        let candidates = IPadWikiLinkAutocompleteSupport.candidates(
+            from: flattenedOpenableDocuments,
+            protectedPaths: contentProtectedPaths,
+            workspaceRoot: root
         )
-        let candidates = visibleDocs.map { LeafspanWikiLinkCandidate(document: $0, workspaceRoot: root) }
         if wikiLinkCandidates != candidates {
             wikiLinkCandidates = candidates
         }

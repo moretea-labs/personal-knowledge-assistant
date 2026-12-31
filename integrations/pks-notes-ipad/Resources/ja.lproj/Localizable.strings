@@ -1136,3 +1136,4 @@
 "%d items could not be imported" = "%d 件を読み込めませんでした";
 "Item skipped (already here or unsupported)" = "項目をスキップしました（すでに同じ場所にあるか非対応形式です）";
 "%d items skipped (already here or unsupported)" = "%d 件の項目をスキップしました（すでに同じ場所にあるか非対応形式です）";
+"Create & Link “%@”" = "「%@」を作成してリンク";

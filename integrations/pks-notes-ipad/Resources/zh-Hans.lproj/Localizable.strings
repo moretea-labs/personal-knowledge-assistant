@@ -1136,3 +1136,4 @@
 "%d items could not be imported" = "%d 项导入失败";
 "Item skipped (already here or unsupported)" = "已跳过该项（已在当前位置或不支持的格式）";
 "%d items skipped (already here or unsupported)" = "已跳过 %d 项（已在当前位置或不支持的格式）";
+"Create & Link “%@”" = "创建并链接“%@”";
