@@ -545,6 +545,7 @@ struct IPadPDFModalsModifier: ViewModifier {
     let onSaveNoteDraft: (IPadPDFNoteDraft) -> Void
     @Binding var pdfSaveErrorMessage: String?
     var onRetryPDFSave: () -> Void
+    var onSavePDFCopy: (() -> Void)? = nil
     @Binding var studyNoteError: String?
     @Binding var pendingDigestConflict: IPadPendingDigestConflict?
     let onWriteDigestToURL: (URL, String) -> Void
@@ -594,6 +595,7 @@ struct IPadPDFModalsModifier: ViewModifier {
                         message: errorMessage,
                         theme: theme,
                         onRetry: onRetryPDFSave,
+                        onSaveCopy: onSavePDFCopy,
                         onDismiss: { pdfSaveErrorMessage = nil }
                     )
                     .padding(.top, 6)

@@ -175,4 +175,70 @@ final class LeafspanIPadSaveResilienceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "First snapshot")
         XCTAssertEqual(try String(contentsOf: second, encoding: .utf8), "Second snapshot")
     }
+
+    func testMarkdownRecoveryCopyPreservesEncodingAndLineEndings() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-recovery-encoding-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let source = tempDir.appendingPathComponent("Legacy.md")
+        let copyURL = try IPadSaveRecoveryHelper.saveMarkdownCopy(
+            text: "Line 1\nLine 2\n",
+            for: source,
+            encoding: .utf16LittleEndian,
+            lineEnding: .crlf
+        )
+
+        let rawData = try Data(contentsOf: copyURL)
+        let decoded = try LeafspanTextEncodingPolicy.decode(rawData).get()
+        XCTAssertEqual(decoded.encoding, LeafspanTextEncodingKind.utf16LittleEndian)
+        XCTAssertEqual(decoded.originalLineEnding, LeafspanLineEnding.crlf)
+        XCTAssertEqual(decoded.textNormalizedLF, "Line 1\nLine 2\n")
+    }
+
+    func testPDFRecoveryCopyWritesUniqueFileWithoutOverwritingOriginal() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-recovery-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let source = tempDir.appendingPathComponent("Paper.pdf")
+        let originalData = Data("%PDF-1.4\noriginal".utf8)
+        try originalData.write(to: source)
+
+        let updatedData = Data("%PDF-1.4\nannotated".utf8)
+        let copyURL = try IPadSaveRecoveryHelper.savePDFCopy(data: updatedData, for: source)
+
+        XCTAssertEqual(copyURL.lastPathComponent, "Paper (Recovery Copy).pdf")
+        XCTAssertEqual(try Data(contentsOf: source), originalData)
+        XCTAssertEqual(try Data(contentsOf: copyURL), updatedData)
+    }
+
+    func testInkPackageRecoveryCopyClonesPackageAndPersistsDescriptor() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-ink-recovery-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let source = tempDir.appendingPathComponent("Sketch.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let markerFile = source.appendingPathComponent("asset.txt")
+        try Data("ink-asset".utf8).write(to: markerFile)
+
+        let descriptor = LeafspanInkDocumentDescriptor(
+            customPaperTemplateName: "Recovered Template",
+            pages: [],
+            layers: []
+        )
+        let copyURL = try await IPadSaveRecoveryHelper.saveInkPackageCopy(
+            from: source,
+            descriptor: descriptor
+        )
+
+        XCTAssertEqual(copyURL.lastPathComponent, "Sketch (Recovery Copy).leafnote")
+        XCTAssertEqual(try String(contentsOf: copyURL.appendingPathComponent("asset.txt"), encoding: .utf8), "ink-asset")
+        let reloaded = try await LeafspanInkPackageStore(rootURL: copyURL).loadDocument()
+        XCTAssertEqual(reloaded?.customPaperTemplateName, "Recovered Template")
+    }
 }

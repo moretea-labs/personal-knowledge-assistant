@@ -441,9 +441,8 @@ struct MarkdownFilePreview: View {
             commandTarget.clear()
         }
         .onChange(of: url) { _, _ in
-            suppressDisappearSave = false
-            stopLiveVoiceCapture()
-            findSession.resetForDocumentChange()
+            suppressDisappearSave = false; saveFailed = false; saveErrorMessage = nil
+            stopLiveVoiceCapture(); findSession.resetForDocumentChange()
         }
         .onChange(of: findSession.query) { _, _ in
             if let first = findSession.resetForQueryOrCaseChange(in: document.draft) {
@@ -817,6 +816,7 @@ struct MarkdownFilePreview: View {
         let snapshot = document
         let targetURL = url
         IPadMarkdownSaveCoordinator.shared.enqueueSave(snapshot, for: targetURL) { result in
+            guard targetURL.standardizedFileURL == url.standardizedFileURL else { return }
             switch result {
             case .success(let saved):
                 if document.revision == snapshot.revision {
@@ -838,7 +838,7 @@ struct MarkdownFilePreview: View {
 
     private func saveRecoveryCopy() {
         do {
-            _ = try IPadSaveRecoveryHelper.saveMarkdownCopy(text: document.text, for: url)
+            _ = try IPadSaveRecoveryHelper.saveMarkdownCopy(text: document.draft, for: url, encoding: document.textEncoding, lineEnding: document.lineEnding)
             saveFailed = false; saveErrorMessage = nil; workspace.refresh()
         } catch { saveFailed = true; saveErrorMessage = error.localizedDescription }
     }

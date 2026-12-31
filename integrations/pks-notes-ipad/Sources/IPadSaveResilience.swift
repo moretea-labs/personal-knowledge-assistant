@@ -1,5 +1,6 @@
 import Foundation
 import LeafspanShared
+import PDFKit
 import SwiftUI
 import UIKit
 
@@ -251,6 +252,8 @@ enum IPadSaveRecoveryHelper {
     static func saveMarkdownCopy(
         text: String,
         for sourceURL: URL,
+        encoding: LeafspanTextEncodingKind = .utf8,
+        lineEnding: LeafspanLineEnding = .lf,
         fileManager: FileManager = .default
     ) throws -> URL {
         let target = sourceURL.standardizedFileURL
@@ -258,9 +261,95 @@ enum IPadSaveRecoveryHelper {
             for: target,
             fileExists: { fileManager.fileExists(atPath: $0) }
         )
-        let data = Data(text.utf8)
+        let data = LeafspanTextEncodingPolicy.encode(
+            text,
+            preservingLineEnding: lineEnding,
+            encoding: encoding
+        )
         try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destination, fileManager: fileManager)
         return destination
+    }
+
+    static func savePDFCopy(
+        data: Data,
+        for sourceURL: URL,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let target = sourceURL.standardizedFileURL
+        let destination = uniqueRecoveryURL(
+            for: target,
+            fileExists: { fileManager.fileExists(atPath: $0) }
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destination, fileManager: fileManager)
+        return destination
+    }
+
+    static func saveInkPackageCopy(
+        from sourceURL: URL,
+        descriptor: LeafspanInkDocumentDescriptor?
+    ) async throws -> URL {
+        let target = sourceURL.standardizedFileURL
+        let destination = try await Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            let dest = uniqueRecoveryURL(
+                for: target,
+                fileExists: { fm.fileExists(atPath: $0) }
+            )
+            if fm.fileExists(atPath: target.path) {
+                try fm.copyItem(at: target, to: dest)
+            } else {
+                try fm.createDirectory(at: dest, withIntermediateDirectories: true)
+            }
+            return dest
+        }.value
+        if let descriptor {
+            try await LeafspanInkPackageStore(rootURL: destination).saveDocument(descriptor)
+        }
+        return destination
+    }
+
+    @MainActor
+    static func performPDFRecoveryCopy(
+        document: PDFDocument,
+        targetURL: URL,
+        onSuccess: @escaping @MainActor () -> Void,
+        onError: @escaping @MainActor (String) -> Void
+    ) {
+        Task {
+            guard let data = IPadPDFDocumentHelpers.cleanDataRepresentation(of: document) ?? document.dataRepresentation() else {
+                onError(String(localized: "Unable to Save Document"))
+                return
+            }
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try savePDFCopy(data: data, for: targetURL)
+                }.value
+                onSuccess()
+            } catch {
+                onError(error.localizedDescription)
+            }
+        }
+    }
+
+    @MainActor
+    static func performInkPackageRecoveryCopy(
+        targetURL: URL,
+        descriptor: LeafspanInkDocumentDescriptor?,
+        isStillCurrent: @escaping @MainActor () -> Bool,
+        onSuccess: @escaping @MainActor (String) -> Void,
+        onError: @escaping @MainActor (String) -> Void
+    ) {
+        Task {
+            do {
+                let copyURL = try await saveInkPackageCopy(from: targetURL, descriptor: descriptor)
+                guard isStillCurrent() else { return }
+                let message = String(format: String(localized: "Saved recovery copy: %@"), copyURL.lastPathComponent)
+                onSuccess(message)
+            } catch {
+                guard isStillCurrent() else { return }
+                onError(error.localizedDescription)
+            }
+        }
     }
 }
 
@@ -275,6 +364,41 @@ struct IPadSaveErrorBanner: View {
     let onDismiss: () -> Void
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                bannerHeader
+                Spacer(minLength: 4)
+                bannerActions
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    bannerHeader
+                    Spacer(minLength: 4)
+                    dismissButton
+                }
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    actionButtons
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(theme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.red.opacity(0.35), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.10), radius: 8, y: 3)
+        )
+        .padding(.horizontal, 14)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("leafspan.saveErrorBanner")
+    }
+
+    private var bannerHeader: some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 15, weight: .semibold))
@@ -294,65 +418,63 @@ struct IPadSaveErrorBanner: View {
                         .lineLimit(2)
                 }
             }
-
-            Spacer(minLength: 4)
-
-            if let onSaveCopy {
-                Button(action: onSaveCopy) {
-                    Text(String(localized: "Save Copy"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.ink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule()
-                                .fill(theme.canvas)
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(theme.hairline, lineWidth: 1)
-                                )
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("leafspan.saveErrorBanner.saveCopy")
-            }
-
-            Button(action: onRetry) {
-                Text(String(localized: "Retry"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.red))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("leafspan.saveErrorBanner.retry")
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.secondaryInk)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Dismiss"))
-            .accessibilityIdentifier("leafspan.saveErrorBanner.dismiss")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(theme.surface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.red.opacity(0.35), lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(0.10), radius: 8, y: 3)
-        )
-        .padding(.horizontal, 14)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("leafspan.saveErrorBanner")
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        if let onSaveCopy {
+            Button(action: onSaveCopy) {
+                Text(String(localized: "Save Copy"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 36)
+                    .background(
+                        Capsule()
+                            .fill(theme.canvas)
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(theme.hairline, lineWidth: 1)
+                            )
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.saveErrorBanner.saveCopy")
+        }
+
+        Button(action: onRetry) {
+            Text(String(localized: "Retry"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(Capsule().fill(Color.red))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("leafspan.saveErrorBanner.retry")
+    }
+
+    private var dismissButton: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.secondaryInk)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Dismiss"))
+        .accessibilityIdentifier("leafspan.saveErrorBanner.dismiss")
+    }
+
+    private var bannerActions: some View {
+        HStack(spacing: 8) {
+            actionButtons
+            dismissButton
+        }
     }
 }
 
@@ -408,6 +530,7 @@ struct IPadHandwrittenTopNoticeStack: View {
     let statusMessage: String?
     let theme: IPadActiveTheme
     let onRetrySave: () -> Void
+    var onSaveCopy: (() -> Void)? = nil
     let onDismissSaveError: () -> Void
 
     var body: some View {
@@ -416,6 +539,7 @@ struct IPadHandwrittenTopNoticeStack: View {
                 message: saveErrorMessage,
                 theme: theme,
                 onRetry: onRetrySave,
+                onSaveCopy: onSaveCopy,
                 onDismiss: onDismissSaveError
             )
             if let statusMessage {

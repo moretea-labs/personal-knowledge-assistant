@@ -17,6 +17,7 @@
 "Save" = "Save";
 "Markdown Editor" = "Markdown Editor";
 "Unable to Save Document" = "Unable to Save Document";
+"Saved recovery copy: %@" = "Saved recovery copy: %@";
 "Save Copy" = "Save Copy";
 "Search notes" = "Search notes";
 "Type to search file names and Markdown content." = "Type to search file names and Markdown content.";

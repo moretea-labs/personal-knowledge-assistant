@@ -329,6 +329,7 @@ struct PDFFilePreview: View {
                 },
                 pdfSaveErrorMessage: $annotations.saveErrorMessage,
                 onRetryPDFSave: { if let doc = document { savePDFAnnotations(doc) } },
+                onSavePDFCopy: { if let doc = document { IPadSaveRecoveryHelper.performPDFRecoveryCopy(document: doc, targetURL: loadedDocumentURL ?? url, onSuccess: { annotations.saveErrorMessage = nil; workspace.refresh() }, onError: { annotations.saveErrorMessage = $0 }) } },
                 studyNoteError: $studyNoteError,
                 pendingDigestConflict: $pendingDigestConflict,
                 onWriteDigestToURL: writeDigestMarkdown

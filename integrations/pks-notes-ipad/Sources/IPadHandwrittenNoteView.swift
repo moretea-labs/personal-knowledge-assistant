@@ -266,7 +266,7 @@ struct IPadHandwrittenNoteView: View {
                         .padding(.top, 10)
                         .padding(.trailing, 14)
                     }
-                    IPadHandwrittenTopNoticeStack(saveErrorMessage: saveErrorMessage, statusMessage: statusMessage, theme: appearance.theme, onRetrySave: { failedStoreWriteRetry?() }, onDismissSaveError: { self.saveErrorMessage = nil; self.failedStoreWriteRetry = nil })
+                    IPadHandwrittenTopNoticeStack(saveErrorMessage: saveErrorMessage, statusMessage: statusMessage, theme: appearance.theme, onRetrySave: { failedStoreWriteRetry?() }, onSaveCopy: { saveRecoveryCopy() }, onDismissSaveError: { self.saveErrorMessage = nil; self.failedStoreWriteRetry = nil })
                     Spacer()
                 }
             } else {
@@ -279,7 +279,7 @@ struct IPadHandwrittenNoteView: View {
                         .padding(.top, horizontalSizeClass == .compact ? 0 : 8)
                         .padding(.horizontal, 14)
 
-                    IPadHandwrittenTopNoticeStack(saveErrorMessage: saveErrorMessage, statusMessage: statusMessage, theme: appearance.theme, onRetrySave: { failedStoreWriteRetry?() }, onDismissSaveError: { self.saveErrorMessage = nil; self.failedStoreWriteRetry = nil })
+                    IPadHandwrittenTopNoticeStack(saveErrorMessage: saveErrorMessage, statusMessage: statusMessage, theme: appearance.theme, onRetrySave: { failedStoreWriteRetry?() }, onSaveCopy: { saveRecoveryCopy() }, onDismissSaveError: { self.saveErrorMessage = nil; self.failedStoreWriteRetry = nil })
 
                     if connectingFromNodeID != nil {
                         IPadFloatingGlassPill(cornerRadius: 14) {
@@ -422,7 +422,7 @@ struct IPadHandwrittenNoteView: View {
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(packageReloadToken)") {
-            suppressDisappearSave = false
+            suppressDisappearSave = false; saveErrorMessage = nil; failedStoreWriteRetry = nil
             inkState.inputPolicy.fingerDraws = UIDevice.current.userInterfaceIdiom == .phone ? true : fingerDrawsPreference
             inkState.usesPixelEraser = pixelEraserPreference
             inkState.autoReturnFromEraser = eraserAutoReturnPreference
@@ -1613,14 +1613,17 @@ struct IPadHandwrittenNoteView: View {
         guard !suppressDisappearSave else { return }
         IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: targetURL) { resolvedURL in
             try await write(LeafspanInkPackageStore(rootURL: resolvedURL))
-            saveErrorMessage = nil
-            failedStoreWriteRetry = nil
+            if targetURL.standardizedFileURL == url.standardizedFileURL { saveErrorMessage = nil; failedStoreWriteRetry = nil }
         } onError: { error in
+            guard targetURL.standardizedFileURL == url.standardizedFileURL else { return }
             saveErrorMessage = error.localizedDescription
-            failedStoreWriteRetry = {
-                enqueueStoreWrite(invalidating: targetURL, write)
-            }
+            failedStoreWriteRetry = { enqueueStoreWrite(invalidating: targetURL, write) }
         }
+    }
+
+    private func saveRecoveryCopy() {
+        let targetURL = url
+        IPadSaveRecoveryHelper.performInkPackageRecoveryCopy(targetURL: targetURL, descriptor: descriptor, isStillCurrent: { targetURL.standardizedFileURL == url.standardizedFileURL }, onSuccess: { msg in saveErrorMessage = nil; failedStoreWriteRetry = nil; workspace.refresh(); showTransientStatus(msg) }, onError: { saveErrorMessage = $0 })
     }
 
     private var handwrittenModePill: some View {
