@@ -330,6 +330,94 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
         }
         return nil
     }
+
+    func toSharedCommunityTheme() -> LeafspanCommunityTheme {
+        LeafspanCommunityTheme(
+            formatVersion: formatVersion,
+            id: id,
+            name: name,
+            colors: LeafspanCommunityTheme.Palette(
+                canvas: colors.canvas.toShared(),
+                ink: colors.ink.toShared(),
+                codeBackground: colors.codeBackground.toShared(),
+                link: colors.link.toShared()
+            ),
+            chrome: chrome.map {
+                LeafspanCommunityTheme.ChromePalette(
+                    toolbarSurface: $0.toolbarSurface.toShared(),
+                    glassTint: $0.glassTint.toShared(),
+                    accent: $0.accent.toShared()
+                )
+            },
+            syntax: syntax.map {
+                LeafspanCommunityTheme.SyntaxPalette(
+                    keyword: $0.keyword.toShared(),
+                    string: $0.string.toShared(),
+                    comment: $0.comment.toShared(),
+                    type: $0.type.toShared(),
+                    number: $0.number.toShared(),
+                    function: $0.function.toShared()
+                )
+            },
+            typography: LeafspanCommunityTheme.Typography(
+                fontDesign: typography.fontDesign,
+                bodySize: typography.bodySize,
+                heading1: typography.heading1,
+                heading2: typography.heading2,
+                heading3: typography.heading3,
+                headingWeight: typography.headingWeight,
+                lineSpacing: typography.lineSpacing,
+                paragraphSpacing: typography.paragraphSpacing,
+                headingSpacing: typography.headingSpacing,
+                pageWidth: typography.pageWidth,
+                quoteInset: typography.quoteInset,
+                codePadding: typography.codePadding,
+                codeCorner: typography.codeCorner,
+                listSpacing: typography.listSpacing,
+                headingFontName: typography.headingFontName,
+                bodyFontName: typography.bodyFontName,
+                codeFontName: typography.codeFontName,
+                headingLetterSpacing: typography.headingLetterSpacing,
+                bodyLetterSpacing: typography.bodyLetterSpacing,
+                heading1Alignment: typography.heading1Alignment,
+                headingTransform: typography.headingTransform,
+                heading1Weight: typography.heading1Weight,
+                heading2Weight: typography.heading2Weight,
+                heading3Weight: typography.heading3Weight,
+                heading4: typography.heading4,
+                heading5: typography.heading5,
+                heading6: typography.heading6
+            ),
+            blocks: LeafspanCommunityTheme.Blocks(
+                quoteRuleWidth: blocks.quoteRuleWidth,
+                quoteOpacity: blocks.quoteOpacity,
+                quoteItalic: blocks.quoteItalic,
+                inlineCodeScale: blocks.inlineCodeScale,
+                codeBlockScale: blocks.codeBlockScale,
+                headingColor: blocks.headingColor?.toShared(),
+                heading1RuleStyle: blocks.heading1RuleStyle,
+                heading2RuleStyle: blocks.heading2RuleStyle,
+                headingRuleColor: blocks.headingRuleColor?.toShared(),
+                blockquoteBackground: blocks.blockquoteBackground?.toShared(),
+                blockquoteBorderColor: blocks.blockquoteBorderColor?.toShared(),
+                blockquoteCornerRadius: blocks.blockquoteCornerRadius,
+                inlineCodeColor: blocks.inlineCodeColor?.toShared(),
+                inlineCodeBorder: blocks.inlineCodeBorder?.toShared(),
+                tableHeaderBackground: blocks.tableHeaderBackground?.toShared(),
+                tableStripeBackground: blocks.tableStripeBackground?.toShared(),
+                tableBorderColor: blocks.tableBorderColor?.toShared(),
+                horizontalRuleColor: blocks.horizontalRuleColor?.toShared(),
+                listMarkerColor: blocks.listMarkerColor?.toShared(),
+                linkUnderlinePolicy: blocks.linkUnderlinePolicy
+            )
+        )
+    }
+}
+
+private extension CommunityReadingTheme.ColorPair {
+    func toShared() -> LeafspanCommunityTheme.ColorPair {
+        LeafspanCommunityTheme.ColorPair(light: light, dark: dark)
+    }
 }
 
 enum CommunityThemeError: LocalizedError, Equatable {
@@ -523,6 +611,20 @@ struct CommunityThemeStore {
               let data = try? read(source),
               let verified = try? Self.decode(data),
               verified.id == theme.id else { throw CommunityThemeError.missing }
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
+    }
+
+    /// Encodes and exports a validated starter or in-memory theme package directly without requiring
+    /// an installed copy in the application theme store.
+    func exportStarter(_ theme: CommunityReadingTheme, to url: URL) throws {
+        if let reason = theme.validationError() {
+            throw CommunityThemeError.validationFailed(reason)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(theme)
+        let decoded = try Self.decode(data)
+        guard decoded.id == theme.id else { throw CommunityThemeError.invalidTheme }
         try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
     }
 

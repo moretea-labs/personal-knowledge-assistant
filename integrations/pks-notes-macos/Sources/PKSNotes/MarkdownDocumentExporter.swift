@@ -38,11 +38,31 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         activeWriteTask != nil || activeWriteCompletion != nil
     }
 
+    static func renderStandaloneHTML(
+        markdown: String,
+        title: String,
+        sourceURL: URL?,
+        theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false
+    ) -> String {
+        LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: markdown,
+            options: LeafspanMarkdownExportOptions(
+                title: title,
+                theme: theme,
+                isDark: isDark,
+                documentBaseURL: sourceURL,
+                inlineRichAssets: true
+            )
+        )
+    }
+
     func exportHTML(
         markdown: String,
         title: String,
         sourceURL: URL?,
         theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false,
         language: AppLanguage = .current
     ) -> Result<URL, Error>? {
         let panel = NSSavePanel()
@@ -53,15 +73,12 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             return nil
         }
 
-        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+        let html = Self.renderStandaloneHTML(
             markdown: markdown,
-            options: LeafspanMarkdownExportOptions(
-                title: title,
-                theme: theme,
-                isDark: false,
-                documentBaseURL: sourceURL,
-                inlineRichAssets: true
-            )
+            title: title,
+            sourceURL: sourceURL,
+            theme: theme,
+            isDark: isDark
         )
         do {
             try Self.writeWithSecurityScope(Data(html.utf8), to: destination)

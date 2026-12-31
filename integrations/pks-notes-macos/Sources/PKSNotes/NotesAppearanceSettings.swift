@@ -267,7 +267,7 @@ struct NotesAppearanceSettings: View {
                     Divider()
 
                     Button {
-                        exportCommunityTheme(theme.exportStarterPackage())
+                        exportCommunityTheme(theme.exportStarterPackage(), isStarter: true)
                     } label: {
                         Label(language.text("Export Theme Template…"), systemImage: "square.and.arrow.up")
                     }
@@ -542,14 +542,18 @@ struct NotesAppearanceSettings: View {
     }
 
     @MainActor
-    private func exportCommunityTheme(_ package: CommunityReadingTheme) {
+    private func exportCommunityTheme(_ package: CommunityReadingTheme, isStarter: Bool = false) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = package.id + ".leafspan-theme"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            try CommunityThemeStore.application.export(package, to: url)
+            if isStarter {
+                try CommunityThemeStore.application.exportStarter(package, to: url)
+            } else {
+                try CommunityThemeStore.application.export(package, to: url)
+            }
             themeMessage = nil
         } catch {
             themeMessage = language.text(error.localizedDescription)

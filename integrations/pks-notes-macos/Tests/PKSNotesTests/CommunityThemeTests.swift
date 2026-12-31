@@ -483,4 +483,70 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertEqual(oldLineKern ?? 0, 0.03 * 16, accuracy: 0.01)
         XCTAssertEqual(newLineKern ?? 0, 0.03 * 16, accuracy: 0.01)
     }
+
+    func testExportStarterWritesUninstalledPresetPackageWhileExportStillRequiresInstalledFile() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pks-starter-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = CommunityThemeStore(directory: root.appendingPathComponent("Themes", isDirectory: true))
+        let starter = NotesTheme.lapis.exportStarterPackage()
+        let outURL = root.appendingPathComponent("lapis-starter.leafspan-theme")
+
+        // Strict store.export rejects uninstalled starter templates.
+        XCTAssertThrowsError(try store.export(starter, to: outURL)) { error in
+            XCTAssertEqual(error as? CommunityThemeError, .missing)
+        }
+
+        // exportStarter encodes and writes any valid starter package directly.
+        try store.exportStarter(starter, to: outURL)
+        let decoded = try CommunityThemeStore.decode(Data(contentsOf: outURL))
+        XCTAssertEqual(decoded.id, "custom-lapis")
+        XCTAssertEqual(decoded.colors.canvas.light, "#FAFBFD")
+        XCTAssertEqual(decoded.colors.link.light, "#2F5F98")
+
+        // Built-in midnight & graphite export their true palettes instead of paper fallback.
+        XCTAssertEqual(NotesTheme.midnight.exportStarterPackage().colors.canvas.light, "#F6F8FA")
+        XCTAssertEqual(NotesTheme.graphite.exportStarterPackage().colors.canvas.dark, "#202123")
+    }
+
+    func testSharedExportThemePreservesBuiltInV3TokensAndCommunityThemeFields() throws {
+        let lapisExport = NotesTheme.lapis.sharedExportTheme
+        XCTAssertNil(lapisExport.validationError())
+        XCTAssertEqual(lapisExport.colors.canvas.light, "#FAFBFD")
+        XCTAssertEqual(lapisExport.blocks.heading2RuleStyle, "accentBar")
+        XCTAssertEqual(lapisExport.blocks.headingColor?.light, "#214A7B")
+        XCTAssertEqual(lapisExport.blocks.inlineCodeColor?.light, "#245085")
+        XCTAssertNotNil(lapisExport.blocks.blockquoteBackground)
+
+        let newsprintExport = NotesTheme.newsprint.sharedExportTheme
+        XCTAssertNil(newsprintExport.validationError())
+        XCTAssertEqual(newsprintExport.blocks.heading1RuleStyle, "underlined")
+        XCTAssertEqual(newsprintExport.blocks.heading2RuleStyle, "underlined")
+        XCTAssertTrue(newsprintExport.blocks.quoteItalic)
+
+        var json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: sampleURL)) as? [String: Any]
+        )
+        json["formatVersion"] = 3
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["bodyLetterSpacing"] = 0.04
+        typo["heading1Alignment"] = "center"
+        json["typography"] = typo
+        var blocks = try XCTUnwrap(json["blocks"] as? [String: Any])
+        blocks["heading2RuleStyle"] = "accentBar"
+        blocks["linkUnderlinePolicy"] = "hoverOnly"
+        blocks["inlineCodeBorder"] = ["light": "#CBD5E1", "dark": "#334155"]
+        json["blocks"] = blocks
+
+        let decoded = try CommunityThemeStore.decode(JSONSerialization.data(withJSONObject: json))
+        let shared = NotesTheme.community(decoded).sharedExportTheme
+        XCTAssertEqual(shared.formatVersion, 3)
+        XCTAssertEqual(shared.typography.bodyLetterSpacing, 0.04)
+        XCTAssertEqual(shared.typography.heading1Alignment, "center")
+        XCTAssertEqual(shared.blocks.heading2RuleStyle, "accentBar")
+        XCTAssertEqual(shared.blocks.linkUnderlinePolicy, "hoverOnly")
+        XCTAssertEqual(shared.blocks.inlineCodeBorder?.light, "#CBD5E1")
+    }
 }

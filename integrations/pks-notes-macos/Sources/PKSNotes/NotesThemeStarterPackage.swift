@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import LeafspanShared
+import SwiftUI
 
 enum NotesThemeStarterPackageBuilder {
     static func build(for theme: NotesTheme) -> CommunityReadingTheme {
@@ -16,12 +18,12 @@ enum NotesThemeStarterPackageBuilder {
             chrome: hexPair.chrome,
             syntax: hexPair.syntax,
             typography: CommunityReadingTheme.Typography(
-                fontDesign: typo.design == .serif ? "serif" : (typo.design == .rounded ? "rounded" : (typo.design == .monospaced ? "monospaced" : "default")),
+                fontDesign: fontDesignName(typo.design),
                 bodySize: typo.bodySize,
                 heading1: typo.heading1,
                 heading2: typo.heading2,
                 heading3: typo.heading3,
-                headingWeight: typo.headingWeight == .bold ? "bold" : (typo.headingWeight == .semibold ? "semibold" : (typo.headingWeight == .regular ? "regular" : "medium")),
+                headingWeight: fontWeightName(typo.headingWeight),
                 lineSpacing: typo.lineSpacing,
                 paragraphSpacing: typo.paragraphSpacing,
                 headingSpacing: typo.headingSpacing,
@@ -39,6 +41,150 @@ enum NotesThemeStarterPackageBuilder {
                 codeBlockScale: theme.codeBlockScale
             )
         )
+    }
+
+    static func buildSharedExportTheme(for theme: NotesTheme) -> LeafspanCommunityTheme {
+        if case .community(let package) = theme {
+            return package.toSharedCommunityTheme()
+        }
+        let hexPair = starterHexPalette(for: theme)
+        let typo = theme.typography
+        let canvasPair = hexPair.colors.canvas
+        let h1Rule: String = theme.heading1RuleStyle == .underlined ? "underlined" : "none"
+        let h2Rule: String = switch theme.heading2RuleStyle {
+        case .underlined: "underlined"
+        case .accentBar: "accentBar"
+        case .none: "none"
+        }
+
+        return LeafspanCommunityTheme(
+            formatVersion: LeafspanCommunityTheme.latestFormatVersion,
+            id: "export-\(theme.rawValue)",
+            name: theme.name,
+            colors: LeafspanCommunityTheme.Palette(
+                canvas: toSharedPair(canvasPair),
+                ink: toSharedPair(hexPair.colors.ink),
+                codeBackground: toSharedPair(hexPair.colors.codeBackground),
+                link: toSharedPair(hexPair.colors.link)
+            ),
+            chrome: LeafspanCommunityTheme.ChromePalette(
+                toolbarSurface: toSharedPair(hexPair.chrome.toolbarSurface),
+                glassTint: toSharedPair(hexPair.chrome.glassTint),
+                accent: toSharedPair(hexPair.chrome.accent)
+            ),
+            syntax: LeafspanCommunityTheme.SyntaxPalette(
+                keyword: toSharedPair(hexPair.syntax.keyword),
+                string: toSharedPair(hexPair.syntax.string),
+                comment: toSharedPair(hexPair.syntax.comment),
+                type: toSharedPair(hexPair.syntax.type),
+                number: toSharedPair(hexPair.syntax.number),
+                function: toSharedPair(hexPair.syntax.function)
+            ),
+            typography: LeafspanCommunityTheme.Typography(
+                fontDesign: fontDesignName(typo.design),
+                bodySize: typo.bodySize,
+                heading1: typo.heading1,
+                heading2: typo.heading2,
+                heading3: typo.heading3,
+                headingWeight: fontWeightName(typo.headingWeight),
+                lineSpacing: typo.lineSpacing,
+                paragraphSpacing: typo.paragraphSpacing,
+                headingSpacing: typo.headingSpacing,
+                pageWidth: Double(typo.pageWidth),
+                quoteInset: Double(typo.quoteInset),
+                codePadding: Double(typo.codePadding),
+                codeCorner: Double(typo.codeCorner),
+                listSpacing: typo.listSpacing,
+                headingLetterSpacing: theme.headingLetterSpacing == 0 ? nil : theme.headingLetterSpacing,
+                heading1Alignment: theme.heading1Alignment == .center ? "center" : "leading",
+                heading1Weight: fontWeightName(theme.heading1Weight),
+                heading2Weight: fontWeightName(theme.heading2Weight),
+                heading3Weight: fontWeightName(theme.heading3Weight)
+            ),
+            blocks: LeafspanCommunityTheme.Blocks(
+                quoteRuleWidth: Double(theme.quoteRuleWidth),
+                quoteOpacity: theme.quoteTextOpacity,
+                quoteItalic: theme.quoteItalic,
+                inlineCodeScale: theme.inlineCodeScale,
+                codeBlockScale: theme.codeBlockScale,
+                headingColor: resolveColorPair(theme.headingColor, overCanvas: canvasPair),
+                heading1RuleStyle: h1Rule,
+                heading2RuleStyle: h2Rule,
+                headingRuleColor: resolveColorPair(theme.headingRuleColor, overCanvas: canvasPair),
+                blockquoteBackground: resolveColorPair(theme.blockquoteBackground, overCanvas: canvasPair),
+                blockquoteBorderColor: resolveColorPair(theme.blockquoteBorderColor, overCanvas: canvasPair),
+                blockquoteCornerRadius: Double(theme.quoteCornerRadius),
+                inlineCodeColor: resolveColorPair(theme.inlineCodeColor, overCanvas: canvasPair),
+                tableHeaderBackground: resolveColorPair(theme.tableHeaderBackground, overCanvas: canvasPair),
+                tableStripeBackground: resolveColorPair(theme.tableStripeBackground, overCanvas: canvasPair),
+                tableBorderColor: resolveColorPair(theme.tableBorderColor, overCanvas: canvasPair),
+                horizontalRuleColor: resolveColorPair(theme.horizontalRuleColor, overCanvas: canvasPair),
+                listMarkerColor: resolveColorPair(theme.listMarkerColor, overCanvas: canvasPair),
+                linkUnderlinePolicy: theme.linkUnderlinePolicy.rawValue
+            )
+        )
+    }
+
+    private static func fontDesignName(_ design: Font.Design) -> String {
+        switch design {
+        case .serif: "serif"
+        case .rounded: "rounded"
+        case .monospaced: "monospaced"
+        default: "default"
+        }
+    }
+
+    private static func fontWeightName(_ weight: Font.Weight) -> String {
+        switch weight {
+        case .bold: "bold"
+        case .semibold: "semibold"
+        case .regular: "regular"
+        default: "medium"
+        }
+    }
+
+    private static func toSharedPair(_ pair: CommunityReadingTheme.ColorPair) -> LeafspanCommunityTheme.ColorPair {
+        LeafspanCommunityTheme.ColorPair(light: pair.light, dark: pair.dark)
+    }
+
+    private static func resolveColorPair(
+        _ color: Color,
+        overCanvas canvas: CommunityReadingTheme.ColorPair
+    ) -> LeafspanCommunityTheme.ColorPair {
+        let lightHex = resolveHex(NSColor(color), appearanceName: .aqua, overHex: canvas.light)
+        let darkHex = resolveHex(NSColor(color), appearanceName: .darkAqua, overHex: canvas.dark)
+        return LeafspanCommunityTheme.ColorPair(light: lightHex, dark: darkHex)
+    }
+
+    private static func resolveHex(
+        _ color: NSColor,
+        appearanceName: NSAppearance.Name,
+        overHex backgroundHex: String
+    ) -> String {
+        var resolved = color
+        if let appearance = NSAppearance(named: appearanceName) {
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.sRGB) ?? color
+            }
+        } else {
+            resolved = color.usingColorSpace(.sRGB) ?? color
+        }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 1
+        resolved.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let bg = CommunityReadingTheme.ColorPair.nsColor(backgroundHex).usingColorSpace(.sRGB) ?? .white
+        var br: CGFloat = 1
+        var bgG: CGFloat = 1
+        var bb: CGFloat = 1
+        var ba: CGFloat = 1
+        bg.getRed(&br, green: &bgG, blue: &bb, alpha: &ba)
+        let alpha = min(max(a, 0), 1)
+        let outR = Int((min(max(r * alpha + br * (1 - alpha), 0), 1) * 255).rounded())
+        let outG = Int((min(max(g * alpha + bgG * (1 - alpha), 0), 1) * 255).rounded())
+        let outB = Int((min(max(b * alpha + bb * (1 - alpha), 0), 1) * 255).rounded())
+        return String(format: "#%02X%02X%02X", outR, outG, outB)
     }
 
     private static func starterHexPalette(for theme: NotesTheme) -> (
@@ -107,6 +253,18 @@ enum NotesThemeStarterPackageBuilder {
                 .init(canvas: CP(light: "#F8F2E6", dark: "#221D17"), ink: CP(light: "#474036", dark: "#EDE0C9"), codeBackground: CP(light: "#EBE2D3", dark: "#342B22"), link: CP(light: "#7A4A24", dark: "#D99952")),
                 .init(toolbarSurface: CP(light: "#F4EFE4", dark: "#2C261E"), glassTint: CP(light: "#E0CCA6", dark: "#594226"), accent: CP(light: "#7A4A24", dark: "#D99952")),
                 .init(keyword: CP(light: "#8F3F71", dark: "#D3869B"), string: CP(light: "#5E7A32", dark: "#B8BB26"), comment: CP(light: "#928374", dark: "#928374"), type: CP(light: "#B57614", dark: "#FABD2F"), number: CP(light: "#AF3A03", dark: "#FE8019"), function: CP(light: "#076678", dark: "#83A598"))
+            )
+        case .midnight:
+            return (
+                .init(canvas: CP(light: "#F6F8FA", dark: "#1C2024"), ink: CP(light: "#212E38", dark: "#E0E6E8"), codeBackground: CP(light: "#E6EBF0", dark: "#2B3038"), link: CP(light: "#1A6B8F", dark: "#78BAD1")),
+                .init(toolbarSurface: CP(light: "#F1F5F8", dark: "#22272D"), glassTint: CP(light: "#FFFFFF", dark: "#000000"), accent: CP(light: "#1A6B8F", dark: "#78BAD1")),
+                .init(keyword: CP(light: "#9B2393", dark: "#FC5FA3"), string: CP(light: "#C41A16", dark: "#FC6A5D"), comment: CP(light: "#6C7986", dark: "#7F8C98"), type: CP(light: "#1C464A", dark: "#5DD8FF"), number: CP(light: "#1C00CF", dark: "#D0BF69"), function: CP(light: "#326D74", dark: "#67B7A4"))
+            )
+        case .graphite:
+            return (
+                .init(canvas: CP(light: "#F5F6F4", dark: "#202123"), ink: CP(light: "#262926", dark: "#E9EAE6"), codeBackground: CP(light: "#E6E8E3", dark: "#2C2E31"), link: CP(light: "#7D5417", dark: "#EBB863")),
+                .init(toolbarSurface: CP(light: "#F1F2EE", dark: "#27282A"), glassTint: CP(light: "#FFFFFF", dark: "#000000"), accent: CP(light: "#7D5417", dark: "#EBB863")),
+                .init(keyword: CP(light: "#9B2393", dark: "#FC5FA3"), string: CP(light: "#C41A16", dark: "#FC6A5D"), comment: CP(light: "#6C7986", dark: "#7F8C98"), type: CP(light: "#1C464A", dark: "#5DD8FF"), number: CP(light: "#1C00CF", dark: "#D0BF69"), function: CP(light: "#326D74", dark: "#67B7A4"))
             )
         default:
             return (

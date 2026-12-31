@@ -1,5 +1,6 @@
-import SwiftUI
 import AppKit
+import LeafspanShared
+import SwiftUI
 
 /// Whole-app presentation theme covering content canvas, workspace chrome harmony,
 /// and lexical code syntax highlighting. Notes remain plain Markdown on disk.
@@ -467,6 +468,10 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     /// so developers and users have an immediately editable starter template.
     func exportStarterPackage() -> CommunityReadingTheme {
         NotesThemeStarterPackageBuilder.build(for: self)
+    }
+
+    var sharedExportTheme: LeafspanCommunityTheme {
+        NotesThemeStarterPackageBuilder.buildSharedExportTheme(for: self)
     }
 }
 

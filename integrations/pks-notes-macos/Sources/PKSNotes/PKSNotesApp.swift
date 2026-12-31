@@ -1923,7 +1923,7 @@ struct NotesWindow: View {
             if let result = MarkdownDocumentExporter.shared.exportHTML(
                 markdown: markdown,
                 title: title,
-                sourceURL: sourceURL,
+                sourceURL: sourceURL, theme: theme.sharedExportTheme, isDark: colorScheme == .dark,
                 language: language
             ) {
                 switch result {
@@ -1937,7 +1937,7 @@ struct NotesWindow: View {
             MarkdownDocumentExporter.shared.exportPDF(
                 markdown: markdown,
                 title: title,
-                sourceURL: sourceURL,
+                sourceURL: sourceURL, theme: theme.sharedExportTheme,
                 language: language,
                 onStart: { model.message = MarkdownExportCopy.exportingPDF(language) }
             ) { result in
@@ -1954,7 +1954,7 @@ struct NotesWindow: View {
             MarkdownDocumentExporter.shared.printMarkdown(
                 markdown: markdown,
                 title: title,
-                sourceURL: sourceURL
+                sourceURL: sourceURL, theme: theme.sharedExportTheme
             ) { result in
                 if case .failure(let error) = result, !(error is CancellationError) {
                     model.message = MarkdownExportCopy.printFailed(message: error.localizedDescription, language: language)

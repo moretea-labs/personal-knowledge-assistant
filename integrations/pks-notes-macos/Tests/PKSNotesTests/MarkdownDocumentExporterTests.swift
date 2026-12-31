@@ -261,4 +261,28 @@ final class MarkdownDocumentExporterTests: XCTestCase {
         XCTAssertFalse(exporter.hasActivePDFWriteForTesting)
         XCTAssertTrue(FileManager.default.fileExists(atPath: secondURL.path))
     }
+
+    func testRenderStandaloneHTMLAppliesBuiltInThemeAndDarkAppearance() {
+        let lapisLight = MarkdownDocumentExporter.renderStandaloneHTML(
+            markdown: "# Title\n\n## Section\n\n> Quoted\n\n`code`",
+            title: "Themed",
+            sourceURL: nil,
+            theme: NotesTheme.lapis.sharedExportTheme,
+            isDark: false
+        )
+        XCTAssertTrue(lapisLight.contains("--bg: #FAFBFD;"))
+        XCTAssertTrue(lapisLight.contains("--heading-color: #214A7B;"))
+        XCTAssertTrue(lapisLight.contains("--inline-code-ink: #245085;"))
+        XCTAssertTrue(lapisLight.contains("border-left: 3.5px solid var(--accent);"))
+
+        let lapisDark = MarkdownDocumentExporter.renderStandaloneHTML(
+            markdown: "# Title\n\nBody",
+            title: "Themed Dark",
+            sourceURL: nil,
+            theme: NotesTheme.lapis.sharedExportTheme,
+            isDark: true
+        )
+        XCTAssertTrue(lapisDark.contains("--bg: #151A22;"))
+        XCTAssertTrue(lapisDark.contains("--ink: #DFE6F0;"))
+    }
 }
