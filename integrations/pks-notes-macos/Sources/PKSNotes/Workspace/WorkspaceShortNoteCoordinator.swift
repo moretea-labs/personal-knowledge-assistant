@@ -40,6 +40,11 @@ enum WorkspaceShortNoteError: LocalizedError, Equatable, Sendable {
 @MainActor
 final class WorkspaceShortNoteCoordinator {
     static let shared = WorkspaceShortNoteCoordinator()
+    private var pendingPromoteTrashWarnings: [URL: String] = [:]
+
+    func consumePromoteTrashWarning(for url: URL) -> String? {
+        pendingPromoteTrashWarnings.removeValue(forKey: url.standardizedFileURL)
+    }
 
     func prepareForRead(
         urls: [URL],
@@ -99,6 +104,19 @@ final class WorkspaceShortNoteCoordinator {
         model: NotesModel,
         secondarySession: DocumentSession? = nil
     ) async throws -> URL {
+        try await promoteToLongNoteReport(
+            at: url,
+            model: model,
+            secondarySession: secondarySession
+        ).url
+    }
+
+    func promoteToLongNoteReport(
+        at url: URL,
+        model: NotesModel,
+        secondarySession: DocumentSession? = nil,
+        trashOriginal: (@Sendable (URL) throws -> Void)? = nil
+    ) async throws -> LeafspanShortNoteStore.PromoteResult {
         let target = url.standardizedFileURL
         guard let root = model.root, model.canManage(target) else {
             throw WorkspaceShortNoteError.cannotManage
@@ -123,21 +141,32 @@ final class WorkspaceShortNoteCoordinator {
 
         let wasActive = model.selected?.standardizedFileURL == target
             || model.requestedNote?.standardizedFileURL == target
-        let promoted = try await Task.detached(priority: .userInitiated) {
-            try LeafspanShortNoteStore.promoteToLongNote(
+        let report = try await Task.detached(priority: .userInitiated) {
+            try LeafspanShortNoteStore.promoteToLongNoteReport(
                 at: target,
                 workspaceRoot: root,
-                trashOriginal: { original in
+                trashOriginal: trashOriginal ?? { original in
                     _ = try LeafspanCoordinatedFileIO.coordinatedTrash(at: original)
                 }
             )
-        }.value.standardizedFileURL
+        }.value
+        let promoted = report.url.standardizedFileURL
 
         LeafspanWorkspaceSearchCache.shared.invalidate(path: target.path)
         LeafspanWorkspaceSearchCache.shared.invalidate(path: promoted.path)
-        model.applyShortNotePromotion(from: target, to: promoted, wasActive: wasActive)
+        if report.didTrashOriginal {
+            pendingPromoteTrashWarnings.removeValue(forKey: target)
+            model.applyShortNotePromotion(from: target, to: promoted, wasActive: wasActive)
+        } else {
+            pendingPromoteTrashWarnings[target] = report.trashErrorMessage ?? ""
+            model.refresh()
+        }
         await Self.reloadSecondarySessionIfMounted(secondarySession, at: promoted)
-        return promoted
+        return LeafspanShortNoteStore.PromoteResult(
+            url: promoted,
+            didTrashOriginal: report.didTrashOriginal,
+            trashErrorMessage: report.trashErrorMessage
+        )
     }
 
     func deleteShortNote(

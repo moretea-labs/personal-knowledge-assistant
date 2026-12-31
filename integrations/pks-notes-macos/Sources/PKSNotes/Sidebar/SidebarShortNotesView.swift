@@ -639,28 +639,36 @@ struct SidebarShortNotesView: View {
             defer { mutationGate.endItemMutation(url) }
             do {
                 let newURL: URL
+                let didTrashOriginal: Bool
+                let trashErrorMessage: String?
                 let handledByCoordinator = onPromoteToLongNote != nil
                 if let onPromoteToLongNote {
                     newURL = try await onPromoteToLongNote(url)
+                    let warning = WorkspaceShortNoteCoordinator.shared.consumePromoteTrashWarning(for: url)
+                    didTrashOriginal = warning == nil
+                    trashErrorMessage = warning
                 } else {
-                    newURL = try await Task.detached(priority: .userInitiated) {
-                        try LeafspanShortNoteStore.promoteToLongNote(
+                    let report = try await Task.detached(priority: .userInitiated) {
+                        try LeafspanShortNoteStore.promoteToLongNoteReport(
                             at: url,
                             workspaceRoot: root,
-                            trashOriginal: { original in
-                                _ = try LeafspanCoordinatedFileIO.coordinatedTrash(at: original)
-                            }
+                            trashOriginal: { _ = try LeafspanCoordinatedFileIO.coordinatedTrash(at: $0) }
                         )
                     }.value
+                    newURL = report.url
+                    didTrashOriginal = report.didTrashOriginal
+                    trashErrorMessage = report.trashErrorMessage
                 }
                 guard isCurrentWorkspace(root) else { return }
-                mergeSelection.remove(url.standardizedFileURL)
+                if didTrashOriginal { mergeSelection.remove(url.standardizedFileURL) }
                 reloadNonce &+= 1
-                if !handledByCoordinator {
-                    onWorkspaceMutated()
-                }
+                if !handledByCoordinator { onWorkspaceMutated() }
                 onOpenFile(newURL)
-                onShowMessage(language.localized(en: "Promoted to Long Note", zh: "已转为长笔记", ja: "長いノートに変換しました"))
+                onShowMessage(SidebarShortNotesFeedback.promoteMessage(
+                    didTrashOriginal: didTrashOriginal,
+                    trashErrorMessage: trashErrorMessage,
+                    language: language
+                ))
             } catch {
                 guard isCurrentWorkspace(root) else { return }
                 onShowMessage(error.localizedDescription)
@@ -686,16 +694,8 @@ struct SidebarShortNotesView: View {
         SidebarShortNotesMergeSheet.defaultTitle(language: language)
     }
 
-    static func mergeCompletionMessage(
-        count: Int,
-        removedOriginals: Bool,
-        language: AppLanguage
-    ) -> String {
-        SidebarShortNotesMergeSheet.completionMessage(
-            count: count,
-            removedOriginals: removedOriginals,
-            language: language
-        )
+    static func mergeCompletionMessage(count: Int, removedOriginals: Bool, failedTrashCount: Int = 0, firstTrashError: String? = nil, language: AppLanguage) -> String {
+        SidebarShortNotesMergeSheet.completionMessage(count: count, removedOriginals: removedOriginals, failedTrashCount: failedTrashCount, firstTrashError: firstTrashError, language: language)
     }
 
     private func presentMergeConfirmation() {
@@ -721,8 +721,8 @@ struct SidebarShortNotesView: View {
                     try await onPrepareReadShortNotes(selectedURLs)
                 }
                 guard isCurrentWorkspace(root) else { return }
-                let mergedURL = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanShortNoteStore.mergeToLongNote(
+                let report = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanShortNoteStore.mergeToLongNoteReport(
                         urls: selectedURLs,
                         title: effectiveTitle,
                         workspaceRoot: root,
@@ -734,11 +734,13 @@ struct SidebarShortNotesView: View {
                 isSelectingForMerge = false
                 reloadNonce &+= 1
                 onWorkspaceMutated()
-                onOpenFile(mergedURL)
+                onOpenFile(report.url)
                 onShowMessage(
                     Self.mergeCompletionMessage(
-                        count: mergedCount,
+                        count: report.mergedCount,
                         removedOriginals: removeOriginals,
+                        failedTrashCount: report.failedTrashCount,
+                        firstTrashError: report.firstTrashErrorMessage,
                         language: language
                     )
                 )
@@ -779,24 +781,8 @@ struct SidebarShortNotesView: View {
         }
     }
 
-    static func cloudDownloadFeedbackMessage(
-        for result: LeafspanCloudDownloadResult,
-        language: AppLanguage
-    ) -> String {
-        if let firstError = result.failedItems.first?.message {
-            return firstError
-        }
-        if result.requestedCount > 0 {
-            switch language.resolved {
-            case .simplifiedChinese:
-                return "已请求从 iCloud 下载 \(result.requestedCount) 条短笔记。"
-            case .japanese:
-                return "\(result.requestedCount) 件のショートノートの iCloud ダウンロードをリクエストしました。"
-            case .english, .system:
-                return "Requested iCloud download for \(result.requestedCount) short notes."
-            }
-        }
-        return language.text("No downloadable iCloud placeholders found.")
+    static func cloudDownloadFeedbackMessage(for result: LeafspanCloudDownloadResult, language: AppLanguage) -> String {
+        SidebarShortNotesFeedback.cloudDownloadMessage(for: result, language: language)
     }
 
     private func downloadEvictedShortNotes() {

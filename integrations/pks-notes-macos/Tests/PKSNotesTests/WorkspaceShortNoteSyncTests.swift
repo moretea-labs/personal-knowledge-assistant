@@ -332,4 +332,56 @@ final class WorkspaceShortNoteSyncTests: XCTestCase {
         )
         XCTAssertNotEqual(keyBefore, keyAfter)
     }
+
+    private struct SimulatedTrashFailure: LocalizedError {
+        var errorDescription: String? { "trash permission denied" }
+    }
+
+    func testPromoteToLongNoteReportSurfacesTrashFailureWithoutRemovingOriginalAndFormatsMessages() async throws {
+        let vault = try makeVault()
+        defer { vault.cleanup() }
+
+        let shortURL = try LeafspanShortNoteStore.createShortNote(
+            body: "Promote failure guard body",
+            tags: ["guard"],
+            workspaceRoot: vault.root
+        ).standardizedFileURL
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(vault.root))
+
+        let report = try await WorkspaceShortNoteCoordinator.shared.promoteToLongNoteReport(
+            at: shortURL,
+            model: model,
+            trashOriginal: { _ in throw SimulatedTrashFailure() }
+        )
+
+        XCTAssertFalse(report.didTrashOriginal)
+        XCTAssertEqual(report.trashErrorMessage, "trash permission denied")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: shortURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: report.url.path))
+        XCTAssertEqual(
+            WorkspaceShortNoteCoordinator.shared.consumePromoteTrashWarning(for: shortURL),
+            "trash permission denied"
+        )
+        XCTAssertNil(WorkspaceShortNoteCoordinator.shared.consumePromoteTrashWarning(for: shortURL))
+
+        let zhPromoteWarning = SidebarShortNotesFeedback.promoteMessage(
+            didTrashOriginal: false,
+            trashErrorMessage: "trash permission denied",
+            language: .simplifiedChinese
+        )
+        XCTAssertTrue(zhPromoteWarning.contains("未能移至废纸篓"))
+        XCTAssertTrue(zhPromoteWarning.contains("trash permission denied"))
+
+        let enMergeWarning = SidebarShortNotesMergeSheet.completionMessage(
+            count: 2,
+            removedOriginals: true,
+            failedTrashCount: 1,
+            firstTrashError: "locked",
+            language: .english
+        )
+        XCTAssertTrue(enMergeWarning.contains("1 original(s) could not be moved to Trash"))
+        XCTAssertTrue(enMergeWarning.contains("locked"))
+    }
 }

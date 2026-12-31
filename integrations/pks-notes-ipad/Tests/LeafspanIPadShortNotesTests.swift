@@ -1938,4 +1938,42 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("Cancelled Merge.md").path))
         }
     }
+
+    func testResolveDocumentNeverFallsBackToBareFilenameAcrossFolders() {
+        let shortNotesURL = tempWorkspace.appendingPathComponent("Short Notes/idea.md")
+        let archiveURL = tempWorkspace.appendingPathComponent("Archive/idea.md")
+        let shortNotesDoc = LeafspanDocument(url: shortNotesURL, kind: .markdown, modifiedAt: Date())
+        let archiveDoc = LeafspanDocument(url: archiveURL, kind: .markdown, modifiedAt: Date())
+
+        let archiveNote = LeafspanShortNote(
+            id: "Archive/idea.md",
+            relativePath: "Archive/idea.md",
+            title: "Archive Idea",
+            body: "Archive content",
+            previewText: "Archive content",
+            tags: [],
+            isPinned: false,
+            createdAt: Date(),
+            modifiedAt: Date()
+        )
+
+        // When exact lookup misses and only Short Notes/idea.md is in candidates,
+        // resolveDocument must return nil instead of misbinding by lastPathComponent.
+        let misbound = IPadShortNotesFeedView.resolveDocument(
+            for: archiveNote,
+            workspaceRoot: tempWorkspace,
+            lookup: { _ in nil },
+            candidates: [shortNotesDoc]
+        )
+        XCTAssertNil(misbound)
+
+        // When the exact standardized path exists in candidates, resolveDocument binds to it.
+        let matched = IPadShortNotesFeedView.resolveDocument(
+            for: archiveNote,
+            workspaceRoot: tempWorkspace,
+            lookup: { _ in nil },
+            candidates: [shortNotesDoc, archiveDoc]
+        )
+        XCTAssertEqual(matched?.url.standardizedFileURL, archiveURL.standardizedFileURL)
+    }
 }

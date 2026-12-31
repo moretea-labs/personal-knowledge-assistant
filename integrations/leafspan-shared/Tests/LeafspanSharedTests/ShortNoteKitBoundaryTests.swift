@@ -377,4 +377,106 @@ struct ShortNoteKitBoundaryTests {
         #expect(!LeafspanShortNotesSyncPolicy.shouldReloadForSavedMarkdown(url: ordinaryLongNote, workspaceRoot: vault, knownShortNoteURLs: []))
         #expect(!LeafspanShortNotesSyncPolicy.shouldReloadForSavedMarkdown(url: escapedTarget, workspaceRoot: vault, knownShortNoteURLs: []))
     }
+
+    private struct SimulatedTrashError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    @Test("promoteToLongNoteReport surfaces trash failure and preserves both files")
+    func promoteToLongNoteReportSurfacesTrashFailure() throws {
+        let fm = FileManager.default
+        let vault = try makeTempDir("promote-trash-fail")
+        defer { try? fm.removeItem(at: vault) }
+
+        let shortURL = try LeafspanShortNoteStore.createShortNote(
+            body: "# Promote Guard\n\nBody survives trash failure.",
+            tags: ["guard"],
+            workspaceRoot: vault
+        )
+
+        let report = try LeafspanShortNoteStore.promoteToLongNoteReport(
+            at: shortURL,
+            workspaceRoot: vault,
+            trashOriginal: { _ in throw SimulatedTrashError(message: "disk busy") }
+        )
+
+        #expect(!report.didTrashOriginal)
+        #expect(report.trashErrorMessage == "disk busy")
+        #expect(fm.fileExists(atPath: shortURL.path))
+        #expect(fm.fileExists(atPath: report.url.path))
+        let promotedText = try String(contentsOf: report.url, encoding: .utf8)
+        #expect(promotedText.contains("Body survives trash failure."))
+    }
+
+    @Test("mergeToLongNoteReport reports partial original trash failures instead of swallowing errors")
+    func mergeToLongNoteReportReportsPartialTrashFailure() throws {
+        let fm = FileManager.default
+        let vault = try makeTempDir("merge-trash-fail")
+        defer { try? fm.removeItem(at: vault) }
+
+        let firstURL = try LeafspanShortNoteStore.createShortNote(
+            body: "First fleeting note",
+            workspaceRoot: vault
+        )
+        let secondURL = try LeafspanShortNoteStore.createShortNote(
+            body: "Second fleeting note",
+            workspaceRoot: vault
+        )
+
+        let report = try LeafspanShortNoteStore.mergeToLongNoteReport(
+            urls: [firstURL, secondURL],
+            title: "Merged Summary",
+            workspaceRoot: vault,
+            removeOriginals: true,
+            trashOriginal: { url in
+                if url.standardizedFileURL.resolvingSymlinksInPath() == secondURL.standardizedFileURL.resolvingSymlinksInPath() {
+                    throw SimulatedTrashError(message: "locked file")
+                }
+                try fm.removeItem(at: url)
+            }
+        )
+
+        #expect(report.mergedCount == 2)
+        #expect(report.trashedOriginalCount == 1)
+        #expect(report.failedTrashCount == 1)
+        #expect(report.firstTrashErrorMessage == "locked file")
+        #expect(fm.fileExists(atPath: report.url.path))
+        #expect(!fm.fileExists(atPath: firstURL.path))
+        #expect(fm.fileExists(atPath: secondURL.path))
+    }
+
+    @Test("migrateLegacyQuickCaptureIfNeeded archives Quick Capture.md instead of hard-deleting it")
+    func migrateLegacyQuickCaptureArchivesFileSafely() throws {
+        let fm = FileManager.default
+        let vault = try makeTempDir("migrate-archive")
+        defer { try? fm.removeItem(at: vault) }
+
+        let legacyURL = vault.appendingPathComponent("Quick Capture.md")
+        let legacyContent = """
+        # Quick Capture
+
+        ## 2026-12-20 10:00
+
+        First legacy capture #idea
+
+        ## 2026-12-20 11:30
+
+        Second legacy capture
+        """
+        try legacyContent.write(to: legacyURL, atomically: true, encoding: .utf8)
+
+        let count = try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: vault)
+        #expect(count == 2)
+        #expect(!fm.fileExists(atPath: legacyURL.path))
+
+        let archiveURL = vault.appendingPathComponent("Quick Capture (Migrated).md")
+        #expect(fm.fileExists(atPath: archiveURL.path))
+        let archivedText = try String(contentsOf: archiveURL, encoding: .utf8)
+        #expect(archivedText.contains("First legacy capture"))
+
+        let shortNotesDir = vault.appendingPathComponent("Short Notes", isDirectory: true)
+        let migratedFiles = try fm.contentsOfDirectory(atPath: shortNotesDir.path).filter { $0.hasSuffix(".md") }
+        #expect(migratedFiles.count == 2)
+    }
 }

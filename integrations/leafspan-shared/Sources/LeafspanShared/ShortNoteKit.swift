@@ -668,12 +668,60 @@ public enum LeafspanShortNoteStore {
         return nextPinned
     }
 
+    public struct PromoteResult: Equatable, Sendable {
+        public let url: URL
+        public let didTrashOriginal: Bool
+        public let trashErrorMessage: String?
+
+        public init(url: URL, didTrashOriginal: Bool, trashErrorMessage: String?) {
+            self.url = url
+            self.didTrashOriginal = didTrashOriginal
+            self.trashErrorMessage = trashErrorMessage
+        }
+    }
+
+    public struct MergeResult: Equatable, Sendable {
+        public let url: URL
+        public let mergedCount: Int
+        public let trashedOriginalCount: Int
+        public let failedTrashCount: Int
+        public let firstTrashErrorMessage: String?
+
+        public init(
+            url: URL,
+            mergedCount: Int,
+            trashedOriginalCount: Int,
+            failedTrashCount: Int,
+            firstTrashErrorMessage: String?
+        ) {
+            self.url = url
+            self.mergedCount = mergedCount
+            self.trashedOriginalCount = trashedOriginalCount
+            self.failedTrashCount = failedTrashCount
+            self.firstTrashErrorMessage = firstTrashErrorMessage
+        }
+    }
+
     public static func promoteToLongNote(
         at url: URL,
         workspaceRoot: URL,
         fallbackName: String = "Note",
         trashOriginal: ((URL) throws -> Void)? = nil
     ) throws -> URL {
+        try promoteToLongNoteReport(
+            at: url,
+            workspaceRoot: workspaceRoot,
+            fallbackName: fallbackName,
+            trashOriginal: trashOriginal
+        ).url
+    }
+
+    public static func promoteToLongNoteReport(
+        at url: URL,
+        workspaceRoot: URL,
+        fallbackName: String = "Note",
+        trashOriginal: ((URL) throws -> Void)? = nil
+    ) throws -> PromoteResult {
         let validatedURL = try LeafspanPathSecurity.validateContainedURL(
             url,
             in: workspaceRoot,
@@ -703,18 +751,29 @@ public enum LeafspanShortNoteStore {
             encoding: decoded.encoding
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: destination)
+        var didTrashOriginal = true
+        var trashErrorMessage: String?
         if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
-            if let trashOriginal {
-                try? trashOriginal(validatedURL)
-            } else {
-                _ = try? LeafspanDocumentTrashManager.moveToTrash(
-                    itemURL: validatedURL,
-                    kind: .markdown,
-                    workspaceRoot: workspaceRoot
-                )
+            do {
+                if let trashOriginal {
+                    try trashOriginal(validatedURL)
+                } else {
+                    _ = try LeafspanDocumentTrashManager.moveToTrash(
+                        itemURL: validatedURL,
+                        kind: .markdown,
+                        workspaceRoot: workspaceRoot
+                    )
+                }
+            } catch {
+                didTrashOriginal = false
+                trashErrorMessage = error.localizedDescription
             }
         }
-        return destination
+        return PromoteResult(
+            url: destination,
+            didTrashOriginal: didTrashOriginal,
+            trashErrorMessage: trashErrorMessage
+        )
     }
 
     public static func mergeToLongNote(
@@ -724,6 +783,22 @@ public enum LeafspanShortNoteStore {
         removeOriginals: Bool = false,
         trashOriginal: ((URL) throws -> Void)? = nil
     ) throws -> URL {
+        try mergeToLongNoteReport(
+            urls: urls,
+            title: title,
+            workspaceRoot: workspaceRoot,
+            removeOriginals: removeOriginals,
+            trashOriginal: trashOriginal
+        ).url
+    }
+
+    public static func mergeToLongNoteReport(
+        urls: [URL],
+        title: String,
+        workspaceRoot: URL,
+        removeOriginals: Bool = false,
+        trashOriginal: ((URL) throws -> Void)? = nil
+    ) throws -> MergeResult {
         var parsedNotes: [LeafspanShortNote] = []
         var mergedSourceURLs: [URL] = []
         for url in urls {
@@ -767,21 +842,38 @@ public enum LeafspanShortNoteStore {
             pathExtension: "md"
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(mergedMarkdown.utf8), to: destination)
+        var trashedOriginalCount = 0
+        var failedTrashCount = 0
+        var firstTrashErrorMessage: String?
         if removeOriginals {
             let canonicalDest = destination.standardizedFileURL.resolvingSymlinksInPath()
             for url in mergedSourceURLs where url != canonicalDest {
-                if let trashOriginal {
-                    try? trashOriginal(url)
-                } else {
-                    _ = try? LeafspanDocumentTrashManager.moveToTrash(
-                        itemURL: url,
-                        kind: .markdown,
-                        workspaceRoot: workspaceRoot
-                    )
+                do {
+                    if let trashOriginal {
+                        try trashOriginal(url)
+                    } else {
+                        _ = try LeafspanDocumentTrashManager.moveToTrash(
+                            itemURL: url,
+                            kind: .markdown,
+                            workspaceRoot: workspaceRoot
+                        )
+                    }
+                    trashedOriginalCount += 1
+                } catch {
+                    failedTrashCount += 1
+                    if firstTrashErrorMessage == nil {
+                        firstTrashErrorMessage = error.localizedDescription
+                    }
                 }
             }
         }
-        return destination
+        return MergeResult(
+            url: destination,
+            mergedCount: parsedNotes.count,
+            trashedOriginalCount: trashedOriginalCount,
+            failedTrashCount: failedTrashCount,
+            firstTrashErrorMessage: firstTrashErrorMessage
+        )
     }
 
     /// Normalize a relative path for protected-note matching:
@@ -878,7 +970,12 @@ public enum LeafspanShortNoteStore {
             try LeafspanCoordinatedFileIO.coordinatedWrite(Data(md.utf8), to: dest)
         }
 
-        try? LeafspanCoordinatedFileIO.coordinatedRemove(at: validatedLegacyURL)
+        let archiveURL = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: workspaceRoot,
+            baseName: "Quick Capture (Migrated)",
+            pathExtension: "md"
+        )
+        try LeafspanCoordinatedFileIO.coordinatedMove(from: validatedLegacyURL, to: archiveURL)
         return drafts.count
     }
 

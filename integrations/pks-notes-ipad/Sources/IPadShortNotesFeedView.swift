@@ -826,10 +826,26 @@ struct IPadShortNotesFeedView: View {
         }
     }
 
-    private func documentForNote(_ note: LeafspanShortNote) -> LeafspanDocument? {
-        guard let root = workspace.root else { return nil }
+    static func resolveDocument(
+        for note: LeafspanShortNote,
+        workspaceRoot: URL?,
+        lookup: (URL) -> LeafspanDocument?,
+        candidates: [LeafspanDocument]
+    ) -> LeafspanDocument? {
+        guard let root = workspaceRoot else { return nil }
         let targetURL = root.appendingPathComponent(note.relativePath)
-        return workspace.document(at: targetURL)
-            ?? workspace.shortNoteDocuments.first { $0.url.lastPathComponent == targetURL.lastPathComponent }
+        if let exact = lookup(targetURL) {
+            return exact
+        }
+        return candidates.first { LeafspanWorkspacePathUtilities.isSamePath($0.url, targetURL) }
+    }
+
+    private func documentForNote(_ note: LeafspanShortNote) -> LeafspanDocument? {
+        Self.resolveDocument(
+            for: note,
+            workspaceRoot: workspace.root,
+            lookup: workspace.document(at:),
+            candidates: workspace.shortNoteDocuments
+        )
     }
 }
