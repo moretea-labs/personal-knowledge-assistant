@@ -1329,6 +1329,7 @@ extension Theme {
             }
             .paragraph { configuration in
                 MarkdownStyledLinkBlockView(configuration.content, fallback: configuration.label, theme: theme, bodySize: bodySize)
+                    .tracking(theme.bodyLetterSpacing * bodySize)
                     .fixedSize(horizontal: false, vertical: true)
                     .relativeLineSpacing(.em(lineHeight))
                     .markdownMargin(top: .zero, bottom: .em(type.paragraphSpacing))

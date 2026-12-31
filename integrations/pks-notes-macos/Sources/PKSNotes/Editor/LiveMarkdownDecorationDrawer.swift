@@ -114,14 +114,21 @@ enum LiveMarkdownDecorationDrawer {
             guard let fillColor = value as? NSColor, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { return }
-            fillColor.setFill()
+            let borderColor = textStorage.attribute(.leafspanInlineCodeBorder, at: attrRange.location, effectiveRange: nil) as? NSColor
             for pillRect in inlineCodePillRects(
                 forGlyphRange: glyphRange,
                 layoutManager: layoutManager,
                 textContainer: textContainer,
                 origin: origin
             ) where pillRect.intersects(rect) {
-                NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
+                let path = NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4)
+                fillColor.setFill()
+                path.fill()
+                if let borderColor {
+                    borderColor.setStroke()
+                    path.lineWidth = 1
+                    path.stroke()
+                }
             }
         }
     }

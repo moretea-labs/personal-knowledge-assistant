@@ -141,11 +141,12 @@ struct ProSettingsView: View {
                     benefitsSection
                     comparisonSection
                 }
-                .padding(20)
+                .padding(.horizontal, isEmbeddedInSettings ? 24 : 20)
+                .padding(.vertical, 20)
             }
             Divider()
             purchaseFooter
-                .padding(.horizontal, 20)
+                .padding(.horizontal, isEmbeddedInSettings ? 24 : 20)
                 .padding(.vertical, 14)
                 .background(Color(nsColor: .windowBackgroundColor))
         }

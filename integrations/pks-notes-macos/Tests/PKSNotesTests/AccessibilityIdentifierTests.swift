@@ -237,7 +237,7 @@ final class AccessibilityIdentifierTests: XCTestCase {
             ("Sources/PKSNotes/LeafnoteCanvasView.swift", "Image(systemName: \"rectangle.3.group\")"),
             ("Sources/PKSNotes/PKSNotesApp.swift", "Image(systemName: \"xmark\")"),
             ("Sources/PKSNotes/Sidebar/SidebarShortNotesView.swift", "Image(systemName: \"mic.fill\")"),
-            ("Sources/PKSNotes/NotesAppearanceSettings.swift", "Image(systemName: \"ellipsis\")"),
+            ("Sources/PKSNotes/Settings/ThemeSwatchCard.swift", "Image(systemName: \"ellipsis\")"),
         ]
         for contract in contracts {
             let source = try String(
@@ -262,10 +262,12 @@ final class AccessibilityIdentifierTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let macSource = try String(
-            contentsOf: packageRoot.appendingPathComponent("Sources/PKSNotes/NotesAppearanceSettings.swift"),
-            encoding: .utf8
-        )
+        let macSource = try [
+            "Sources/PKSNotes/NotesAppearanceSettings.swift",
+            "Sources/PKSNotes/Settings/ThemeSwatchCard.swift",
+        ].map {
+            try String(contentsOf: packageRoot.appendingPathComponent($0), encoding: .utf8)
+        }.joined(separator: "\n")
         for required in [
             "idPrefix: \"pks-appearance-choice-\"",
             "idPrefix: \"pks-language-choice-\"",

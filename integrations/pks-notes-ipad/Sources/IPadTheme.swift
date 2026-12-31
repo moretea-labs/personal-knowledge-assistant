@@ -339,6 +339,23 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
         }
     }
 
+    var linkColor: Color {
+        switch self {
+        case .leafspan: Self.pair("#9E542B", "#E8B18C")
+        case .lapis: Self.pair("#2B5C99", "#8AB8F0")
+        case .newsprint: Self.pair("#5C4634", "#D8B998")
+        case .matcha: Self.pair("#2F6444", "#8CCEA4")
+        case .warm: Self.pair("#8C5523", "#E2AA66")
+        case .nord: Self.pair("#4C6B94", "#88C0D0")
+        case .catppuccin: Self.pair("#6E48B8", "#B4BEFE")
+        case .tokyoNight: Self.pair("#3B5FC8", "#7AA2F7")
+        case .obsidian: Self.pair("#6D4AFF", "#B4A0FF")
+        case .solarized: Self.pair("#268BD2", "#58A6FF")
+        case .system: Color(uiColor: .link)
+        default: accent
+        }
+    }
+
     var blockquoteBackground: Color {
         switch self {
         case .lapis: accent.opacity(0.065)
@@ -612,6 +629,9 @@ final class IPadAppearanceStore: ObservableObject {
     }
 
     func bodyFont(weight: Font.Weight = .regular) -> Font {
+        if fontStyle == .sans, let customName = theme.bodyFontName {
+            return .custom(customName, size: readingScale.bodyPointSize).weight(weight)
+        }
         let design = fontStyle == .sans ? theme.bodyDesign : fontStyle.fontDesign
         return .system(size: readingScale.bodyPointSize, weight: weight, design: design)
     }
@@ -640,8 +660,12 @@ final class IPadAppearanceStore: ObservableObject {
             scale = theme.heading6Scale
             weight = .medium
         }
+        let size = (base * scale).rounded()
+        if fontStyle == .sans, let customName = theme.headingFontName {
+            return .custom(customName, size: size).weight(weight)
+        }
         let design = fontStyle == .sans ? theme.headingDesign : fontStyle.fontDesign
-        return .system(size: (base * scale).rounded(), weight: weight, design: design)
+        return .system(size: size, weight: weight, design: design)
     }
 }
 

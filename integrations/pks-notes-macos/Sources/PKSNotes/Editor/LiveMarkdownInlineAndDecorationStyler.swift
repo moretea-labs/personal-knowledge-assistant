@@ -4,6 +4,7 @@ import LeafspanShared
 extension NSAttributedString.Key {
     static let leafspanCodeBlockBackground = NSAttributedString.Key("leafspan.liveMarkdown.codeBlockBackground")
     static let leafspanInlineCodeBackground = NSAttributedString.Key("leafspan.liveMarkdown.inlineCodeBackground")
+    static let leafspanInlineCodeBorder = NSAttributedString.Key("leafspan.liveMarkdown.inlineCodeBorder")
     static let leafspanBulletMarker = NSAttributedString.Key("leafspan.liveMarkdown.bulletMarker")
     static let leafspanTaskCheckbox = NSAttributedString.Key("leafspan.liveMarkdown.taskCheckbox")
     static let leafspanBlockquoteBar = NSAttributedString.Key("leafspan.liveMarkdown.blockquoteBar")
@@ -69,6 +70,7 @@ struct LeafspanLiveMarkdownTheme {
     let headingFontName: String?
     let codeFontName: String?
     let headingLetterSpacing: CGFloat
+    let bodyLetterSpacing: CGFloat
     let inkColor: NSColor
     let mutedInkColor: NSColor
     let syntaxRevealColor: NSColor
@@ -77,6 +79,7 @@ struct LeafspanLiveMarkdownTheme {
     let codeBackgroundColor: NSColor
     let codeTextColor: NSColor
     let inlineCodeColor: NSColor?
+    let inlineCodeBorderColor: NSColor?
     let horizontalRuleColor: NSColor?
     let highlightBackgroundColor: NSColor
 
@@ -104,6 +107,7 @@ struct LeafspanLiveMarkdownTheme {
     let blockquoteCornerRadius: CGFloat
     let blockquoteItalic: Bool
     let listMarkerColor: NSColor?
+    let linkUnderlinePolicy: NotesLinkUnderlinePolicy
     let calmInternalLinks: Bool
 
     init(
@@ -124,7 +128,9 @@ struct LeafspanLiveMarkdownTheme {
         headingFontName: String? = nil,
         codeFontName: String? = nil,
         headingLetterSpacing: CGFloat = 0,
+        bodyLetterSpacing: CGFloat = 0,
         inlineCodeColor: NSColor? = nil,
+        inlineCodeBorderColor: NSColor? = nil,
         horizontalRuleColor: NSColor? = nil,
         headingUseSerifFont: Bool? = nil,
         heading1Scale: CGFloat = 1.65,
@@ -150,6 +156,7 @@ struct LeafspanLiveMarkdownTheme {
         blockquoteCornerRadius: CGFloat = 7,
         blockquoteItalic: Bool = false,
         listMarkerColor: NSColor? = nil,
+        linkUnderlinePolicy: NotesLinkUnderlinePolicy? = nil,
         calmInternalLinks: Bool = false
     ) {
         let resolvedBodyDesign = bodyDesign ?? (useSerifFont ? .serif : .default)
@@ -163,6 +170,7 @@ struct LeafspanLiveMarkdownTheme {
         self.headingFontName = headingFontName
         self.codeFontName = codeFontName
         self.headingLetterSpacing = headingLetterSpacing
+        self.bodyLetterSpacing = bodyLetterSpacing
         self.inkColor = inkColor
         self.mutedInkColor = mutedInkColor
         self.syntaxRevealColor = syntaxRevealColor
@@ -171,6 +179,7 @@ struct LeafspanLiveMarkdownTheme {
         self.codeBackgroundColor = codeBackgroundColor
         self.codeTextColor = codeTextColor
         self.inlineCodeColor = inlineCodeColor
+        self.inlineCodeBorderColor = inlineCodeBorderColor
         self.horizontalRuleColor = horizontalRuleColor
         self.highlightBackgroundColor = highlightBackgroundColor
         self.headingUseSerifFont = resolvedHeadingUseSerif || self.headingDesign == .serif
@@ -197,7 +206,9 @@ struct LeafspanLiveMarkdownTheme {
         self.blockquoteCornerRadius = blockquoteCornerRadius
         self.blockquoteItalic = blockquoteItalic
         self.listMarkerColor = listMarkerColor
-        self.calmInternalLinks = calmInternalLinks
+        let resolvedPolicy = linkUnderlinePolicy ?? (calmInternalLinks ? .subtle : .always)
+        self.linkUnderlinePolicy = resolvedPolicy
+        self.calmInternalLinks = !resolvedPolicy.showsInternalUnderline
     }
 }
 
@@ -328,7 +339,15 @@ enum MacLiveMarkdownInlineStyler {
             storage.addAttribute(.backgroundColor, value: theme.highlightBackgroundColor, range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineCode(let content, let lead, let trail):
-            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.inlineCodeColor ?? theme.codeTextColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor], range: content)
+            var codeAttrs: [NSAttributedString.Key: Any] = [
+                .font: spanMonoFont,
+                .foregroundColor: theme.inlineCodeColor ?? theme.codeTextColor,
+                .leafspanInlineCodeBackground: theme.codeBackgroundColor
+            ]
+            if let borderColor = theme.inlineCodeBorderColor {
+                codeAttrs[.leafspanInlineCodeBorder] = borderColor
+            }
+            storage.addAttributes(codeAttrs, range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
             let mathFont = LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: true, bold: preserveBold, italic: true)

@@ -7,6 +7,7 @@ extension NSAttributedString.Key {
     static let leafspanIPadHorizontalRule = NSAttributedString.Key("leafspan.ipad.liveMarkdown.horizontalRule")
     static let leafspanIPadCodeBlockBackground = NSAttributedString.Key("leafspan.ipad.liveMarkdown.codeBlockBackground")
     static let leafspanIPadInlineCodeBackground = NSAttributedString.Key("leafspan.ipad.liveMarkdown.inlineCodeBackground")
+    static let leafspanIPadInlineCodeBorder = NSAttributedString.Key("leafspan.ipad.liveMarkdown.inlineCodeBorder")
     static let leafspanIPadHeadingDecoration = NSAttributedString.Key("leafspan.ipad.liveMarkdown.headingDecoration")
 }
 
@@ -139,7 +140,7 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
                   let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
                 return
             }
-            ctx.setFillColor(color.cgColor)
+            let borderColor = storage.attribute(.leafspanIPadInlineCodeBorder, at: attrRange.location, effectiveRange: nil) as? UIColor
             self.enumerateEnclosingRects(
                 forGlyphRange: glyphRange,
                 withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
@@ -147,8 +148,15 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
             ) { rect, _ in
                 let pillRect = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -2, dy: -1)
                 let path = UIBezierPath(roundedRect: pillRect, cornerRadius: 4)
+                ctx.setFillColor(color.cgColor)
                 ctx.addPath(path.cgPath)
                 ctx.fillPath()
+                if let borderColor {
+                    ctx.setStrokeColor(borderColor.cgColor)
+                    ctx.setLineWidth(1)
+                    ctx.addPath(path.cgPath)
+                    ctx.strokePath()
+                }
             }
         }
     }

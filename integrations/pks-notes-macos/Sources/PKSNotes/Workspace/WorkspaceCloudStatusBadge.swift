@@ -187,10 +187,9 @@ struct WorkspaceCloudStatusBadgeView: View {
                 Button {
                     showingPopover.toggle()
                 } label: {
-                    Image(systemName: badge.symbol)
-                        .font(.system(size: 12, weight: .medium))
+                    LeafspanIcon(systemName: badge.symbol, size: 14.5, strokeWidth: 1.4)
                         .foregroundStyle(badge.color)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

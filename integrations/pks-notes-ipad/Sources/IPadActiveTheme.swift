@@ -72,6 +72,12 @@ struct IPadActiveTheme: Equatable {
     let horizontalRuleColor: Color
     let listMarkerColor: Color
     let inlineCodeColor: Color
+    let inlineCodeBorder: Color?
+    let headingFontName: String?
+    let bodyFontName: String?
+    let codeFontName: String?
+    let headingLetterSpacing: CGFloat
+    let bodyLetterSpacing: CGFloat
     let linkUnderlinePolicy: IPadLinkUnderlinePolicy
 
     static func from(preset: IPadThemePreset) -> IPadActiveTheme {
@@ -91,7 +97,7 @@ struct IPadActiveTheme: Equatable {
             hairline: preset.hairline,
             selectionFill: preset.selectionFill,
             quoteBar: preset.quoteBar,
-            linkColor: Color(uiColor: .link),
+            linkColor: preset.linkColor,
             mindMapBranchPalette: preset.mindMapBranchPalette,
             headingColor: preset.headingColor,
             headingRuleColor: preset.hairline,
@@ -119,6 +125,12 @@ struct IPadActiveTheme: Equatable {
             horizontalRuleColor: preset.hairline,
             listMarkerColor: preset.accent.opacity(0.85),
             inlineCodeColor: preset.inlineCodeColor,
+            inlineCodeBorder: nil,
+            headingFontName: nil,
+            bodyFontName: nil,
+            codeFontName: nil,
+            headingLetterSpacing: preset == .newsprint ? -0.01 : (preset == .lapis ? -0.005 : 0),
+            bodyLetterSpacing: 0,
             linkUnderlinePolicy: .subtle
         )
     }
@@ -179,6 +191,12 @@ struct IPadActiveTheme: Equatable {
             horizontalRuleColor: pairColor(blocks.horizontalRuleColor) ?? hairline,
             listMarkerColor: pairColor(blocks.listMarkerColor) ?? accent.opacity(0.85),
             inlineCodeColor: pairColor(blocks.inlineCodeColor) ?? ink,
+            inlineCodeBorder: pairColor(blocks.inlineCodeBorder),
+            headingFontName: resolvedCustomFontName(typo.headingFontName),
+            bodyFontName: resolvedCustomFontName(typo.bodyFontName),
+            codeFontName: resolvedCustomFontName(typo.codeFontName),
+            headingLetterSpacing: CGFloat(typo.headingLetterSpacing ?? 0),
+            bodyLetterSpacing: CGFloat(typo.bodyLetterSpacing ?? 0),
             linkUnderlinePolicy: underlinePolicy(blocks.linkUnderlinePolicy)
         )
     }
@@ -189,6 +207,13 @@ struct IPadActiveTheme: Equatable {
 
     private static func pairColor(_ pair: LeafspanCommunityTheme.ColorPair?) -> Color? {
         pair.map { IPadThemePreset.pair($0.light, $0.dark) }
+    }
+
+    static func resolvedCustomFontName(_ candidate: String?) -> String? {
+        guard let candidate else { return nil }
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, UIFont(name: trimmed, size: 15) != nil else { return nil }
+        return trimmed
     }
 
     private static func fontDesign(_ raw: String) -> Font.Design {

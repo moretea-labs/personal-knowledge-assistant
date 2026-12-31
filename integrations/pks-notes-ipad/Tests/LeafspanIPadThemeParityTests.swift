@@ -241,6 +241,79 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(appearance.pickerCommunityThemes.map(\.id), [customTheme.id])
     }
 
+    func testBuiltInPresetsUseThemeLinkColorAndCommunityConsumesAllV3Tokens() throws {
+        // Built-in presets must not all collapse to system blue .link
+        let lapis = IPadActiveTheme.from(preset: .lapis)
+        assertResolvedColorPair(lapis.linkColor, lightHex: "#2B5C99", darkHex: "#8AB8F0")
+        XCTAssertEqual(lapis.headingLetterSpacing, -0.005, accuracy: 0.0001)
+
+        let newsprint = IPadActiveTheme.from(preset: .newsprint)
+        assertResolvedColorPair(newsprint.linkColor, lightHex: "#5C4634", darkHex: "#D8B998")
+        XCTAssertEqual(newsprint.headingLetterSpacing, -0.01, accuracy: 0.0001)
+
+        let starter = LeafspanCommunityTheme.starterTemplate()
+        let raw = try JSONEncoder().encode(starter)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        json["id"] = "v3-full-tokens"
+        json["name"] = "V3 Full Tokens"
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["headingFontName"] = "Georgia"
+        typo["bodyFontName"] = "Helvetica"
+        typo["codeFontName"] = "Menlo"
+        typo["headingLetterSpacing"] = 0.04
+        typo["bodyLetterSpacing"] = 0.02
+        json["typography"] = typo
+
+        var blocks = try XCTUnwrap(json["blocks"] as? [String: Any])
+        blocks["inlineCodeBorder"] = ["light": "#C9D4E2", "dark": "#3A495C"]
+        blocks["linkUnderlinePolicy"] = "always"
+        json["blocks"] = blocks
+
+        let v3Data = try JSONSerialization.data(withJSONObject: json)
+        let v3Theme = try JSONDecoder().decode(LeafspanCommunityTheme.self, from: v3Data)
+        let active = IPadActiveTheme.from(community: v3Theme)
+        XCTAssertEqual(active.headingFontName, "Georgia")
+        XCTAssertEqual(active.bodyFontName, "Helvetica")
+        XCTAssertEqual(active.codeFontName, "Menlo")
+        XCTAssertEqual(active.headingLetterSpacing, 0.04, accuracy: 0.0001)
+        XCTAssertEqual(active.bodyLetterSpacing, 0.02, accuracy: 0.0001)
+        XCTAssertEqual(active.linkUnderlinePolicy, .always)
+        let border = try XCTUnwrap(active.inlineCodeBorder)
+        assertResolvedColorPair(border, lightHex: "#C9D4E2", darkHex: "#3A495C")
+
+        let liveTheme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: active,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(liveTheme.headingFontName, "Georgia")
+        XCTAssertEqual(liveTheme.bodyFontName, "Helvetica")
+        XCTAssertEqual(liveTheme.codeFontName, "Menlo")
+        XCTAssertEqual(liveTheme.headingLetterSpacing, 0.04, accuracy: 0.0001)
+        XCTAssertEqual(liveTheme.bodyLetterSpacing, 0.02, accuracy: 0.0001)
+        XCTAssertNotNil(liveTheme.inlineCodeBorderColor)
+
+        let storage = NSTextStorage(string: "# Heading\nBody with `code`")
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: storage.length, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+        let headingKern = storage.attribute(.kern, at: 2, effectiveRange: nil) as? CGFloat
+        XCTAssertNotNil(headingKern)
+        XCTAssertGreaterThan(headingKern ?? 0, 0.5)
+
+        let bodyIndex = (storage.string as NSString).range(of: "Body").location
+        let bodyKern = storage.attribute(.kern, at: bodyIndex, effectiveRange: nil) as? CGFloat
+        XCTAssertNotNil(bodyKern)
+        XCTAssertEqual(bodyKern ?? 0, 0.02 * 16, accuracy: 0.01)
+
+        let codeIndex = (storage.string as NSString).range(of: "code").location
+        XCTAssertNotNil(storage.attribute(.leafspanIPadInlineCodeBorder, at: codeIndex, effectiveRange: nil))
+    }
+
     private func assertResolvedColorPair(
         _ color: Color,
         lightHex: String,

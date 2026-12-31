@@ -27,11 +27,15 @@ enum MacLiveMarkdownStyler {
         textStorage.beginEditing()
         defer { textStorage.endEditing() }
 
-        textStorage.setAttributes([
+        var baseAttrs: [NSAttributedString.Key: Any] = [
             .font: baseFont,
             .foregroundColor: theme.inkColor,
             .paragraphStyle: baseParagraph
-        ], range: totalRange)
+        ]
+        if theme.bodyLetterSpacing != 0 {
+            baseAttrs[.kern] = theme.bodyLetterSpacing * baseFont.pointSize
+        }
+        textStorage.setAttributes(baseAttrs, range: totalRange)
 
         applyFrontmatter(doc.frontmatter, to: textStorage, selection: selection, isFocused: isFocused, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
 

@@ -39,14 +39,27 @@ struct GlobalSearchSettingsView: View {
     }
 
     var body: some View {
-        Form {
-            globalShortcutSection
-            searchScopeSection
-            excludedFoldersSection
-            maintenanceDisclosureSection
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(language.text("Search"))
+                    .font(.system(size: 18, weight: .semibold))
+                Text(GlobalSearchSettingsCopy.globalSearchSubtitle(language))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 6)
+
+            Form {
+                globalShortcutSection
+                searchScopeSection
+                excludedFoldersSection
+                maintenanceDisclosureSection
+            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
-        .padding(.top, 8)
         .onAppear {
             controller.configure()
             excludedPatterns = GlobalSearchPreferences.loadExcludedPatterns()

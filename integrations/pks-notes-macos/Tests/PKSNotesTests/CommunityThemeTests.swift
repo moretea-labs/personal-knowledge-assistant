@@ -235,4 +235,66 @@ final class CommunityThemeTests: XCTestCase {
         let invalidData = try JSONSerialization.data(withJSONObject: json)
         XCTAssertThrowsError(try CommunityThemeStore.decode(invalidData))
     }
+
+    func testV3BodyLetterSpacingInlineCodeBorderAndLinkUnderlinePolicyFlowToLiveAndPreview() throws {
+        let raw = try Data(contentsOf: sampleURL)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["bodyLetterSpacing"] = 0.03
+        json["typography"] = typo
+
+        var blocks = try XCTUnwrap(json["blocks"] as? [String: Any])
+        blocks["inlineCodeBorder"] = ["light": "#C0CBD8", "dark": "#3E4B5B"]
+        blocks["linkUnderlinePolicy"] = "always"
+        json["blocks"] = blocks
+
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let decoded = try CommunityThemeStore.decode(data)
+        let theme = NotesTheme.community(decoded)
+
+        XCTAssertEqual(theme.bodyLetterSpacing, 0.03, accuracy: 0.0001)
+        XCTAssertNotNil(theme.inlineCodeBorder)
+        XCTAssertEqual(theme.linkUnderlinePolicy, .always)
+
+        let liveTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(theme, fontSize: 16, lineSpacing: 6)
+        XCTAssertEqual(liveTheme.bodyLetterSpacing, 0.03, accuracy: 0.0001)
+        XCTAssertNotNil(liveTheme.inlineCodeBorderColor)
+        XCTAssertEqual(liveTheme.linkUnderlinePolicy, .always)
+        XCTAssertFalse(liveTheme.calmInternalLinks)
+
+        let storage = NSTextStorage(string: "Body text with `code` and [Doc](other.md) and [Web](https://example.com)")
+        MacLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: storage.length, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+        let bodyKern = storage.attribute(.kern, at: 0, effectiveRange: nil) as? CGFloat
+        XCTAssertEqual(bodyKern ?? 0, 0.03 * 16, accuracy: 0.01)
+
+        let codeIdx = (storage.string as NSString).range(of: "code").location
+        XCTAssertNotNil(storage.attribute(.leafspanInlineCodeBorder, at: codeIdx, effectiveRange: nil))
+
+        let internalAttrs = LiveMarkdownLinkStyleHelper.attributes(forURLString: "other.md", theme: liveTheme)
+        XCTAssertEqual(internalAttrs[.underlineStyle] as? Int, NSUnderlineStyle.single.rawValue)
+
+        let previewAttr = try XCTUnwrap(
+            MarkdownPreviewLinkRenderer.attributedString(
+                fromMarkdown: "See [Doc](other.md) and [Web](https://example.com)",
+                theme: theme,
+                bodySize: 16
+            )
+        )
+        let linkRuns = previewAttr.runs.filter { $0.link != nil }
+        XCTAssertEqual(linkRuns.count, 2)
+        XCTAssertTrue(linkRuns.allSatisfy { $0.underlineStyle != nil })
+
+        // Verify .none suppresses external & internal underlines
+        blocks["linkUnderlinePolicy"] = "none"
+        json["blocks"] = blocks
+        let noneTheme = NotesTheme.community(try CommunityThemeStore.decode(try JSONSerialization.data(withJSONObject: json)))
+        let noneLive = LiveMarkdownCoordinatorSupport.makeLiveTheme(noneTheme, fontSize: 16, lineSpacing: 6)
+        let noneExternalAttrs = LiveMarkdownLinkStyleHelper.attributes(forURLString: "https://example.com", theme: noneLive)
+        XCTAssertNil(noneExternalAttrs[.underlineStyle])
+    }
 }

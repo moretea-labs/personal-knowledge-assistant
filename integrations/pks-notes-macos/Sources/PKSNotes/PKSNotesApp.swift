@@ -1406,68 +1406,69 @@ struct NotesWindow: View {
                         )
                         .help(language.text("Not saved as a file yet. Press ⌘S to save."))
                 } else if hasActiveDocumentTitle {
-                    VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        if !showingMindMap, let path = documentPathPresentation {
+                            let parentFolder = activeDocumentFileURL?.deletingLastPathComponent().lastPathComponent
+                            let hasVisibleParent = parentFolder.map { !$0.isEmpty && $0 != "/" } ?? false
+                            if hasVisibleParent, let folderName = parentFolder {
+                                Text(folderName)
+                                    .font(.system(size: 12.5, weight: .regular))
+                                    .foregroundStyle(.secondary.opacity(0.66))
+                                    .lineLimit(1)
+                                    .truncationMode(.head)
+                                    .layoutPriority(-1)
+                                    .help(path.fullPath)
+                                    .accessibilityLabel(path.breadcrumb)
+                                    .accessibilityIdentifier("pks-document-path-toolbar")
+
+                                Text("/")
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundStyle(.secondary.opacity(0.4))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+
                         Text(toolbarDocumentFileName)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.72)
+                            .minimumScaleFactor(0.75)
                             .truncationMode(.middle)
                             .accessibilityLabel(toolbarDocumentFileName)
                             .accessibilityIdentifier("pks-document-title-control")
 
-                        if !showingMindMap, let path = documentPathPresentation {
-                            LeafspanHoverContainer { isPathHovered in
-                                HStack(spacing: 4) {
-                                    Text(path.compactBreadcrumb(maxDisplayUnits: isCompactToolbarTitle ? 48 : 30))
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(.secondary.opacity(0.95))
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                        .layoutPriority(-1)
-                                        .help(path.fullPath)
-                                        .accessibilityLabel(path.breadcrumb)
-                                        .accessibilityIdentifier("pks-document-path-toolbar")
-
-                                    Button {
-                                        copyCurrentAbsolutePath()
-                                        copiedDocumentPath = true
-                                        Task { @MainActor in
-                                            try? await Task.sleep(for: .milliseconds(1200))
-                                            copiedDocumentPath = false
-                                        }
-                                    } label: {
-                                        Image(systemName: copiedDocumentPath ? "checkmark" : "doc.on.doc")
-                                            .font(.system(size: 10.5, weight: .medium))
-                                            .frame(width: 18, height: 18)
-                                            .background(
-                                                isPathHovered
-                                                    ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
-                                                    : .clear,
-                                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            )
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .frame(width: 20, height: 20)
-                                    .foregroundStyle(copiedDocumentPath || isPathHovered ? .primary : .secondary)
-                                    .opacity(isPathHovered && !editingDocumentTitle
-                                             && activeDocumentFileURL != nil ? 1 : 0)
-                                    .allowsHitTesting(isPathHovered && !editingDocumentTitle
-                                                      && activeDocumentFileURL != nil)
-                                    .help(language.text("Copy Absolute Path"))
-                                    .accessibilityRepresentation {
-                                        Button(language.text("Copy Absolute Path")) {
-                                            copyCurrentAbsolutePath()
-                                        }
-                                        .accessibilityIdentifier("pks-document-path-copy")
-                                    }
+                        if !showingMindMap, activeDocumentFileURL != nil {
+                            Button {
+                                copyCurrentAbsolutePath()
+                                copiedDocumentPath = true
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(1200))
+                                    copiedDocumentPath = false
                                 }
-                                .layoutPriority(-1)
+                            } label: {
+                                LeafspanIcon(copiedDocumentPath ? .check : .copy, size: 12, strokeWidth: 1.5)
+                                    .frame(width: 20, height: 20)
+                                    .background(
+                                        isTitleHovered
+                                            ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
+                                            : .clear,
+                                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    )
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .frame(width: 20, height: 20)
+                            .foregroundStyle(copiedDocumentPath || isTitleHovered ? .primary : .secondary)
+                            .opacity(isTitleHovered && !editingDocumentTitle ? 1 : 0)
+                            .allowsHitTesting(isTitleHovered && !editingDocumentTitle)
+                            .help(language.text("Copy Absolute Path"))
+                            .accessibilityRepresentation {
+                                Button(language.text("Copy Absolute Path")) {
+                                    copyCurrentAbsolutePath()
+                                }
+                                .accessibilityIdentifier("pks-document-path-copy")
                             }
                         }
                     }
-                    // Keep toolbar title height invariant across Markdown and Mind Map modes
-                    // while letting the single-line Mind Map title stay vertically centered.
                     .frame(minHeight: 34, alignment: .leading)
                     .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
                     .contextMenu {
@@ -4389,9 +4390,11 @@ struct NotesWindow: View {
                             .frame(width: NotesGeometry.treeIconWidth,
                                    height: NotesGeometry.treeRowHeight)
                     } else {
-                        Image(systemName: row.item.iconName)
-                            .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-                            .symbolRenderingMode(.monochrome)
+                        LeafspanIcon(
+                            systemName: row.item.iconName,
+                            size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
+                            strokeWidth: 1.4
+                        )
                             .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                             .frame(width: NotesGeometry.treeIconWidth,
                                    height: NotesGeometry.treeRowHeight)
@@ -4898,7 +4901,7 @@ struct NotesWindow: View {
                         LeafspanHoverIconButton(symbol: "point.3.connected.trianglepath.dotted", isActive: showingMindMap) {
                             mindMapToggleBinding.wrappedValue = isLivePreviewEngine ? !showingMindMap : true
                         }
-                        .frame(width: 30, height: 30)
+                        .frame(width: 28, height: 28)
                         .help(language.text("Mind Map"))
                         .accessibilityLabel(language.text("Mind Map"))
                         .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
@@ -5005,7 +5008,7 @@ struct NotesWindow: View {
                                 .modifier(LeafspanChromeIconLabel(
                                     hovered: isHovered,
                                     active: isAnySplitActive,
-                                    target: 30,
+                                    target: 28,
                                     cornerRadius: LeafspanRawTokens.Radius.control
                                 ))
                         }
@@ -5013,7 +5016,7 @@ struct NotesWindow: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .frame(width: 30, height: 30)
+                    .frame(width: 28, height: 28)
                     .help(WorkspaceChromeCopy.splitViewToolbarTooltip(language))
                     .accessibilityLabel(language.text("Split View"))
                     .accessibilityIdentifier("pks-unified-split-menu")
@@ -5132,13 +5135,16 @@ struct NotesWindow: View {
                 && model.externalBody == nil {
                 ToolbarItem(id: "outline-toggle", placement: .primaryAction) {
                     let primaryInspectorAvailable = hasPrimaryInspectorContent
-                    LeafspanHoverIconButton(
-                        symbol: showingMindMap ? "info.circle" : "list.bullet.indent",
-                        isActive: showingOutline
-                    ) {
-                        toggleOutline()
+                    HStack(spacing: 4) {
+                        LeafspanToolbarGroupDivider()
+                        LeafspanHoverIconButton(
+                            symbol: showingMindMap ? "info.circle" : "list.bullet.indent",
+                            isActive: showingOutline
+                        ) {
+                            toggleOutline()
+                        }
+                        .frame(width: 28, height: 28)
                     }
-                    .frame(width: 30, height: 30)
                     .disabled(!primaryInspectorAvailable)
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .help(language.text(showingMindMap ? "Node Details" : "Document Outline"))
@@ -5162,7 +5168,7 @@ struct NotesWindow: View {
                     ) {
                         toggleRelationships()
                     }
-                    .frame(width: 30, height: 30)
+                    .frame(width: 28, height: 28)
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                     .help(language.text("Links and related notes"))
                     .accessibilityLabel(language.text("Links and related notes"))
@@ -5174,6 +5180,7 @@ struct NotesWindow: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
+                LeafspanToolbarGroupDivider()
                 toolbarProgressIndicator
 
                 Menu {
@@ -5722,10 +5729,7 @@ struct NotesWindow: View {
                                         showCategoryFilters.toggle()
                                     }
                                 } label: {
-                                    Image(systemName: (showCategoryFilters || sidebarCategoryFilter != .all)
-                                          ? "line.3.horizontal.decrease.circle.fill"
-                                          : "line.3.horizontal.decrease.circle")
-                                        .font(.system(size: 12.5))
+                                    LeafspanIcon(.filter, size: 13.5, strokeWidth: 1.4)
                                         .foregroundStyle(
                                             (showCategoryFilters || sidebarCategoryFilter != .all)
                                                 ? Color.accentColor

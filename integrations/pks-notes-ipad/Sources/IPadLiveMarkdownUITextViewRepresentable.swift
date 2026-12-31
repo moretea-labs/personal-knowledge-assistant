@@ -64,7 +64,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         } else {
             uiDesign(theme.headingDesign)
         }
-        let resolvedLinkColor = theme.communityThemeID != nil ? UIColor(theme.linkColor) : UIColor.link
+        let resolvedLinkColor = UIColor(theme.linkColor)
         return IPadLiveMarkdownTheme(
             bodyFontSize: fontSize,
             lineSpacing: lineSpacing,
@@ -78,6 +78,12 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             codeTextColor: UIColor(theme.inlineCodeColor),
             highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28),
             bodyDesign: bodyDesign,
+            bodyFontName: bodyDesignOverride == nil ? theme.bodyFontName : nil,
+            headingFontName: bodyDesignOverride == nil ? theme.headingFontName : nil,
+            codeFontName: theme.codeFontName,
+            headingLetterSpacing: theme.headingLetterSpacing,
+            bodyLetterSpacing: theme.bodyLetterSpacing,
+            inlineCodeBorderColor: theme.inlineCodeBorder.map(UIColor.init),
             headingColor: UIColor(theme.headingColor),
             headingRuleColor: UIColor(theme.headingRuleColor),
             headingDesign: headingDesign,

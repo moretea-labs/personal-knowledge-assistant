@@ -18,11 +18,12 @@ enum IPadLiveMarkdownFontCache {
             updates.append((subrange, bold, italic))
         }
         let design = preserveBold ? theme.headingDesign : theme.bodyDesign
+        let fontName = preserveBold ? theme.headingFontName : theme.bodyFontName
         for (subrange, bold, italic) in updates {
             let weight: UIFont.Weight = bold
                 ? (preserveBold ? (theme.headingWeight == .regular ? .semibold : theme.headingWeight) : .semibold)
                 : .regular
-            storage.addAttribute(.font, value: makeFont(size: baseFontSize, design: design, weight: weight, italic: italic), range: subrange)
+            storage.addAttribute(.font, value: makeFont(size: baseFontSize, design: design, weight: weight, italic: italic, fontName: fontName), range: subrange)
         }
     }
 
@@ -31,6 +32,7 @@ enum IPadLiveMarkdownFontCache {
         let designRaw: String
         let weightRaw: CGFloat
         let italic: Bool
+        let fontName: String?
     }
 
     private enum SystemFontVariant: Hashable {
@@ -43,6 +45,7 @@ enum IPadLiveMarkdownFontCache {
         let sizeTenths: Int
         let weightRaw: CGFloat
         let variant: SystemFontVariant
+        let fontName: String?
     }
 
     private static let fontCacheLock = NSLock()
@@ -50,7 +53,7 @@ enum IPadLiveMarkdownFontCache {
     private static var systemFontCache: [SystemFontKey: UIFont] = [:]
 
     static func cachedSystemFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .system)
+        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .system, fontName: nil)
         fontCacheLock.lock()
         if let existing = systemFontCache[key] {
             fontCacheLock.unlock()
@@ -65,15 +68,20 @@ enum IPadLiveMarkdownFontCache {
         return font
     }
 
-    static func cachedMonospacedFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .monospaced)
+    static func cachedMonospacedFont(size: CGFloat, weight: UIFont.Weight = .regular, fontName: String? = nil) -> UIFont {
+        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .monospaced, fontName: fontName)
         fontCacheLock.lock()
         if let existing = systemFontCache[key] {
             fontCacheLock.unlock()
             return existing
         }
         fontCacheLock.unlock()
-        let font = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        let font: UIFont
+        if let fontName, let custom = UIFont(name: fontName, size: size) {
+            font = custom
+        } else {
+            font = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        }
         fontCacheLock.lock()
         if systemFontCache.count >= 64 { systemFontCache.removeAll(keepingCapacity: true) }
         systemFontCache[key] = font
@@ -82,7 +90,7 @@ enum IPadLiveMarkdownFontCache {
     }
 
     static func cachedMonospacedDigitFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .monospacedDigit)
+        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .monospacedDigit, fontName: nil)
         fontCacheLock.lock()
         if let existing = systemFontCache[key] {
             fontCacheLock.unlock()
@@ -105,18 +113,28 @@ enum IPadLiveMarkdownFontCache {
         size: CGFloat,
         design: UIFontDescriptor.SystemDesign = .default,
         weight: UIFont.Weight = .regular,
-        italic: Bool = false
+        italic: Bool = false,
+        fontName: String? = nil
     ) -> UIFont {
-        let key = FontKey(sizeTenths: Int((size * 10).rounded()), designRaw: design.rawValue, weightRaw: weight.rawValue, italic: italic)
+        let key = FontKey(sizeTenths: Int((size * 10).rounded()), designRaw: design.rawValue, weightRaw: weight.rawValue, italic: italic, fontName: fontName)
         fontCacheLock.lock()
         if let existing = bodyFontCache[key] {
             fontCacheLock.unlock()
             return existing
         }
         fontCacheLock.unlock()
-        var descriptor = UIFont.systemFont(ofSize: size, weight: weight).fontDescriptor
-        if design != .default, let designed = descriptor.withDesign(design) {
-            descriptor = designed
+        var descriptor: UIFontDescriptor
+        if let fontName, let custom = UIFont(name: fontName, size: size) {
+            descriptor = custom.fontDescriptor
+            if weight.rawValue >= UIFont.Weight.semibold.rawValue,
+               let boldDesc = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitBold)) {
+                descriptor = boldDesc
+            }
+        } else {
+            descriptor = UIFont.systemFont(ofSize: size, weight: weight).fontDescriptor
+            if design != .default, let designed = descriptor.withDesign(design) {
+                descriptor = designed
+            }
         }
         if italic, let styled = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic)) {
             descriptor = styled

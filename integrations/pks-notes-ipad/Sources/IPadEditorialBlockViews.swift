@@ -54,8 +54,12 @@ struct IPadCodeBlockCard: View {
             .background(appearance.theme.hairline.opacity(0.45))
 
             ScrollView(.horizontal, showsIndicators: false) {
+                let codePointSize = max(13, appearance.readingScale.bodyPointSize - 2.5)
                 Text(IPadCodeSyntaxHighlighter.highlight(code, language: language, theme: appearance.theme))
-                    .font(.system(size: max(13, appearance.readingScale.bodyPointSize - 2.5), design: .monospaced))
+                    .font(
+                        appearance.theme.codeFontName.map { Font.custom($0, size: codePointSize) }
+                            ?? .system(size: codePointSize, design: .monospaced)
+                    )
                     .lineSpacing(4)
                     .textSelection(.enabled)
                     .padding(16)

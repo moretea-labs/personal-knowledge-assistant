@@ -149,7 +149,9 @@ enum LiveMarkdownCoordinatorSupport {
             headingFontName: theme.headingFontName,
             codeFontName: theme.codeFontName,
             headingLetterSpacing: CGFloat(theme.headingLetterSpacing),
+            bodyLetterSpacing: CGFloat(theme.bodyLetterSpacing),
             inlineCodeColor: NSColor(theme.inlineCodeColor),
+            inlineCodeBorderColor: theme.inlineCodeBorder.map(NSColor.init),
             horizontalRuleColor: NSColor(theme.horizontalRuleColor),
             headingUseSerifFont: theme.headingDesign == .serif,
             heading1Scale: min(1.94, max(1.45, CGFloat(typo.heading1) * 0.86)),
@@ -175,7 +177,8 @@ enum LiveMarkdownCoordinatorSupport {
             blockquoteCornerRadius: theme.quoteCornerRadius,
             blockquoteItalic: theme.quoteItalic,
             listMarkerColor: markerColor,
-            calmInternalLinks: true
+            linkUnderlinePolicy: theme.linkUnderlinePolicy,
+            calmInternalLinks: !theme.linkUnderlinePolicy.showsInternalUnderline
         )
     }
 

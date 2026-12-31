@@ -11,20 +11,26 @@ enum LiveMarkdownLinkStyleHelper {
         var attrs: [NSAttributedString.Key: Any]
         switch kind {
         case .externalWeb:
-            attrs = [
-                .foregroundColor: theme.linkColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue,
-                .underlineColor: theme.linkColor.withAlphaComponent(0.32)
-            ]
+            attrs = [.foregroundColor: theme.linkColor]
+            switch theme.linkUnderlinePolicy {
+            case .none, .hoverOnly:
+                break
+            case .subtle:
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.underlineColor] = theme.linkColor.withAlphaComponent(0.32)
+            case .always:
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.underlineColor] = theme.linkColor.withAlphaComponent(0.72)
+            }
         case .sameDocumentAnchor:
             attrs = [.foregroundColor: theme.accentColor.withAlphaComponent(0.88)]
-            if !theme.calmInternalLinks {
+            if theme.linkUnderlinePolicy.showsInternalUnderline {
                 attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 attrs[.underlineColor] = theme.accentColor.withAlphaComponent(0.24)
             }
         case .internalWorkspace:
             attrs = [.foregroundColor: theme.accentColor]
-            if !theme.calmInternalLinks {
+            if theme.linkUnderlinePolicy.showsInternalUnderline {
                 attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 attrs[.underlineColor] = theme.accentColor.withAlphaComponent(0.26)
             }
@@ -42,7 +48,7 @@ enum LiveMarkdownLinkStyleHelper {
         var attrs: [NSAttributedString.Key: Any] = [
             .foregroundColor: theme.accentColor
         ]
-        if !theme.calmInternalLinks {
+        if theme.linkUnderlinePolicy.showsInternalUnderline {
             attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
             attrs[.underlineColor] = theme.accentColor.withAlphaComponent(0.26)
         }

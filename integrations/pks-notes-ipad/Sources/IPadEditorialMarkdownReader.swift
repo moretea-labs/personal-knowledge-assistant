@@ -320,6 +320,7 @@ struct IPadEditorialMarkdownReader: View {
         case .paragraph(let text):
             Text(inlineAttributed(text))
                 .font(appearance.bodyFont())
+                .tracking(appearance.theme.bodyLetterSpacing * appearance.readingScale.bodyPointSize)
                 .foregroundStyle(appearance.theme.ink)
                 .lineSpacing(appearance.readingScale.lineSpacing)
                 .textSelection(.enabled)
@@ -395,8 +396,18 @@ struct IPadEditorialMarkdownReader: View {
                         .frame(width: 3.5)
                         .padding(.vertical, 2)
                 }
+                let headingScale: CGFloat = switch level {
+                case 1: appearance.theme.heading1Scale
+                case 2: appearance.theme.heading2Scale
+                case 3: appearance.theme.heading3Scale
+                default: 1.0
+                }
+                let headingTracking = level <= 3
+                    ? appearance.theme.headingLetterSpacing * appearance.readingScale.bodyPointSize * headingScale
+                    : 0
                 Text(inlineAttributed(text))
                     .font(appearance.headingFont(level: level))
+                    .tracking(headingTracking)
                     .foregroundStyle(appearance.theme.headingColor)
                     .multilineTextAlignment(isCenteredH1 ? .center : .leading)
                     .textSelection(.enabled)
