@@ -3157,6 +3157,65 @@ final class LeafspanIPadUITests: XCTestCase {
     }
 
     @MainActor
+    func testIPadVaultLinkHealthGatesCreateAndShowsEmptyRelinkState() throws {
+        try "# Hub Note\n\nNeeds creation: [[MissingTopic]] and non-markdown: [[Board.leafnote]]."
+            .write(to: vaultURL.appendingPathComponent("Hub Note.md"), atomically: true, encoding: .utf8)
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let hubCard = libraryItem(app, filename: "Hub Note.md")
+        XCTAssertTrue(hubCard.waitForExistence(timeout: 10))
+        hubCard.tap()
+
+        let graphToolbarButton = app.buttons["leafspan.markdown.localGraph"]
+        guard graphToolbarButton.waitForExistence(timeout: 6) else {
+            throw XCTSkip("Regular-width Local Graph toolbar button only appears in regular size class")
+        }
+        graphToolbarButton.tap()
+
+        let healthButton = app.buttons["leafspan.localGraph.health"]
+        XCTAssertTrue(healthButton.waitForExistence(timeout: 6))
+        healthButton.tap()
+
+        let createMissing = app.buttons["leafspan.linkHealth.create.MissingTopic"]
+        let relinkLeafnote = app.buttons["leafspan.linkHealth.relink.Board.leafnote"]
+        let createLeafnote = app.buttons["leafspan.linkHealth.create.Board.leafnote"]
+        XCTAssertTrue(createMissing.waitForExistence(timeout: 6))
+        XCTAssertTrue(relinkLeafnote.waitForExistence(timeout: 4))
+        XCTAssertFalse(createLeafnote.exists, "Non-Markdown broken links must not show Create button")
+
+        createMissing.tap()
+        let createdBanner = app.staticTexts["Created missing note"]
+        XCTAssertTrue(createdBanner.waitForExistence(timeout: 5), "Create in Vault Link Health should keep user in triage with feedback")
+        try saveShot("ipad_vault_link_health.png")
+
+        relinkLeafnote.tap()
+        let searchField = app.textFields["Search existing notes…"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 4))
+        searchField.tap()
+        searchField.typeText("zzzzunmatched")
+        let emptyState = app.staticTexts["No matching notes found."]
+        XCTAssertTrue(emptyState.waitForExistence(timeout: 4))
+        try saveShot("ipad_vault_link_health_relink_empty.png")
+    }
+
+    @MainActor
     func testCompanionPaneHeaderCloseAndSwitcherToggle() throws {
         let app = launchApp()
 

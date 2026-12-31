@@ -1168,3 +1168,4 @@
 "No ambiguous links" = "没有发现歧义链接";
 "No orphan notes" = "没有孤立笔记";
 "Could not locate that link to repair." = "未找到需要修复的目标链接。";
+"Created missing note" = "已新建缺失笔记";

@@ -503,4 +503,69 @@ final class DocumentLinkGraphBoundaryTests: XCTestCase {
             )
         )
     }
+
+    func testContainedDocumentURLAndCanCreateMissingNoteRejectEscapesAndNonMarkdown() throws {
+        let sourceURL = try writeFile("notes/Source.md", content: "# Source\n")
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ContainedOutside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outsideDir) }
+
+        let outsideFile = outsideDir.appendingPathComponent("secret.md")
+        try "# Secret\n".write(to: outsideFile, atomically: true, encoding: .utf8)
+        let symlinkNote = tempDir.appendingPathComponent("notes/symlinked.md")
+        try FileManager.default.createSymbolicLink(at: symlinkNote, withDestinationURL: outsideFile)
+
+        XCTAssertEqual(
+            LeafspanDocumentLinkGraphLayout.containedDocumentURL(forRelativePath: "notes/Source.md", in: tempDir),
+            LeafspanWorkspaceIdentity.canonicalRoot(tempDir).appendingPathComponent("notes/Source.md").standardizedFileURL
+        )
+        XCTAssertNil(LeafspanDocumentLinkGraphLayout.containedDocumentURL(forRelativePath: "", in: tempDir))
+        XCTAssertNil(LeafspanDocumentLinkGraphLayout.containedDocumentURL(forRelativePath: "../outside.md", in: tempDir))
+        XCTAssertNil(LeafspanDocumentLinkGraphLayout.containedDocumentURL(forRelativePath: "notes/symlinked.md", in: tempDir))
+
+        XCTAssertTrue(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "MissingNote",
+                sourceRelativePath: "notes/Source.md",
+                workspaceRoot: tempDir
+            )
+        )
+        XCTAssertTrue(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "Sub/Nested.markdown",
+                sourceRelativePath: "notes/Source.md",
+                workspaceRoot: tempDir
+            )
+        )
+        XCTAssertFalse(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "sketch.leafnote",
+                sourceRelativePath: "notes/Source.md",
+                workspaceRoot: tempDir
+            )
+        )
+        XCTAssertFalse(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "paper.pdf",
+                sourceRelativePath: "notes/Source.md",
+                workspaceRoot: tempDir
+            )
+        )
+        XCTAssertFalse(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "../../outside.md",
+                sourceRelativePath: "notes/Source.md",
+                workspaceRoot: tempDir
+            )
+        )
+        XCTAssertFalse(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "ValidTarget",
+                sourceRelativePath: "notes/symlinked.md",
+                workspaceRoot: tempDir
+            )
+        )
+        _ = sourceURL
+    }
 }

@@ -1121,4 +1121,60 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertTrue(restoredURLs.isEmpty)
         XCTAssertEqual(try String(contentsOf: sourceURL, encoding: .utf8), "BeforeAbort [[OldTarget]]\n")
     }
+
+    @MainActor
+    func testIPadVaultLinkHealthCreatePolicyAndContainedDocumentURL() throws {
+        let root = try makeTempWorkspace()
+        let notesDir = root.appendingPathComponent("Folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        let sourceURL = notesDir.appendingPathComponent("Hub.md").standardizedFileURL
+        try "[[NewTopic]] [[Canvas.leafnote]] [[Study.pdf]]\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+
+        XCTAssertNotNil(
+            IPadLocalGraphIndexBuilder.containedDocumentURL(
+                forRelativePath: "Folder/Hub.md",
+                in: root
+            )
+        )
+        XCTAssertNil(
+            IPadLocalGraphIndexBuilder.containedDocumentURL(
+                forRelativePath: "../Escape.md",
+                in: root
+            )
+        )
+
+        XCTAssertTrue(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "NewTopic",
+                sourceRelativePath: "Folder/Hub.md",
+                workspaceRoot: root
+            )
+        )
+        XCTAssertFalse(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "Canvas.leafnote",
+                sourceRelativePath: "Folder/Hub.md",
+                workspaceRoot: root
+            )
+        )
+        XCTAssertFalse(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "Study.pdf",
+                sourceRelativePath: "Folder/Hub.md",
+                workspaceRoot: root
+            )
+        )
+
+        let lock = IPadAppLockController()
+        let created = try IPadLocalGraphBrokenLinkPolicy.createMissingNote(
+            rawTarget: "NewTopic",
+            sourceURL: sourceURL,
+            workspaceRoot: root,
+            appLock: lock
+        )
+        XCTAssertEqual(
+            created?.standardizedFileURL,
+            notesDir.appendingPathComponent("NewTopic.md").standardizedFileURL
+        )
+    }
 }

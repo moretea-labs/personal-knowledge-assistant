@@ -78,10 +78,10 @@ enum IPadLocalGraphIndexBuilder {
     }
 
     static func containedDocumentURL(forRelativePath relativePath: String, in workspaceRoot: URL) -> URL? {
-        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
-        let candidate = canonicalRoot.appendingPathComponent(relativePath).standardizedFileURL
-        guard case .success = LeafspanPathSecurity.validateContainedURL(candidate, in: canonicalRoot, allowSymlinks: false) else { return nil }
-        return candidate
+        LeafspanDocumentLinkGraphLayout.containedDocumentURL(
+            forRelativePath: relativePath,
+            in: workspaceRoot
+        )
     }
 
     static func shouldApplyRebuiltIndex(capturedRootURL: URL, currentWorkspaceRoot: URL?) -> Bool {
@@ -495,7 +495,6 @@ struct IPadLocalGraphPopover: View {
                                         )
                                     }
                                     onWorkspaceMutated?()
-                                    onSelectPath(created.path)
                                 }
                                 return nil
                             } catch {

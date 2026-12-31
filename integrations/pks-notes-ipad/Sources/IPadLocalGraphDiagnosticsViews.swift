@@ -363,35 +363,42 @@ struct IPadLocalGraphRelinkPicker: View {
                 .accessibilityLabel(String(localized: "Cancel"))
                 .accessibilityIdentifier("leafspan.localGraph.relinkCancel")
             }
-            ForEach(candidateDocuments, id: \.relativePath) { doc in
-                Button {
-                    guard !isRepairing else { return }
-                    isRepairing = true
-                    Task { @MainActor in
-                        defer { isRepairing = false }
-                        await onSelectTarget(doc)
+            if candidateDocuments.isEmpty {
+                Text(String(localized: "No matching notes found."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                ForEach(candidateDocuments, id: \.relativePath) { doc in
+                    Button {
+                        guard !isRepairing else { return }
+                        isRepairing = true
+                        Task { @MainActor in
+                            defer { isRepairing = false }
+                            await onSelectTarget(doc)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: doc.kind == .leafnote ? "scribble.variable" : "doc.text")
+                                .font(.caption2)
+                                .foregroundStyle(accentColor)
+                            Text(doc.title)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(doc.relativePath)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: doc.kind == .leafnote ? "scribble.variable" : "doc.text")
-                            .font(.caption2)
-                            .foregroundStyle(accentColor)
-                        Text(doc.title)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(doc.relativePath)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
-                    .contentShape(Rectangle())
+                    .disabled(isRepairing)
+                    .buttonStyle(.plain)
                 }
-                .disabled(isRepairing)
-                .buttonStyle(.plain)
             }
         }
         .padding(10)

@@ -568,6 +568,30 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
         )
         return targetURL
     }
+
+    /// Returns whether a broken link target inside `sourceRelativePath` can safely
+    /// create a missing Markdown note inside `workspaceRoot` (excluding `.leafnote`,
+    /// `.pdf`, images, URL schemes, and path traversal/symlinks).
+    public static func canCreateMissingNote(
+        for rawTarget: String,
+        sourceRelativePath: String,
+        workspaceRoot: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        guard let sourceURL = LeafspanDocumentLinkGraphLayout.containedDocumentURL(
+            forRelativePath: sourceRelativePath,
+            in: workspaceRoot,
+            fileManager: fileManager
+        ) else {
+            return false
+        }
+        return proposedNoteURL(
+            for: rawTarget,
+            relativeTo: sourceURL,
+            workspaceRoot: workspaceRoot,
+            fileManager: fileManager
+        ) != nil
+    }
 }
 
 /// Shared canvas inset layout and symlink-safe relative path resolution for
@@ -600,5 +624,35 @@ public enum LeafspanDocumentLinkGraphLayout: Sendable {
         let rel = String(targetPath.dropFirst(prefix.count))
         guard !rel.isEmpty else { return nil }
         return LeafspanWorkspaceIndex.normalizeRelativePath(rel)
+    }
+
+    /// Resolves a workspace-relative document path safely inside `workspaceRoot`,
+    /// rejecting empty paths, root itself, traversal segments, and symlinks.
+    public static func containedDocumentURL(
+        forRelativePath relativePath: String,
+        in workspaceRoot: URL,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        let slashNormalized = relativePath.replacingOccurrences(of: "\\", with: "/")
+        guard !slashNormalized.isEmpty,
+              !slashNormalized.hasPrefix("/") else {
+            return nil
+        }
+        let segments = slashNormalized.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.contains(".."), !segments.contains(".") else {
+            return nil
+        }
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        let candidate = canonicalRoot.appendingPathComponent(slashNormalized).standardizedFileURL
+        guard candidate.path != canonicalRoot.path,
+              case .success = LeafspanPathSecurity.validateContainedURL(
+                  candidate,
+                  in: canonicalRoot,
+                  allowSymlinks: false,
+                  fileManager: fileManager
+              ) else {
+            return nil
+        }
+        return candidate
     }
 }

@@ -152,7 +152,16 @@ struct LocalRelationshipGraphView: View {
             return nil
         }
 
-        let sourceURL = capturedRoot.appendingPathComponent(normalizedSource)
+        guard let sourceURL = LeafspanDocumentLinkGraphLayout.containedDocumentURL(
+            forRelativePath: normalizedSource,
+            in: capturedRoot
+        ) else {
+            return language.localized(
+                en: "Could not locate link \"\(rawTarget)\" in \(normalizedSource).",
+                zh: "未能在 \(normalizedSource) 中找到链接「\(rawTarget)」。",
+                ja: "\(normalizedSource) 内にリンク「\(rawTarget)」が見つかりませんでした。"
+            )
+        }
         if let onPrepareDiskLinkRepair,
            let error = await onPrepareDiskLinkRepair(sourceURL, capturedRoot) {
             return error
@@ -202,8 +211,13 @@ struct LocalRelationshipGraphView: View {
         rawTarget: String,
         openCreated: Bool
     ) -> String? {
-        guard let root else { return nil }
-        let sourceURL = root.standardizedFileURL.appendingPathComponent(sourceRelativePath)
+        guard let root,
+              let sourceURL = LeafspanDocumentLinkGraphLayout.containedDocumentURL(
+                  forRelativePath: sourceRelativePath,
+                  in: root
+              ) else {
+            return nil
+        }
         do {
             let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
                 for: rawTarget,

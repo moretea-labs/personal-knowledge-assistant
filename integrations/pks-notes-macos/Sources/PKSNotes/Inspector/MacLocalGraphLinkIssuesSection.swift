@@ -162,12 +162,13 @@ struct MacLocalGraphLinkIssuesSection: View {
     }
 
     private func brokenLinkRow(_ item: LeafspanResolvedLink) -> some View {
-        let sourceURL = root.map { $0.standardizedFileURL.appendingPathComponent(item.sourceRelativePath) } ?? centerURL
-        let canCreate = root != nil && sourceURL != nil && LeafspanBrokenLinkNoteCreator.proposedNoteURL(
-            for: item.link.rawTarget,
-            relativeTo: sourceURL!,
-            workspaceRoot: root!
-        ) != nil
+        let canCreate = root.map {
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: item.link.rawTarget,
+                sourceRelativePath: item.sourceRelativePath,
+                workspaceRoot: $0
+            )
+        } ?? false
         return HStack(spacing: 6) {
             Text(item.link.rawTarget)
                 .font(.system(size: 10, design: .monospaced))
@@ -248,38 +249,49 @@ struct MacLocalGraphLinkIssuesSection: View {
                 }
                 .buttonStyle(.plain)
             }
-            ForEach(docs, id: \.relativePath) { doc in
-                Button {
-                    guard !isRepairing else { return }
-                    isRepairing = true
-                    Task { @MainActor in
-                        defer { isRepairing = false }
-                        if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
-                            onError(error)
-                        } else {
-                            relinkBrokenItem = nil
+            if docs.isEmpty {
+                Text(language.localized(
+                    en: "No matching notes found.",
+                    zh: "没有找到匹配的笔记。",
+                    ja: "一致するノートが見つかりませんでした。"
+                ))
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+            } else {
+                ForEach(docs, id: \.relativePath) { doc in
+                    Button {
+                        guard !isRepairing else { return }
+                        isRepairing = true
+                        Task { @MainActor in
+                            defer { isRepairing = false }
+                            if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
+                                onError(error)
+                            } else {
+                                relinkBrokenItem = nil
+                            }
                         }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: iconName(for: doc.kind))
+                                .font(.system(size: 9))
+                                .foregroundStyle(theme.brandAccent)
+                            Text(doc.title)
+                                .font(.system(size: 10, weight: .medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(doc.relativePath)
+                                .font(.system(size: 9))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: iconName(for: doc.kind))
-                            .font(.system(size: 9))
-                            .foregroundStyle(theme.brandAccent)
-                        Text(doc.title)
-                            .font(.system(size: 10, weight: .medium))
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(doc.relativePath)
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
+                    .disabled(isRepairing)
+                    .buttonStyle(.plain)
                 }
-                .disabled(isRepairing)
-                .buttonStyle(.plain)
             }
         }
         .padding(6)

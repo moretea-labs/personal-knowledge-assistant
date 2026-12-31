@@ -1168,3 +1168,4 @@
 "No ambiguous links" = "曖昧なリンクはありません";
 "No orphan notes" = "孤立ノートはありません";
 "Could not locate that link to repair." = "修復対象のリンクが見つかりませんでした。";
+"Created missing note" = "不足しているノートを作成しました";

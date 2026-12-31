@@ -24,6 +24,7 @@ struct IPadVaultLinkHealthView: View {
     @State private var selectedTab: Tab = .broken
     @State private var relinkTarget: LeafspanResolvedLink?
     @State private var relinkQuery = ""
+    @State private var feedbackMessage: String?
     @State private var errorMessage: String?
     @State private var isRepairing = false
 
@@ -47,20 +48,52 @@ struct IPadVaultLinkHealthView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker(String(localized: "Link Health"), selection: $selectedTab) {
-                Text("\(String(localized: "Broken")) (\(report.brokenLinks.count))").tag(Tab.broken)
-                Text("\(String(localized: "Ambiguous")) (\(report.ambiguousLinks.count))").tag(Tab.ambiguous)
-                Text("\(String(localized: "Orphans")) (\(report.orphanDocuments.count))").tag(Tab.orphans)
+            HStack(spacing: 4) {
+                tabButton(.broken, title: String(localized: "Broken"), count: report.brokenLinks.count)
+                tabButton(.ambiguous, title: String(localized: "Ambiguous"), count: report.ambiguousLinks.count)
+                tabButton(.orphans, title: String(localized: "Orphans"), count: report.orphanDocuments.count)
             }
-            .pickerStyle(.segmented)
+            .padding(3)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("leafspan.linkHealth.picker")
 
             Divider()
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
+                    if let feedbackMessage {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                            Text(feedbackMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                            Spacer()
+                            Button {
+                                self.feedbackMessage = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .frame(
+                                        minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                        minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                                    )
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Dismiss"))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+
                     if let targetItem = relinkTarget {
                         relinkCard(for: targetItem)
                     }
@@ -77,6 +110,7 @@ struct IPadVaultLinkHealthView: View {
                 .padding(14)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .navigationTitle(String(localized: "Vault Link Health"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -88,6 +122,7 @@ struct IPadVaultLinkHealthView: View {
         }
         .onChange(of: selectedTab) { _, _ in
             relinkTarget = nil
+            feedbackMessage = nil
         }
         .alert(
             String(localized: "Action Failed"),
@@ -124,39 +159,46 @@ struct IPadVaultLinkHealthView: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.caption)
                 .autocorrectionDisabled()
-            ForEach(relinkCandidates, id: \.relativePath) { doc in
-                Button {
-                    guard !isRepairing else { return }
-                    isRepairing = true
-                    Task { @MainActor in
-                        defer { isRepairing = false }
-                        if let err = await onRewriteLink(targetItem.sourceRelativePath, targetItem.link.rawTarget, doc.relativePath, false) {
-                            errorMessage = err
-                        } else {
-                            relinkTarget = nil
+            if relinkCandidates.isEmpty {
+                Text(String(localized: "No matching notes found."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                ForEach(relinkCandidates, id: \.relativePath) { doc in
+                    Button {
+                        guard !isRepairing else { return }
+                        isRepairing = true
+                        Task { @MainActor in
+                            defer { isRepairing = false }
+                            if let err = await onRewriteLink(targetItem.sourceRelativePath, targetItem.link.rawTarget, doc.relativePath, false) {
+                                errorMessage = err
+                            } else {
+                                relinkTarget = nil
+                            }
                         }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: doc.kind == .leafnote ? "scribble.variable" : "doc.text")
+                                .font(.caption2)
+                                .foregroundStyle(accentColor)
+                            Text(doc.title)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(doc.relativePath)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: doc.kind == .leafnote ? "scribble.variable" : "doc.text")
-                            .font(.caption2)
-                            .foregroundStyle(accentColor)
-                        Text(doc.title)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(doc.relativePath)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
-                    .contentShape(Rectangle())
+                    .disabled(isRepairing)
+                    .buttonStyle(.plain)
                 }
-                .disabled(isRepairing)
-                .buttonStyle(.plain)
             }
         }
         .padding(10)
@@ -202,6 +244,11 @@ struct IPadVaultLinkHealthView: View {
             emptyPlaceholder(String(localized: "No broken links"))
         } else {
             ForEach(report.brokenLinks) { item in
+                let canCreate = LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                    for: item.link.rawTarget,
+                    sourceRelativePath: item.sourceRelativePath,
+                    workspaceRoot: workspaceRoot
+                )
                 HStack(spacing: 8) {
                     sourceInfoHeader(for: item)
                     Spacer(minLength: 4)
@@ -219,20 +266,27 @@ struct IPadVaultLinkHealthView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.linkHealth.relink.\(item.link.rawTarget)")
 
-                    Button {
-                        if let err = onCreateMissingNote(item.sourceRelativePath, item.link.rawTarget) {
-                            errorMessage = err
+                    if canCreate {
+                        Button {
+                            if let err = onCreateMissingNote(item.sourceRelativePath, item.link.rawTarget) {
+                                errorMessage = err
+                                feedbackMessage = nil
+                            } else {
+                                feedbackMessage = String(localized: "Created missing note")
+                            }
+                        } label: {
+                            Text(String(localized: "Create"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(accentColor)
+                                .padding(.horizontal, 6)
+                                .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+                                .contentShape(Rectangle())
                         }
-                    } label: {
-                        Text(String(localized: "Create"))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(accentColor)
-                            .padding(.horizontal, 6)
-                            .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
-                            .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.linkHealth.create.\(item.link.rawTarget)")
                     }
-                    .buttonStyle(.plain)
                 }
                 .padding(10)
                 .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -353,6 +407,33 @@ struct IPadVaultLinkHealthView: View {
                 }
             }
         }
+    }
+
+    private func tabButton(_ tab: Tab, title: String, count: Int) -> some View {
+        let isSelected = selectedTab == tab
+        return Button {
+            selectedTab = tab
+        } label: {
+            Text("\(title) (\(count))")
+                .font(.caption.weight(isSelected ? .semibold : .medium).monospacedDigit())
+                .foregroundStyle(isSelected ? .primary : .secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .allowsTightening(true)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isSelected ? Color(uiColor: .systemBackground) : Color.clear)
+                        .shadow(color: isSelected ? Color.black.opacity(0.08) : .clear, radius: 1.5, y: 0.5)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+        .accessibilityIdentifier("leafspan.linkHealth.tab.\(tab.rawValue)")
     }
 
     private func emptyPlaceholder(_ text: String) -> some View {

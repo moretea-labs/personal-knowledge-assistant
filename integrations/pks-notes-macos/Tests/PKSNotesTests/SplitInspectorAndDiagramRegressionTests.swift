@@ -426,4 +426,68 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
         XCTAssertEqual(session.draft, "Edited [[Target]]\n")
         XCTAssertFalse(session.isDirty)
     }
+
+    func testMacVaultLinkHealthGatingAndContainedPathResolution() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-link-health-mac-\(UUID().uuidString)", isDirectory: true)
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-link-health-out-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        let sourceURL = notesDir.appendingPathComponent("Index.md")
+        try "[[MissingNote]] [[Board.leafnote]] [[Paper.pdf]]\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+
+        let outsideFile = outside.appendingPathComponent("Leak.md")
+        try "# Leak\n".write(to: outsideFile, atomically: true, encoding: .utf8)
+        let symlinkFile = notesDir.appendingPathComponent("LinkedOutside.md")
+        try FileManager.default.createSymbolicLink(at: symlinkFile, withDestinationURL: outsideFile)
+
+        XCTAssertNotNil(
+            LeafspanDocumentLinkGraphLayout.containedDocumentURL(
+                forRelativePath: "Notes/Index.md",
+                in: root
+            )
+        )
+        XCTAssertNil(
+            LeafspanDocumentLinkGraphLayout.containedDocumentURL(
+                forRelativePath: "../Leak.md",
+                in: root
+            )
+        )
+        XCTAssertNil(
+            LeafspanDocumentLinkGraphLayout.containedDocumentURL(
+                forRelativePath: "Notes/LinkedOutside.md",
+                in: root
+            )
+        )
+
+        XCTAssertTrue(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "MissingNote",
+                sourceRelativePath: "Notes/Index.md",
+                workspaceRoot: root
+            )
+        )
+        XCTAssertFalse(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "Board.leafnote",
+                sourceRelativePath: "Notes/Index.md",
+                workspaceRoot: root
+            )
+        )
+        XCTAssertFalse(
+            LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+                for: "Paper.pdf",
+                sourceRelativePath: "Notes/Index.md",
+                workspaceRoot: root
+            )
+        )
+    }
 }

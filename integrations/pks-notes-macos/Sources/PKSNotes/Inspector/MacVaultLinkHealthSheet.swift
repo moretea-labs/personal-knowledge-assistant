@@ -249,15 +249,28 @@ struct MacVaultLinkHealthSheet: View {
         .accessibilityIdentifier("pks-link-health-tab-\(tab.rawValue)")
     }
 
+    private func openContainedPath(_ relativePath: String) {
+        guard let url = LeafspanDocumentLinkGraphLayout.containedDocumentURL(
+            forRelativePath: relativePath,
+            in: root
+        ) else { return }
+        onOpenPath(url.path)
+        dismiss()
+    }
+
     private func brokenRow(_ item: LeafspanResolvedLink) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        let canCreate = LeafspanBrokenLinkNoteCreator.canCreateMissingNote(
+            for: item.link.rawTarget,
+            sourceRelativePath: item.sourceRelativePath,
+            workspaceRoot: root
+        )
+        return HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.link.rawTarget)
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                     .lineLimit(1)
                 Button {
-                    onOpenPath(root.standardizedFileURL.appendingPathComponent(item.sourceRelativePath).path)
-                    dismiss()
+                    openContainedPath(item.sourceRelativePath)
                 } label: {
                     Text(item.sourceRelativePath)
                         .font(.caption2)
@@ -277,20 +290,23 @@ struct MacVaultLinkHealthSheet: View {
             .controlSize(.small)
             .accessibilityIdentifier("pks-link-health-relink-\(item.link.rawTarget)")
 
-            Button(language.localized(en: "Create", zh: "新建", ja: "作成")) {
-                if let error = onCreateMissingNote(item.sourceRelativePath, item.link.rawTarget) {
-                    actionFeedback = error
-                    actionIsError = true
-                } else {
-                    actionFeedback = language.localized(
-                        en: "Created note for \"\(item.link.rawTarget)\"",
-                        zh: "已新建笔记「\(item.link.rawTarget)」",
-                        ja: "「\(item.link.rawTarget)」を作成しました"
-                    )
-                    actionIsError = false
+            if canCreate {
+                Button(language.localized(en: "Create", zh: "新建", ja: "作成")) {
+                    if let error = onCreateMissingNote(item.sourceRelativePath, item.link.rawTarget) {
+                        actionFeedback = error
+                        actionIsError = true
+                    } else {
+                        actionFeedback = language.localized(
+                            en: "Created note for \"\(item.link.rawTarget)\"",
+                            zh: "已新建笔记「\(item.link.rawTarget)」",
+                            ja: "「\(item.link.rawTarget)」を作成しました"
+                        )
+                        actionIsError = false
+                    }
                 }
+                .controlSize(.small)
+                .accessibilityIdentifier("pks-link-health-create-\(item.link.rawTarget)")
             }
-            .controlSize(.small)
         }
         .padding(8)
         .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -304,8 +320,7 @@ struct MacVaultLinkHealthSheet: View {
                     .lineLimit(1)
                 Spacer()
                 Button {
-                    onOpenPath(root.standardizedFileURL.appendingPathComponent(item.sourceRelativePath).path)
-                    dismiss()
+                    openContainedPath(item.sourceRelativePath)
                 } label: {
                     Text(item.sourceRelativePath)
                         .font(.caption2)
@@ -347,8 +362,7 @@ struct MacVaultLinkHealthSheet: View {
                     .disabled(isRepairing)
                     .controlSize(.small)
                     Button(language.localized(en: "Open", zh: "打开", ja: "開く")) {
-                        onOpenPath(root.standardizedFileURL.appendingPathComponent(candidate).path)
-                        dismiss()
+                        openContainedPath(candidate)
                     }
                     .controlSize(.small)
                 }
@@ -375,8 +389,7 @@ struct MacVaultLinkHealthSheet: View {
             }
             Spacer()
             Button(language.localized(en: "Open", zh: "打开", ja: "開く")) {
-                onOpenPath(root.standardizedFileURL.appendingPathComponent(doc.relativePath).path)
-                dismiss()
+                openContainedPath(doc.relativePath)
             }
             .controlSize(.small)
         }
@@ -408,46 +421,58 @@ struct MacVaultLinkHealthSheet: View {
             .textFieldStyle(.roundedBorder)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(relinkCandidates, id: \.relativePath) { doc in
-                        Button {
-                            guard !isRepairing else { return }
-                            isRepairing = true
-                            Task { @MainActor in
-                                defer { isRepairing = false }
-                                if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
-                                    actionFeedback = error
-                                    actionIsError = true
-                                } else {
-                                    actionFeedback = language.localized(
-                                        en: "Relinked \"\(item.link.rawTarget)\" → \"\(doc.title)\"",
-                                        zh: "已将「\(item.link.rawTarget)」重新链接至「\(doc.title)」",
-                                        ja: "「\(item.link.rawTarget)」を「\(doc.title)」に再リンクしました"
-                                    )
-                                    actionIsError = false
-                                    relinkTarget = nil
+                    if relinkCandidates.isEmpty {
+                        Text(language.localized(
+                            en: "No matching notes found.",
+                            zh: "没有找到匹配的笔记。",
+                            ja: "一致するノートが見つかりませんでした。"
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                    } else {
+                        ForEach(relinkCandidates, id: \.relativePath) { doc in
+                            Button {
+                                guard !isRepairing else { return }
+                                isRepairing = true
+                                Task { @MainActor in
+                                    defer { isRepairing = false }
+                                    if let error = await onRewriteLink(item.sourceRelativePath, item.link.rawTarget, doc.relativePath, false) {
+                                        actionFeedback = error
+                                        actionIsError = true
+                                    } else {
+                                        actionFeedback = language.localized(
+                                            en: "Relinked \"\(item.link.rawTarget)\" → \"\(doc.title)\"",
+                                            zh: "已将「\(item.link.rawTarget)」重新链接至「\(doc.title)」",
+                                            ja: "「\(item.link.rawTarget)」を「\(doc.title)」に再リンクしました"
+                                        )
+                                        actionIsError = false
+                                        relinkTarget = nil
+                                    }
                                 }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: doc.kind == .leafnote ? "scribble.variable" : "doc.text")
+                                        .font(.caption2)
+                                        .foregroundStyle(theme.brandAccent)
+                                    Text(doc.title)
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(doc.relativePath)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
                             }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: doc.kind == .leafnote ? "scribble.variable" : "doc.text")
-                                    .font(.caption2)
-                                    .foregroundStyle(theme.brandAccent)
-                                Text(doc.title)
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(doc.relativePath)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
+                            .disabled(isRepairing)
+                            .buttonStyle(.plain)
                         }
-                        .disabled(isRepairing)
-                        .buttonStyle(.plain)
                     }
                 }
             }
