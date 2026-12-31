@@ -129,6 +129,7 @@ struct LeafspanReadingSubheadingView: View {
     var body: some View {
         let weight = level == 3 ? theme.heading3Weight : .semibold
         let tracking = level <= 3 ? theme.headingLetterSpacing * theme.typography.bodySize * scale : 0
+        let design: Font.Design = level <= 3 ? theme.headingDesign : theme.typography.design
         let base = configuration.label
             .markdownHeadingLocator(
                 configuration.content,
@@ -136,6 +137,7 @@ struct LeafspanReadingSubheadingView: View {
                 sectionID: headingSectionID,
                 enabled: isTracked
             )
+            .fontDesign(design)
             .tracking(tracking)
             .textCase(level <= 3 && theme.headingTransform == .uppercase ? .uppercase : nil)
             .markdownTextStyle {

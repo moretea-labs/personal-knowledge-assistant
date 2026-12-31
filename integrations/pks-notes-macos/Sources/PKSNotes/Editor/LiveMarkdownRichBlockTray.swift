@@ -371,7 +371,7 @@ enum MacLiveInlineTableFormatter {
         if !hasInlineMarkdownSyntax(trimmed) {
             return AttributedString(trimmed)
         }
-        let cacheKey = "\(theme.rawValue)|\(isHeader ? "h" : "b")|\(trimmed)" as NSString
+        let cacheKey = "\(NotesThemeInlineStyling.cacheKey(for: theme))|\(isHeader ? "h" : "b")|\(trimmed)" as NSString
         if let cached = cellCache.object(forKey: cacheKey) {
             return cached.attributed
         }

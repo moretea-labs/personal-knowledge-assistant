@@ -606,4 +606,90 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertEqual(h6Font?.pointSize ?? 0, (16 * 0.96).rounded(), accuracy: 0.01)
         XCTAssertEqual(h4Font?.familyName, "Georgia")
     }
+
+    func testReadPreviewLinkRendererAppliesCodeFontInlineCodeColorAndInvalidatesCacheOnReimport() throws {
+        func assertColorsMatch(_ lhs: Color?, _ rhs: Color?, file: StaticString = #filePath, line: UInt = #line) throws {
+            let lColor = NSColor(try XCTUnwrap(lhs, file: file, line: line))
+            let rColor = NSColor(try XCTUnwrap(rhs, file: file, line: line))
+            for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+                var lResolved: NSColor?
+                var rResolved: NSColor?
+                NSAppearance(named: appearanceName)?.performAsCurrentDrawingAppearance {
+                    lResolved = lColor.usingColorSpace(.sRGB)
+                    rResolved = rColor.usingColorSpace(.sRGB)
+                }
+                let l = try XCTUnwrap(lResolved, file: file, line: line)
+                let r = try XCTUnwrap(rResolved, file: file, line: line)
+                XCTAssertEqual(l.redComponent, r.redComponent, accuracy: 0.01, file: file, line: line)
+                XCTAssertEqual(l.greenComponent, r.greenComponent, accuracy: 0.01, file: file, line: line)
+                XCTAssertEqual(l.blueComponent, r.blueComponent, accuracy: 0.01, file: file, line: line)
+                XCTAssertEqual(l.alphaComponent, r.alphaComponent, accuracy: 0.01, file: file, line: line)
+            }
+        }
+
+        let raw = try Data(contentsOf: sampleURL)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        json["formatVersion"] = 3
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["codeFontName"] = "Menlo"
+        json["typography"] = typo
+
+        var blocks = try XCTUnwrap(json["blocks"] as? [String: Any])
+        blocks["inlineCodeColor"] = ["light": "#245085", "dark": "#93C5FD"]
+        blocks["linkUnderlinePolicy"] = "always"
+        json["blocks"] = blocks
+
+        let firstTheme = NotesTheme.community(try CommunityThemeStore.decode(try JSONSerialization.data(withJSONObject: json)))
+        let sampleMarkdown = "See `config.json` and [`api()`](https://example.com) in [Docs](https://example.com)"
+        let firstAttr = try XCTUnwrap(
+            MarkdownPreviewLinkRenderer.attributedString(
+                fromMarkdown: sampleMarkdown,
+                theme: firstTheme,
+                bodySize: 16
+            )
+        )
+
+        let codeOnlyRun = try XCTUnwrap(firstAttr.runs.first { run in
+            String(firstAttr[run.range].characters) == "config.json"
+        })
+        try assertColorsMatch(codeOnlyRun.foregroundColor, firstTheme.inlineCodeColor)
+        XCTAssertEqual(codeOnlyRun.font, NotesThemeInlineStyling.resolvedCodeFont(for: firstTheme, size: 16 * firstTheme.inlineCodeScale, weight: .regular))
+        try assertColorsMatch(codeOnlyRun.backgroundColor, firstTheme.codeBackground)
+
+        let codeLinkRun = try XCTUnwrap(firstAttr.runs.first { run in
+            String(firstAttr[run.range].characters) == "api()"
+        })
+        try assertColorsMatch(codeLinkRun.foregroundColor, firstTheme.linkColor)
+        XCTAssertNotNil(codeLinkRun.underlineStyle)
+
+        // Updating tokens under the same community theme id must not return stale cached AttributedString.
+        blocks["linkUnderlinePolicy"] = "none"
+        blocks["inlineCodeColor"] = ["light": "#8A3B12", "dark": "#F1BD99"]
+        json["blocks"] = blocks
+        let updatedTheme = NotesTheme.community(try CommunityThemeStore.decode(try JSONSerialization.data(withJSONObject: json)))
+        XCTAssertEqual(updatedTheme.rawValue, firstTheme.rawValue)
+        XCTAssertNotEqual(NotesThemeInlineStyling.cacheKey(for: updatedTheme), NotesThemeInlineStyling.cacheKey(for: firstTheme))
+
+        let updatedAttr = try XCTUnwrap(
+            MarkdownPreviewLinkRenderer.attributedString(
+                fromMarkdown: sampleMarkdown,
+                theme: updatedTheme,
+                bodySize: 16
+            )
+        )
+        let updatedCodeRun = try XCTUnwrap(updatedAttr.runs.first { run in
+            String(updatedAttr[run.range].characters) == "config.json"
+        })
+        try assertColorsMatch(updatedCodeRun.foregroundColor, updatedTheme.inlineCodeColor)
+        let updatedLinkRuns = updatedAttr.runs.filter { $0.link != nil }
+        XCTAssertEqual(updatedLinkRuns.count, 2)
+        XCTAssertTrue(updatedLinkRuns.allSatisfy { $0.underlineStyle == nil })
+
+        let cellAttr = MacLiveInlineTableFormatter.attributedCell("`key` [link](https://example.com)", isHeader: false, theme: updatedTheme)
+        let cellCodeRun = try XCTUnwrap(cellAttr.runs.first { run in
+            String(cellAttr[run.range].characters) == "key"
+        })
+        try assertColorsMatch(cellCodeRun.foregroundColor, updatedTheme.inlineCodeColor)
+        XCTAssertEqual(cellCodeRun.font, NotesThemeInlineStyling.resolvedCodeFont(for: updatedTheme, size: 12, weight: .regular))
+    }
 }

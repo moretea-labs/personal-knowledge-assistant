@@ -51,11 +51,14 @@ enum MarkdownPreviewLinkRenderer {
         for run in attributed.runs {
             let range = run.range
             if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                attributed[range].font = .system(
+                attributed[range].font = NotesThemeInlineStyling.resolvedCodeFont(
+                    for: theme,
                     size: codeFontSize,
-                    weight: isHeader ? .semibold : .regular,
-                    design: .monospaced
+                    weight: isHeader ? .semibold : .regular
                 )
+                if run.link == nil {
+                    attributed[range].foregroundColor = theme.inlineCodeColor
+                }
                 attributed[range].backgroundColor = theme.codeBackground
             }
             if let linkURL = run.link {
@@ -102,7 +105,7 @@ enum MarkdownPreviewLinkRenderer {
         isHeader: Bool = false
     ) -> AttributedString? {
         guard canRender(markdown) else { return nil }
-        let key = "\(theme.rawValue)|\(Int((bodySize * 10).rounded()))|\(isHeader ? "h" : "b")|\(markdown)" as NSString
+        let key = "\(NotesThemeInlineStyling.cacheKey(for: theme))|\(Int((bodySize * 10).rounded()))|\(isHeader ? "h" : "b")|\(markdown)" as NSString
         if let cached = cache.object(forKey: key) {
             return cached.attributed
         }

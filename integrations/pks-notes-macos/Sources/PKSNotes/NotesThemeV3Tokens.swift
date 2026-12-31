@@ -82,3 +82,31 @@ extension NotesTheme {
         min(max(level, 1), 3) == 3 ? listMarkerColor.opacity(0.85) : listMarkerColor
     }
 }
+
+/// Pure inline styling helpers extracted from `NotesTheme` to keep the theme type concise.
+enum NotesThemeInlineStyling {
+    static func resolvedCodeFont(
+        for theme: NotesTheme,
+        size: CGFloat,
+        weight: Font.Weight = .regular
+    ) -> Font {
+        if let customCode = theme.codeFontName {
+            return .custom(customCode, size: size).weight(weight)
+        }
+        return .system(size: size, weight: weight, design: .monospaced)
+    }
+
+    /// Cache key component capturing inline-affecting tokens so re-imported community
+    /// themes with the same ID never reuse stale styled AttributedStrings.
+    static func cacheKey(for theme: NotesTheme) -> String {
+        guard case .community(let package) = theme else { return theme.rawValue }
+        let accentLight = package.chrome?.accent.light ?? ""
+        let accentDark = package.chrome?.accent.dark ?? ""
+        let codeColorLight = package.blocks.inlineCodeColor?.light ?? ""
+        let codeColorDark = package.blocks.inlineCodeColor?.dark ?? ""
+        let codeFont = package.typography.codeFontName ?? ""
+        let policy = package.blocks.linkUnderlinePolicy ?? ""
+        let codeScale = Int((package.blocks.inlineCodeScale * 1000).rounded())
+        return "\(theme.rawValue)|\(package.colors.link.light):\(package.colors.link.dark)|\(package.colors.codeBackground.light):\(package.colors.codeBackground.dark)|\(accentLight):\(accentDark)|\(codeColorLight):\(codeColorDark)|\(policy)|\(codeFont)|\(codeScale)"
+    }
+}
