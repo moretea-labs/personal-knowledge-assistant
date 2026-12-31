@@ -13,6 +13,11 @@ enum IPadHeadingAlignment: Equatable {
     case center
 }
 
+enum IPadHeadingTransform: Equatable {
+    case none
+    case uppercase
+}
+
 enum IPadLinkUnderlinePolicy: String, Equatable {
     case none
     case hoverOnly
@@ -62,6 +67,7 @@ struct IPadActiveTheme: Equatable {
     let heading2Weight: Font.Weight
     let heading3Weight: Font.Weight
     let heading1Alignment: IPadHeadingAlignment
+    let headingTransform: IPadHeadingTransform
     let heading1RuleStyle: IPadHeadingRuleStyle
     let heading2RuleStyle: IPadHeadingRuleStyle
     let blockquoteBackground: Color
@@ -74,6 +80,7 @@ struct IPadActiveTheme: Equatable {
     let listMarkerColor: Color
     let inlineCodeColor: Color
     let inlineCodeBorder: Color?
+    let inlineCodeScale: CGFloat
     let headingFontName: String?
     let bodyFontName: String?
     let codeFontName: String?
@@ -116,6 +123,7 @@ struct IPadActiveTheme: Equatable {
             heading2Weight: preset.headingWeight,
             heading3Weight: preset.headingWeight == .bold ? .semibold : preset.headingWeight,
             heading1Alignment: .leading,
+            headingTransform: .none,
             heading1RuleStyle: preset.heading1RuleStyle,
             heading2RuleStyle: preset.heading2RuleStyle,
             blockquoteBackground: preset.blockquoteBackground,
@@ -128,6 +136,7 @@ struct IPadActiveTheme: Equatable {
             listMarkerColor: preset.accent.opacity(0.85),
             inlineCodeColor: preset.inlineCodeColor,
             inlineCodeBorder: nil,
+            inlineCodeScale: (preset == .midnight || preset == .graphite) ? 0.94 : 0.88,
             headingFontName: nil,
             bodyFontName: nil,
             codeFontName: nil,
@@ -183,6 +192,7 @@ struct IPadActiveTheme: Equatable {
             heading2Weight: typo.heading2Weight.map(fontWeight) ?? weight,
             heading3Weight: typo.heading3Weight.map(fontWeight) ?? (weight == .bold ? .semibold : weight),
             heading1Alignment: typo.heading1Alignment == "center" ? .center : .leading,
+            headingTransform: typo.headingTransform == "uppercase" ? .uppercase : .none,
             heading1RuleStyle: blocks.heading1RuleStyle == "underlined" ? .underlined : .none,
             heading2RuleStyle: headingRuleStyle(blocks.heading2RuleStyle),
             blockquoteBackground: pairColor(blocks.blockquoteBackground) ?? surface,
@@ -195,6 +205,7 @@ struct IPadActiveTheme: Equatable {
             listMarkerColor: pairColor(blocks.listMarkerColor) ?? accent.opacity(0.85),
             inlineCodeColor: pairColor(blocks.inlineCodeColor) ?? ink,
             inlineCodeBorder: pairColor(blocks.inlineCodeBorder),
+            inlineCodeScale: CGFloat(blocks.inlineCodeScale).clamped(to: 0.75...1.1),
             headingFontName: resolvedCustomFontName(typo.headingFontName),
             bodyFontName: resolvedCustomFontName(typo.bodyFontName),
             codeFontName: resolvedCustomFontName(typo.codeFontName),
@@ -338,6 +349,7 @@ struct IPadActiveTheme: Equatable {
             headingLetterSpacing: headingLetterSpacing == 0 ? nil : Double(headingLetterSpacing).clamped(to: -0.08...0.20),
             bodyLetterSpacing: bodyLetterSpacing == 0 ? nil : Double(bodyLetterSpacing).clamped(to: -0.05...0.15),
             heading1Alignment: heading1Alignment == .center ? "center" : "leading",
+            headingTransform: headingTransform == .uppercase ? "uppercase" : "none",
             heading1Weight: Self.fontWeightName(heading1Weight),
             heading2Weight: Self.fontWeightName(heading2Weight),
             heading3Weight: Self.fontWeightName(heading3Weight),
@@ -361,7 +373,7 @@ struct IPadActiveTheme: Equatable {
             quoteRuleWidth: 3.0,
             quoteOpacity: 0.82,
             quoteItalic: blockquoteItalic,
-            inlineCodeScale: 0.9,
+            inlineCodeScale: Double(inlineCodeScale).clamped(to: 0.75...1.1),
             codeBlockScale: 0.88,
             headingColor: safeHeadingPair,
             heading1RuleStyle: h1Rule,

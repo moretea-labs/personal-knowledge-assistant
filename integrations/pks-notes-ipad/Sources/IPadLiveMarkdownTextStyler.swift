@@ -813,18 +813,13 @@ private enum IPadLiveMarkdownInlineStyler {
             storage.addAttribute(.backgroundColor, value: theme.highlightBackgroundColor, range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineCode(let content, let lead, let trail):
-            var codeAttrs: [NSAttributedString.Key: Any] = [
-                .font: spanMonoFont,
-                .foregroundColor: theme.codeTextColor,
-                .leafspanIPadInlineCodeBackground: theme.codeBackgroundColor
-            ]
-            if let borderColor = theme.inlineCodeBorderColor {
-                codeAttrs[.leafspanIPadInlineCodeBorder] = borderColor
-            }
-            if theme.bodyLetterSpacing != 0 {
-                codeAttrs[.kern] = 0 as CGFloat
-            }
-            storage.addAttributes(codeAttrs, range: content)
+            applyInlineCodeSpan(
+                content: content,
+                baseFontSize: baseFontSize,
+                preserveBold: preserveBold,
+                theme: theme,
+                in: storage
+            )
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
             let mathFont = IPadLiveMarkdownFontCache.makeBodyFont(size: baseFontSize, serif: true, bold: preserveBold, italic: true)
@@ -869,6 +864,32 @@ private enum IPadLiveMarkdownInlineStyler {
             ], range: label)
             styleMarker(lead); styleMarker(trail)
         }
+    }
+
+    private static func applyInlineCodeSpan(
+        content: NSRange,
+        baseFontSize: CGFloat,
+        preserveBold: Bool,
+        theme: IPadLiveMarkdownTheme,
+        in storage: NSTextStorage
+    ) {
+        let inlineCodeFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(
+            size: max(10, (baseFontSize * theme.inlineCodeScale).rounded()),
+            weight: preserveBold ? .semibold : .regular,
+            fontName: theme.codeFontName
+        )
+        var codeAttrs: [NSAttributedString.Key: Any] = [
+            .font: inlineCodeFont,
+            .foregroundColor: theme.codeTextColor,
+            .leafspanIPadInlineCodeBackground: theme.codeBackgroundColor
+        ]
+        if let borderColor = theme.inlineCodeBorderColor {
+            codeAttrs[.leafspanIPadInlineCodeBorder] = borderColor
+        }
+        if theme.bodyLetterSpacing != 0 {
+            codeAttrs[.kern] = 0 as CGFloat
+        }
+        storage.addAttributes(codeAttrs, range: content)
     }
 
     static func linkAttributes(

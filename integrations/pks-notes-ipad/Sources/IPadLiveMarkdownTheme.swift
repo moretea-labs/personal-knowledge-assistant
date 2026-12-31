@@ -19,6 +19,7 @@ struct IPadLiveMarkdownTheme {
     let codeBackgroundColor: UIColor
     let codeTextColor: UIColor
     let inlineCodeBorderColor: UIColor?
+    let inlineCodeScale: CGFloat
     let highlightBackgroundColor: UIColor
     let headingColor: UIColor
     let headingRuleColor: UIColor?
@@ -64,6 +65,7 @@ struct IPadLiveMarkdownTheme {
         headingLetterSpacing: CGFloat = 0,
         bodyLetterSpacing: CGFloat = 0,
         inlineCodeBorderColor: UIColor? = nil,
+        inlineCodeScale: CGFloat = 0.9,
         headingColor: UIColor? = nil,
         headingRuleColor: UIColor? = nil,
         headingDesign: UIFontDescriptor.SystemDesign? = nil,
@@ -107,6 +109,7 @@ struct IPadLiveMarkdownTheme {
         self.codeBackgroundColor = codeBackgroundColor
         self.codeTextColor = codeTextColor
         self.inlineCodeBorderColor = inlineCodeBorderColor
+        self.inlineCodeScale = inlineCodeScale
         self.highlightBackgroundColor = highlightBackgroundColor
         self.headingColor = headingColor ?? inkColor
         self.headingRuleColor = headingRuleColor

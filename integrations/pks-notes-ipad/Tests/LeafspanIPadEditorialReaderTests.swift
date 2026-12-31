@@ -1446,6 +1446,46 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         )
     }
 
+    func testEditorialReaderHeadingTransformAndInlineCodeScaleRespectV3Tokens() throws {
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let v3Theme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "editorial-transform-scale-test",
+            name: "Editorial Transform Scale",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                fontDesign: "default",
+                heading1: 1.8,
+                headingTransform: "uppercase"
+            ),
+            blocks: LeafspanCommunityTheme.Blocks(
+                inlineCodeScale: 0.78
+            )
+        )
+        let active = IPadActiveTheme.from(community: v3Theme)
+
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingTextCase(for: 1, theme: active), .uppercase)
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingTextCase(for: 2, theme: active), .uppercase)
+        XCTAssertEqual(IPadEditorialMarkdownReader.headingTextCase(for: 3, theme: active), .uppercase)
+        XCTAssertNil(IPadEditorialMarkdownReader.headingTextCase(for: 4, theme: active))
+        XCTAssertNil(IPadEditorialMarkdownReader.headingTextCase(for: 1, theme: IPadActiveTheme.from(preset: .leafspan)))
+
+        let scaledBody = IPadEditorialMarkdownReader.inlineCodeFontSize(
+            bodyPointSize: 20,
+            inlineCodeScale: active.inlineCodeScale
+        )
+        XCTAssertEqual(scaledBody, 15.6, accuracy: 0.01)
+
+        let scaledHeading = IPadEditorialMarkdownReader.inlineCodeFontSize(
+            bodyPointSize: 20,
+            headingScale: active.heading1Scale,
+            inlineCodeScale: active.inlineCodeScale
+        )
+        XCTAssertEqual(scaledHeading, (20 * active.heading1Scale).rounded() * 0.78, accuracy: 0.01)
+    }
+
     private func appSnippetsCount(_ snippets: [String]) -> Int {
         snippets.count
     }

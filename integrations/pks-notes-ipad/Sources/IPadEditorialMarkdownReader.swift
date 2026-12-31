@@ -404,6 +404,7 @@ struct IPadEditorialMarkdownReader: View {
                 )
                 Text(inlineAttributed(text, headingScale: headingScale, isHeading: true))
                     .font(appearance.headingFont(level: level))
+                    .textCase(Self.headingTextCase(for: level, theme: appearance.theme))
                     .tracking(headingTracking)
                     .foregroundStyle(appearance.theme.headingColor)
                     .multilineTextAlignment(isCenteredH1 ? .center : .leading)
@@ -515,11 +516,19 @@ struct IPadEditorialMarkdownReader: View {
         return theme.headingLetterSpacing * bodyPointSize * headingScale(for: level, theme: theme)
     }
 
-    static func inlineCodeFontSize(bodyPointSize: CGFloat, headingScale: CGFloat? = nil) -> CGFloat {
+    static func headingTextCase(for level: Int, theme: IPadActiveTheme) -> Text.Case? {
+        level <= 3 && theme.headingTransform == .uppercase ? .uppercase : nil
+    }
+
+    static func inlineCodeFontSize(
+        bodyPointSize: CGFloat,
+        headingScale: CGFloat? = nil,
+        inlineCodeScale: CGFloat = 0.9
+    ) -> CGFloat {
         if let headingScale {
-            return max(12, (bodyPointSize * headingScale).rounded() * 0.88)
+            return max(11, (bodyPointSize * headingScale).rounded() * inlineCodeScale)
         }
-        return max(11, bodyPointSize * 0.9)
+        return max(10, bodyPointSize * inlineCodeScale)
     }
 
     private func inlineAttributed(
@@ -537,7 +546,8 @@ struct IPadEditorialMarkdownReader: View {
             codeFontName: appearance.theme.codeFontName,
             codeFontSize: Self.inlineCodeFontSize(
                 bodyPointSize: appearance.readingScale.bodyPointSize,
-                headingScale: headingScale
+                headingScale: headingScale,
+                inlineCodeScale: appearance.theme.inlineCodeScale
             ),
             isHeading: isHeading
         )

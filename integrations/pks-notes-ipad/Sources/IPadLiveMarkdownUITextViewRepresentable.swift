@@ -84,6 +84,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             headingLetterSpacing: theme.headingLetterSpacing,
             bodyLetterSpacing: theme.bodyLetterSpacing,
             inlineCodeBorderColor: theme.inlineCodeBorder.map(UIColor.init),
+            inlineCodeScale: theme.inlineCodeScale,
             headingColor: UIColor(theme.headingColor),
             headingRuleColor: UIColor(theme.headingRuleColor),
             headingDesign: headingDesign,

@@ -94,7 +94,8 @@ struct IPadMarkdownTableCard: View {
             codeBackgroundColor: appearance.theme.codeBackground,
             codeFontName: appearance.theme.codeFontName,
             codeFontSize: IPadEditorialMarkdownReader.inlineCodeFontSize(
-                bodyPointSize: max(13, appearance.readingScale.bodyPointSize - 2)
+                bodyPointSize: max(13, appearance.readingScale.bodyPointSize - 2),
+                inlineCodeScale: appearance.theme.inlineCodeScale
             ),
             isHeading: isHeader
         )

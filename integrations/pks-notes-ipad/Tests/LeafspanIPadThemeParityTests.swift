@@ -348,6 +348,61 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(codeBlockKern ?? 0, 0, accuracy: 0.001)
     }
 
+    func testHeadingTransformAndInlineCodeScalePropagateThroughLiveEditorAndExport() throws {
+        let leafspanPreset = IPadActiveTheme.from(preset: .leafspan)
+        XCTAssertEqual(leafspanPreset.headingTransform, .none)
+        XCTAssertEqual(leafspanPreset.inlineCodeScale, 0.88, accuracy: 0.001)
+
+        let midnightPreset = IPadActiveTheme.from(preset: .midnight)
+        XCTAssertEqual(midnightPreset.inlineCodeScale, 0.94, accuracy: 0.001)
+
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let raw = try JSONEncoder().encode(base)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        json["id"] = "v3-transform-scale-test"
+        json["name"] = "V3 Transform & Scale"
+        var typo = try XCTUnwrap(json["typography"] as? [String: Any])
+        typo["headingTransform"] = "uppercase"
+        json["typography"] = typo
+        var blocks = try XCTUnwrap(json["blocks"] as? [String: Any])
+        blocks["inlineCodeScale"] = 0.78
+        json["blocks"] = blocks
+
+        let decoded = try JSONDecoder().decode(LeafspanCommunityTheme.self, from: JSONSerialization.data(withJSONObject: json))
+        let active = IPadActiveTheme.from(community: decoded)
+        XCTAssertEqual(active.headingTransform, .uppercase)
+        XCTAssertEqual(active.inlineCodeScale, 0.78, accuracy: 0.001)
+
+        let exported = active.sharedExportTheme()
+        XCTAssertEqual(exported.typography.headingTransform, "uppercase")
+        XCTAssertEqual(exported.blocks.inlineCodeScale, 0.78, accuracy: 0.001)
+        XCTAssertNil(exported.validationError())
+
+        let liveTheme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: active,
+            fontSize: 20,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(liveTheme.inlineCodeScale, 0.78, accuracy: 0.001)
+
+        let sample = "# Title `hdrCode`\nBody `bodyCode`"
+        let ns = sample as NSString
+        let storage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: storage.length, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+        let bodyCodeFont = storage.attribute(.font, at: ns.range(of: "bodyCode").location, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(bodyCodeFont?.pointSize ?? 0, (20 * 0.78).rounded(), accuracy: 0.1)
+
+        let h1Size = (20 * liveTheme.heading1Scale).rounded()
+        let hdrCodeFont = storage.attribute(.font, at: ns.range(of: "hdrCode").location, effectiveRange: nil) as? UIFont
+        XCTAssertEqual(hdrCodeFont?.pointSize ?? 0, (h1Size * 0.78).rounded(), accuracy: 0.1)
+    }
+
 
     func testThemeSwatchPreviewSpecReflectsOrnamentsAndV3Tokens() {
         let lapisSpec = IPadThemeSwatchPreviewSpec(theme: IPadActiveTheme.from(preset: .lapis))
