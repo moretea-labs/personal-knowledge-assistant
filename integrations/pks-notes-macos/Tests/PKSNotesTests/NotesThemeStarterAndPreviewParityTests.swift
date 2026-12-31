@@ -338,4 +338,77 @@ final class NotesThemeStarterAndPreviewParityTests: XCTestCase {
         XCTAssertEqual(rev2, 2)
         XCTAssertEqual(result2.theme.colors.ink.light, "#36261E")
     }
+
+    @MainActor
+    func testLiveEditorConsumesV3QuoteInsetAndListSpacing() throws {
+        let community = CommunityReadingTheme(
+            formatVersion: 3,
+            id: "live-quote-list-spacing",
+            name: "Live Quote & List Spacing",
+            colors: CommunityReadingTheme.Palette(
+                canvas: .init(light: "#FAFBFD", dark: "#171B22"),
+                ink: .init(light: "#202833", dark: "#E6EDF5"),
+                codeBackground: .init(light: "#EEF2F7", dark: "#222936"),
+                link: .init(light: "#2D5F9A", dark: "#7DB1EE")
+            ),
+            chrome: nil,
+            syntax: nil,
+            typography: CommunityReadingTheme.Typography(
+                fontDesign: "default",
+                bodySize: 16,
+                heading1: 1.9,
+                heading2: 1.45,
+                heading3: 1.2,
+                headingWeight: "semibold",
+                lineSpacing: 0.35,
+                paragraphSpacing: 1.0,
+                headingSpacing: 1.4,
+                pageWidth: 740,
+                quoteInset: 24,
+                codePadding: 14,
+                codeCorner: 8,
+                listSpacing: 0.75
+            ),
+            blocks: CommunityReadingTheme.Blocks(
+                quoteRuleWidth: 3.0,
+                quoteOpacity: 0.85,
+                quoteItalic: false,
+                inlineCodeScale: 0.9,
+                codeBlockScale: 0.88
+            )
+        )
+
+        let liveTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(
+            .community(community),
+            fontSize: 20,
+            lineSpacing: 6
+        )
+        XCTAssertEqual(liveTheme.blockquoteInset, 24, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.listSpacing, 0.75, accuracy: 0.001)
+
+        let sample = "> > Nested quote\n\n- Bullet item\n- [x] Task item\n"
+        let ns = sample as NSString
+        let storage = NSTextStorage(string: sample)
+        _ = MacLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: storage.length, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+
+        let quoteLoc = ns.range(of: "Nested quote").location
+        let quoteParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: quoteLoc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(quoteParagraph.firstLineHeadIndent, 48, accuracy: 0.01)
+        XCTAssertEqual(quoteParagraph.headIndent, 48, accuracy: 0.01)
+        let quoteBar = try XCTUnwrap(storage.attribute(.leafspanBlockquoteBar, at: quoteLoc, effectiveRange: nil) as? LiveMarkdownBlockquoteBar)
+        XCTAssertEqual(quoteBar.inset, 24, accuracy: 0.001)
+
+        let bulletLoc = ns.range(of: "Bullet item").location
+        let bulletParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: bulletLoc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(bulletParagraph.paragraphSpacing, 15, accuracy: 0.01)
+
+        let taskLoc = ns.range(of: "Task item").location
+        let taskParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: taskLoc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(taskParagraph.paragraphSpacing, 15, accuracy: 0.01)
+    }
 }

@@ -539,6 +539,97 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(activeFenceParagraph.tailIndent, -22, accuracy: 0.01)
     }
 
+    func testQuoteInsetOpacityListSpacingAndPageWidthPropagateThroughEditorReaderAndExport() throws {
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let custom = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "spacing-measure-parity-test",
+            name: "Spacing Measure Parity",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                pageWidth: 920,
+                quoteInset: 24,
+                listSpacing: 0.75
+            ),
+            blocks: LeafspanCommunityTheme.Blocks(
+                quoteOpacity: 0.91
+            )
+        )
+
+        let active = IPadActiveTheme.from(community: custom)
+        XCTAssertEqual(active.quoteInset, 24, accuracy: 0.001)
+        XCTAssertEqual(active.listSpacing, 0.75, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(active.pageWidth), 920, accuracy: 0.001)
+
+        // Editorial Reader helpers honor community pageWidth and listSpacing while presets defer to readingScale.
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.resolvedMaxReadingWidth(theme: active, readingScale: .compact),
+            920,
+            accuracy: 0.001
+        )
+        let presetTheme = IPadActiveTheme.from(preset: .leafspan)
+        XCTAssertNil(presetTheme.pageWidth)
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.resolvedMaxReadingWidth(theme: presetTheme, readingScale: .comfortable),
+            IPadReadingScale.comfortable.maxReadingWidth,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.listItemVerticalPadding(theme: active, bodyPointSize: 20),
+            8,
+            accuracy: 0.001
+        )
+
+        // Export preserves quoteInset, listSpacing, and community pageWidth.
+        let exported = active.sharedExportTheme()
+        XCTAssertEqual(exported.typography.pageWidth, 920, accuracy: 0.001)
+        XCTAssertEqual(exported.typography.quoteInset, 24, accuracy: 0.001)
+        XCTAssertEqual(exported.typography.listSpacing, 0.75, accuracy: 0.001)
+        XCTAssertNil(exported.validationError())
+
+        // Live Editor applies quoteInset, quoteOpacity, and listSpacing across quotes, bullets, and tasks.
+        let liveTheme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: active,
+            fontSize: 20,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(liveTheme.blockquoteInset, 24, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.blockquoteOpacity, 0.91, accuracy: 0.001)
+        XCTAssertEqual(liveTheme.listSpacing, 0.75, accuracy: 0.001)
+
+        let sample = "> > Nested quote\n\n- Bullet item\n- [x] Task item\n"
+        let ns = sample as NSString
+        let storage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: storage.length, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+
+        let quoteLoc = ns.range(of: "Nested quote").location
+        let quoteParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: quoteLoc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(quoteParagraph.firstLineHeadIndent, 48, accuracy: 0.01)
+        XCTAssertEqual(quoteParagraph.headIndent, 48, accuracy: 0.01)
+        let quoteBar = try XCTUnwrap(storage.attribute(.leafspanIPadBlockquoteBar, at: quoteLoc, effectiveRange: nil) as? IPadLiveMarkdownBlockquoteBar)
+        XCTAssertEqual(quoteBar.inset, 24, accuracy: 0.001)
+        let quoteColor = try XCTUnwrap(storage.attribute(.foregroundColor, at: quoteLoc, effectiveRange: nil) as? UIColor)
+        var alpha: CGFloat = 0
+        quoteColor.getRed(nil, green: nil, blue: nil, alpha: &alpha)
+        XCTAssertEqual(alpha, 0.91, accuracy: 0.01)
+
+        let bulletLoc = ns.range(of: "Bullet item").location
+        let bulletParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: bulletLoc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(bulletParagraph.paragraphSpacing, 15, accuracy: 0.01)
+
+        let taskLoc = ns.range(of: "Task item").location
+        let taskParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: taskLoc, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(taskParagraph.paragraphSpacing, 15, accuracy: 0.01)
+    }
+
     private func assertResolvedColorPair(
         _ color: Color,
         lightHex: String,

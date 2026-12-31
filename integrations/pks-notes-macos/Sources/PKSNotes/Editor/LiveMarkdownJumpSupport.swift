@@ -182,6 +182,8 @@ enum LiveMarkdownCoordinatorSupport {
             blockquoteRuleWidth: max(1.5, theme.quoteRuleWidth),
             blockquoteCornerRadius: theme.quoteCornerRadius,
             blockquoteItalic: theme.quoteItalic,
+            blockquoteInset: theme.typography.quoteInset,
+            listSpacing: CGFloat(theme.typography.listSpacing),
             listMarkerColor: markerColor,
             linkUnderlinePolicy: theme.linkUnderlinePolicy,
             calmInternalLinks: !theme.linkUnderlinePolicy.showsInternalUnderline

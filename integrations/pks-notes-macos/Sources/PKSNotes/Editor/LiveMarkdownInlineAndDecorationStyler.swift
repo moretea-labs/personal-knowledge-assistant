@@ -51,13 +51,15 @@ final class LiveMarkdownBlockquoteBar: NSObject {
     let backgroundColor: NSColor?
     let width: CGFloat
     let cornerRadius: CGFloat
+    let inset: CGFloat
 
-    init(depth: Int, color: NSColor, backgroundColor: NSColor? = nil, width: CGFloat = 3, cornerRadius: CGFloat = 7) {
+    init(depth: Int, color: NSColor, backgroundColor: NSColor? = nil, width: CGFloat = 3, cornerRadius: CGFloat = 7, inset: CGFloat = 14) {
         self.depth = depth
         self.color = color
         self.backgroundColor = backgroundColor
         self.width = width
         self.cornerRadius = cornerRadius
+        self.inset = inset
     }
 }
 
@@ -113,6 +115,8 @@ struct LeafspanLiveMarkdownTheme {
     let blockquoteRuleWidth: CGFloat
     let blockquoteCornerRadius: CGFloat
     let blockquoteItalic: Bool
+    let blockquoteInset: CGFloat
+    let listSpacing: CGFloat
     let listMarkerColor: NSColor?
     let linkUnderlinePolicy: NotesLinkUnderlinePolicy
     let calmInternalLinks: Bool
@@ -144,7 +148,7 @@ struct LeafspanLiveMarkdownTheme {
         heading1Alignment: ReadingHeadingAlignment = .leading,
         heading1RuleStyle: ReadingHeadingStyle = .none, heading2RuleStyle: ReadingHeadingStyle = .none,
         blockquoteBackgroundColor: NSColor? = nil, blockquoteBorderColor: NSColor? = nil, blockquoteTextColor: NSColor? = nil,
-        blockquoteRuleWidth: CGFloat = 3, blockquoteCornerRadius: CGFloat = 7, blockquoteItalic: Bool = false,
+        blockquoteRuleWidth: CGFloat = 3, blockquoteCornerRadius: CGFloat = 7, blockquoteItalic: Bool = false, blockquoteInset: CGFloat = 14, listSpacing: CGFloat = 0.25,
         listMarkerColor: NSColor? = nil, linkUnderlinePolicy: NotesLinkUnderlinePolicy? = nil, calmInternalLinks: Bool = false
     ) {
         let resolvedBodyDesign = bodyDesign ?? (useSerifFont ? .serif : .default)
@@ -196,9 +200,8 @@ struct LeafspanLiveMarkdownTheme {
         self.blockquoteBackgroundColor = blockquoteBackgroundColor
         self.blockquoteBorderColor = blockquoteBorderColor
         self.blockquoteTextColor = blockquoteTextColor ?? mutedInkColor
-        self.blockquoteRuleWidth = blockquoteRuleWidth
-        self.blockquoteCornerRadius = blockquoteCornerRadius
-        self.blockquoteItalic = blockquoteItalic
+        self.blockquoteRuleWidth = blockquoteRuleWidth; self.blockquoteCornerRadius = blockquoteCornerRadius
+        self.blockquoteItalic = blockquoteItalic; self.blockquoteInset = blockquoteInset; self.listSpacing = listSpacing
         self.listMarkerColor = listMarkerColor
         let resolvedPolicy = linkUnderlinePolicy ?? (calmInternalLinks ? .subtle : .always)
         self.linkUnderlinePolicy = resolvedPolicy

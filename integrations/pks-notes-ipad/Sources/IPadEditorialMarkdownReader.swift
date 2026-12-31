@@ -193,7 +193,7 @@ struct IPadEditorialMarkdownReader: View {
 
                     Spacer(minLength: 56)
                 }
-                .frame(maxWidth: appearance.readingScale.maxReadingWidth, alignment: .leading)
+                .frame(maxWidth: Self.resolvedMaxReadingWidth(theme: appearance.theme, readingScale: appearance.readingScale), alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .top)
                 .padding(.horizontal, horizontalSizeClass == .compact ? 18 : 36)
                 .padding(.top, 26)
@@ -425,7 +425,7 @@ struct IPadEditorialMarkdownReader: View {
     }
 
     private func blockquoteBlockView(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: appearance.theme.quoteInset) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(appearance.theme.quoteBar)
                 .frame(width: appearance.theme.quoteRuleWidth)
@@ -439,7 +439,7 @@ struct IPadEditorialMarkdownReader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 12)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, max(12, appearance.theme.quoteInset + 2))
         .background(
             RoundedRectangle(cornerRadius: appearance.theme.blockquoteCornerRadius, style: .continuous)
                 .fill(appearance.theme.blockquoteBackground)
@@ -498,6 +498,7 @@ struct IPadEditorialMarkdownReader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.leading, CGFloat(min(indentLevel, 4)) * 20)
+        .padding(.vertical, Self.listItemVerticalPadding(theme: appearance.theme, bodyPointSize: appearance.readingScale.bodyPointSize))
     }
 
     static func headingScale(for level: Int, theme: IPadActiveTheme) -> CGFloat {
@@ -536,6 +537,20 @@ struct IPadEditorialMarkdownReader: View {
         codeBlockScale: CGFloat = 0.88
     ) -> CGFloat {
         max(11, (bodyPointSize * codeBlockScale).rounded())
+    }
+
+    static func resolvedMaxReadingWidth(
+        theme: IPadActiveTheme,
+        readingScale: IPadReadingScale
+    ) -> CGFloat {
+        theme.pageWidth ?? readingScale.maxReadingWidth
+    }
+
+    static func listItemVerticalPadding(
+        theme: IPadActiveTheme,
+        bodyPointSize: CGFloat
+    ) -> CGFloat {
+        max(0, (bodyPointSize * theme.listSpacing * 0.5).rounded())
     }
 
     private func inlineAttributed(

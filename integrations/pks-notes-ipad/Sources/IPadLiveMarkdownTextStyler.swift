@@ -273,7 +273,7 @@ enum IPadLiveMarkdownStyler {
         let isOrdered: Bool = if case .orderedList = line.kind { true } else { false }
         let p = NSMutableParagraphStyle()
         p.lineSpacing = theme.lineSpacing
-        p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
+        p.paragraphSpacing = max(3, (theme.bodyFontSize * theme.listSpacing).rounded())
         let extraChars = max(0, (line.syntaxPrefixRange?.length ?? 0) - 3)
         let orderedExtra: CGFloat = isOrdered ? CGFloat(extraChars) * 8 : 0
         let contentIndent = (isOrdered ? 28 + orderedExtra : 24) + level * 18
@@ -318,11 +318,12 @@ enum IPadLiveMarkdownStyler {
     ) {
         let depthInt = blockquoteDepth(for: line, in: nsText)
         let depth = CGFloat(depthInt)
+        let quoteInset = max(8, min(28, theme.blockquoteInset))
         let p = NSMutableParagraphStyle()
         p.lineSpacing = theme.lineSpacing
         p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
-        p.firstLineHeadIndent = 14 * depth
-        p.headIndent = 14 * depth
+        p.firstLineHeadIndent = quoteInset * depth
+        p.headIndent = quoteInset * depth
         if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
             p.minimumLineHeight = IPadLiveMarkdownFontCache.makeFont(size: theme.bodyFontSize, design: theme.bodyDesign, weight: .regular, italic: false, fontName: theme.bodyFontName).lineHeight
         }
@@ -333,10 +334,11 @@ enum IPadLiveMarkdownStyler {
             italic: theme.blockquoteItalic,
             fontName: theme.bodyFontName
         )
+        let quoteOpacity = max(0.55, min(1.0, theme.blockquoteOpacity))
         storage.addAttributes([
             .font: quoteFont,
             .paragraphStyle: p,
-            .foregroundColor: theme.mutedInkColor
+            .foregroundColor: theme.inkColor.withAlphaComponent(quoteOpacity)
         ], range: line.lineRange)
         storage.addAttribute(
             .leafspanIPadBlockquoteBar,
@@ -345,7 +347,8 @@ enum IPadLiveMarkdownStyler {
                 color: theme.blockquoteBorderColor,
                 backgroundColor: theme.blockquoteBackgroundColor,
                 width: theme.blockquoteRuleWidth,
-                cornerRadius: theme.blockquoteCornerRadius
+                cornerRadius: theme.blockquoteCornerRadius,
+                inset: quoteInset
             ),
             range: line.fullLineRange
         )
@@ -729,7 +732,7 @@ enum IPadLiveMarkdownStyler {
         let level = CGFloat(indentLevel(for: line, in: nsText))
         let p = NSMutableParagraphStyle()
         p.lineSpacing = theme.lineSpacing
-        p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
+        p.paragraphSpacing = max(3, (theme.bodyFontSize * theme.listSpacing).rounded())
         p.firstLineHeadIndent = 8 + level * 18
         p.headIndent = 28 + level * 18
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)

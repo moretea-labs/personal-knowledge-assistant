@@ -45,6 +45,9 @@ struct IPadLiveMarkdownTheme {
     let blockquoteRuleWidth: CGFloat
     let blockquoteCornerRadius: CGFloat
     let blockquoteItalic: Bool
+    let blockquoteInset: CGFloat
+    let blockquoteOpacity: CGFloat
+    let listSpacing: CGFloat
     let listMarkerColor: UIColor?
     let horizontalRuleColor: UIColor?
     let linkUnderlinePolicy: IPadLinkUnderlinePolicy
@@ -76,16 +79,10 @@ struct IPadLiveMarkdownTheme {
         headingColor: UIColor? = nil,
         headingRuleColor: UIColor? = nil,
         headingDesign: UIFontDescriptor.SystemDesign? = nil,
-        heading1Scale: CGFloat = 1.65,
-        heading2Scale: CGFloat = 1.38,
-        heading3Scale: CGFloat = 1.20,
-        heading4Scale: CGFloat = 1.09,
-        heading5Scale: CGFloat = 1.03,
-        heading6Scale: CGFloat = 1.00,
+        heading1Scale: CGFloat = 1.65, heading2Scale: CGFloat = 1.38, heading3Scale: CGFloat = 1.20,
+        heading4Scale: CGFloat = 1.09, heading5Scale: CGFloat = 1.03, heading6Scale: CGFloat = 1.00,
         headingWeight: UIFont.Weight = .semibold,
-        heading1Weight: UIFont.Weight? = nil,
-        heading2Weight: UIFont.Weight? = nil,
-        heading3Weight: UIFont.Weight? = nil,
+        heading1Weight: UIFont.Weight? = nil, heading2Weight: UIFont.Weight? = nil, heading3Weight: UIFont.Weight? = nil,
         heading1Alignment: IPadHeadingAlignment = .leading,
         heading1RuleStyle: IPadHeadingRuleStyle = .none,
         heading2RuleStyle: IPadHeadingRuleStyle = .none,
@@ -94,6 +91,9 @@ struct IPadLiveMarkdownTheme {
         blockquoteRuleWidth: CGFloat = 2.5,
         blockquoteCornerRadius: CGFloat = 7,
         blockquoteItalic: Bool = false,
+        blockquoteInset: CGFloat = 14,
+        blockquoteOpacity: CGFloat = 0.78,
+        listSpacing: CGFloat = 0.25,
         listMarkerColor: UIColor? = nil,
         horizontalRuleColor: UIColor? = nil,
         linkUnderlinePolicy: IPadLinkUnderlinePolicy? = nil,
@@ -125,16 +125,10 @@ struct IPadLiveMarkdownTheme {
         self.headingColor = headingColor ?? inkColor
         self.headingRuleColor = headingRuleColor
         self.headingDesign = headingDesign ?? resolvedBodyDesign
-        self.heading1Scale = heading1Scale
-        self.heading2Scale = heading2Scale
-        self.heading3Scale = heading3Scale
-        self.heading4Scale = heading4Scale
-        self.heading5Scale = heading5Scale
-        self.heading6Scale = heading6Scale
+        self.heading1Scale = heading1Scale; self.heading2Scale = heading2Scale; self.heading3Scale = heading3Scale
+        self.heading4Scale = heading4Scale; self.heading5Scale = heading5Scale; self.heading6Scale = heading6Scale
         self.headingWeight = headingWeight
-        self.heading1Weight = heading1Weight ?? headingWeight
-        self.heading2Weight = heading2Weight ?? headingWeight
-        self.heading3Weight = heading3Weight ?? .semibold
+        self.heading1Weight = heading1Weight ?? headingWeight; self.heading2Weight = heading2Weight ?? headingWeight; self.heading3Weight = heading3Weight ?? .semibold
         self.heading1Alignment = heading1Alignment
         self.heading1RuleStyle = heading1RuleStyle
         self.heading2RuleStyle = heading2RuleStyle
@@ -143,6 +137,9 @@ struct IPadLiveMarkdownTheme {
         self.blockquoteRuleWidth = blockquoteRuleWidth
         self.blockquoteCornerRadius = blockquoteCornerRadius
         self.blockquoteItalic = blockquoteItalic
+        self.blockquoteInset = blockquoteInset
+        self.blockquoteOpacity = blockquoteOpacity
+        self.listSpacing = listSpacing
         self.listMarkerColor = listMarkerColor
         self.horizontalRuleColor = horizontalRuleColor
         self.linkUnderlinePolicy = linkUnderlinePolicy ?? (calmInternalLinks ? .subtle : .always)

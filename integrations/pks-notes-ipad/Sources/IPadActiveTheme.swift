@@ -75,6 +75,9 @@ struct IPadActiveTheme: Equatable {
     let blockquoteItalic: Bool
     let quoteRuleWidth: CGFloat
     let quoteOpacity: Double
+    let quoteInset: CGFloat
+    let listSpacing: CGFloat
+    let pageWidth: CGFloat?
     let tableHeaderBackground: Color
     let tableStripeBackground: Color
     let tableBorderColor: Color
@@ -136,6 +139,9 @@ struct IPadActiveTheme: Equatable {
             blockquoteItalic: preset.blockquoteItalic,
             quoteRuleWidth: preset.quoteRuleWidth,
             quoteOpacity: preset.quoteOpacity,
+            quoteInset: 14,
+            listSpacing: 0.25,
+            pageWidth: nil,
             tableHeaderBackground: preset.surface,
             tableStripeBackground: preset.surface.opacity(0.45),
             tableBorderColor: preset.hairline,
@@ -210,6 +216,9 @@ struct IPadActiveTheme: Equatable {
             blockquoteItalic: blocks.quoteItalic,
             quoteRuleWidth: CGFloat(blocks.quoteRuleWidth).clamped(to: 1.0...5.0),
             quoteOpacity: blocks.quoteOpacity.clamped(to: 0.55...1.0),
+            quoteInset: CGFloat(typo.quoteInset).clamped(to: 4.0...28.0),
+            listSpacing: CGFloat(typo.listSpacing).clamped(to: 0.08...0.8),
+            pageWidth: CGFloat(typo.pageWidth).clamped(to: 560.0...1100.0),
             tableHeaderBackground: pairColor(blocks.tableHeaderBackground) ?? surface,
             tableStripeBackground: pairColor(blocks.tableStripeBackground) ?? surface.opacity(0.45),
             tableBorderColor: pairColor(blocks.tableBorderColor) ?? hairline,
@@ -357,9 +366,11 @@ struct IPadActiveTheme: Equatable {
             heading3: h3,
             headingWeight: Self.fontWeightName(headingWeight),
             lineSpacing: Double(readingScale.lineSpacing / max(readingScale.bodyPointSize, 1.0)).clamped(to: 0.08...0.8),
-            pageWidth: Double(readingScale.maxReadingWidth).clamped(to: 560.0...1100.0),
+            pageWidth: Double(pageWidth ?? readingScale.maxReadingWidth).clamped(to: 560.0...1100.0),
+            quoteInset: Double(quoteInset).clamped(to: 4.0...28.0),
             codePadding: Double(codePadding).clamped(to: 6.0...30.0),
             codeCorner: Double(codeCorner).clamped(to: 0.0...16.0),
+            listSpacing: Double(listSpacing).clamped(to: 0.08...0.8),
             headingFontName: headingFontName,
             bodyFontName: bodyFontName,
             codeFontName: codeFontName,

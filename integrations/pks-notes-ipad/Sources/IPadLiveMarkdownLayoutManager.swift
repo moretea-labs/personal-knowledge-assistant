@@ -50,19 +50,22 @@ final class IPadLiveMarkdownBlockquoteBar: NSObject {
     let backgroundColor: UIColor?
     let width: CGFloat
     let cornerRadius: CGFloat
+    let inset: CGFloat
 
     init(
         depth: Int,
         color: UIColor,
         backgroundColor: UIColor? = nil,
         width: CGFloat = 2.5,
-        cornerRadius: CGFloat = 7
+        cornerRadius: CGFloat = 7,
+        inset: CGFloat = 14
     ) {
         self.depth = depth
         self.color = color
         self.backgroundColor = backgroundColor
         self.width = width
         self.cornerRadius = cornerRadius
+        self.inset = inset
     }
 
     override func isEqual(_ object: Any?) -> Bool {
@@ -72,6 +75,7 @@ final class IPadLiveMarkdownBlockquoteBar: NSObject {
             && backgroundColor == other.backgroundColor
             && width == other.width
             && cornerRadius == other.cornerRadius
+            && inset == other.inset
     }
 
     override var hash: Int {
@@ -81,6 +85,7 @@ final class IPadLiveMarkdownBlockquoteBar: NSObject {
         hasher.combine(backgroundColor)
         hasher.combine(width)
         hasher.combine(cornerRadius)
+        hasher.combine(inset)
         return hasher.finalize()
     }
 }
@@ -448,7 +453,7 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
 
             ctx.setFillColor(bar.color.cgColor)
             for idx in 0..<max(1, bar.depth) {
-                let x = origin.x + 4.0 + CGFloat(idx) * 14.0
+                let x = origin.x + 4.0 + CGFloat(idx) * max(8.0, bar.inset)
                 let barRect = CGRect(x: x, y: top, width: barWidth, height: height)
                 let path = UIBezierPath(roundedRect: barRect, cornerRadius: barWidth / 2)
                 ctx.addPath(path.cgPath)

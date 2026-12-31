@@ -172,7 +172,7 @@ enum LiveMarkdownDecorationDrawer {
             bar.color.setFill()
             for level in 0..<max(1, bar.depth) {
                 let barRect = NSRect(
-                    x: origin.x + padding + 4 + CGFloat(level) * 12,
+                    x: origin.x + padding + 4 + CGFloat(level) * max(8, bar.inset),
                     y: yMin,
                     width: barWidth,
                     height: height

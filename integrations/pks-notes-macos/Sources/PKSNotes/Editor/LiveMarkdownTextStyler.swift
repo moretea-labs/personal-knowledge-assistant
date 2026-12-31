@@ -350,10 +350,11 @@ enum MacLiveMarkdownStyler {
         let isPrefixOnly = !isActive
             && !isOrdered
             && (line.syntaxPrefixRange.map { NSMaxRange($0) >= NSMaxRange(line.lineRange) } ?? false)
-        let p = cachedParagraph(key: "list:\(theme.lineSpacing):\(levelInt):\(isOrdered):\(extraChars):\(isActive):\(isPrefixOnly):\(Int((theme.bodyFontSize * 10).rounded()))") {
+        let listGap = max(3, (theme.bodyFontSize * theme.listSpacing).rounded())
+        let p = cachedParagraph(key: "list:\(theme.lineSpacing):\(levelInt):\(isOrdered):\(extraChars):\(isActive):\(isPrefixOnly):\(Int((theme.bodyFontSize * 10).rounded())):\(Int(listGap))") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = theme.lineSpacing
-            p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
+            p.paragraphSpacing = listGap
             p.firstLineHeadIndent = firstIndent
             p.headIndent = contentIndent
             if isPrefixOnly {
@@ -404,12 +405,13 @@ enum MacLiveMarkdownStyler {
     ) {
         let depthInt = blockquoteDepth(for: line, in: nsText)
         let depth = CGFloat(depthInt)
-        let p = cachedParagraph(key: "bq:\(theme.lineSpacing):\(depthInt)") {
+        let quoteInset = max(8, min(28, theme.blockquoteInset))
+        let p = cachedParagraph(key: "bq:\(theme.lineSpacing):\(depthInt):\(Int(quoteInset.rounded()))") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = theme.lineSpacing
             p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
-            p.firstLineHeadIndent = 14 * depth
-            p.headIndent = 14 * depth
+            p.firstLineHeadIndent = quoteInset * depth
+            p.headIndent = quoteInset * depth
             return p
         }
         var bqAttrs: [NSAttributedString.Key: Any] = [
@@ -420,7 +422,8 @@ enum MacLiveMarkdownStyler {
                 color: theme.blockquoteBorderColor ?? theme.accentColor.withAlphaComponent(0.52),
                 backgroundColor: theme.blockquoteBackgroundColor,
                 width: theme.blockquoteRuleWidth,
-                cornerRadius: theme.blockquoteCornerRadius
+                cornerRadius: theme.blockquoteCornerRadius,
+                inset: quoteInset
             )
         ]
         if theme.blockquoteItalic {
@@ -624,10 +627,11 @@ enum MacLiveMarkdownStyler {
     ) {
         let levelInt = indentLevel(for: line, in: nsText)
         let level = CGFloat(levelInt)
-        let p = cachedParagraph(key: "task:\(theme.lineSpacing):\(levelInt)") {
+        let listGap = max(3, (theme.bodyFontSize * theme.listSpacing).rounded())
+        let p = cachedParagraph(key: "task:\(theme.lineSpacing):\(levelInt):\(Int(listGap))") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = theme.lineSpacing
-            p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
+            p.paragraphSpacing = listGap
             p.firstLineHeadIndent = 8 + level * 18
             p.headIndent = 30 + level * 18
             return p
