@@ -154,7 +154,13 @@ struct IPadEditorialMarkdownReader: View {
     var body: some View {
         ScrollViewReader { scrollProxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(
+                    alignment: .leading,
+                    spacing: Self.stackBlockSpacing(
+                        theme: appearance.theme,
+                        bodyPointSize: appearance.readingScale.bodyPointSize
+                    )
+                ) {
                     if let ready = activePrepared {
                         let tags = ready.frontmatter?.tags ?? []
                         if ready.hasVisibleContent || !tags.isEmpty {
@@ -420,7 +426,11 @@ struct IPadEditorialMarkdownReader: View {
                     .padding(.top, h1Rule ? 2 : 0)
             }
         }
-        .padding(.top, level == 1 ? 8 : (level == 2 ? 14 : 8))
+        .padding(.top, Self.headingTopPadding(
+            for: level,
+            theme: appearance.theme,
+            bodyPointSize: appearance.readingScale.bodyPointSize
+        ))
         .id("heading-anchor-\(headingIndex)")
     }
 
@@ -551,6 +561,23 @@ struct IPadEditorialMarkdownReader: View {
         bodyPointSize: CGFloat
     ) -> CGFloat {
         max(0, (bodyPointSize * theme.listSpacing * 0.5).rounded())
+    }
+
+    static func stackBlockSpacing(
+        theme: IPadActiveTheme,
+        bodyPointSize: CGFloat
+    ) -> CGFloat {
+        max(8, (bodyPointSize * theme.paragraphSpacing * 0.8).rounded())
+    }
+
+    static func headingTopPadding(
+        for level: Int,
+        theme: IPadActiveTheme,
+        bodyPointSize: CGFloat
+    ) -> CGFloat {
+        let factor: CGFloat = level == 2 ? 0.48 : 0.28
+        let minimum: CGFloat = level == 2 ? 6 : 4
+        return max(minimum, (bodyPointSize * theme.headingSpacing * factor).rounded())
     }
 
     private func inlineAttributed(

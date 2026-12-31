@@ -190,7 +190,7 @@ enum IPadLiveMarkdownStyler {
         var attrs: [NSAttributedString.Key: Any] = [
             .font: baseFont,
             .foregroundColor: theme.inkColor,
-            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing)
+            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing, paragraphSpacing: theme.paragraphSpacing)
         ]
         if theme.bodyLetterSpacing != 0 {
             attrs[.kern] = theme.bodyLetterSpacing * baseFont.pointSize
@@ -198,10 +198,10 @@ enum IPadLiveMarkdownStyler {
         return attrs
     }
 
-    private static func makeBaseParagraph(lineSpacing: CGFloat) -> NSParagraphStyle {
+    private static func makeBaseParagraph(lineSpacing: CGFloat, paragraphSpacing: CGFloat) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = lineSpacing
-        p.paragraphSpacing = max(4, lineSpacing * 0.65)
+        p.paragraphSpacing = paragraphSpacing
         return p
     }
 
@@ -321,7 +321,7 @@ enum IPadLiveMarkdownStyler {
         let quoteInset = max(8, min(28, theme.blockquoteInset))
         let p = NSMutableParagraphStyle()
         p.lineSpacing = theme.lineSpacing
-        p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
+        p.paragraphSpacing = theme.paragraphSpacing
         p.firstLineHeadIndent = quoteInset * depth
         p.headIndent = quoteInset * depth
         if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
@@ -680,8 +680,10 @@ enum IPadLiveMarkdownStyler {
         let hasAccentBar = ruleStyle == .accentBar
         let p = NSMutableParagraphStyle()
         p.lineSpacing = max(2, theme.lineSpacing * 0.6)
-        p.paragraphSpacingBefore = level == 1 ? 10 : 8
-        p.paragraphSpacing = ruleStyle == .underlined ? 9 : (hasAccentBar ? 7 : 6)
+        p.paragraphSpacingBefore = level == 1 ? theme.headingSpacingBeforeH1 : theme.headingSpacingBeforeH2
+        p.paragraphSpacing = ruleStyle == .underlined
+            ? max(theme.headingSpacingAfter, 9)
+            : (hasAccentBar ? max(theme.headingSpacingAfter, 7) : theme.headingSpacingAfter)
         if level == 1 && theme.heading1Alignment == .center && !isActive {
             p.alignment = .center
         }

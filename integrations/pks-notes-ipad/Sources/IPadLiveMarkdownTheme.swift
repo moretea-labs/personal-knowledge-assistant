@@ -4,6 +4,7 @@ import UIKit
 struct IPadLiveMarkdownTheme {
     let bodyFontSize: CGFloat
     let lineSpacing: CGFloat
+    let paragraphSpacing: CGFloat
     let useSerifFont: Bool
     let bodyDesign: UIFontDescriptor.SystemDesign
     let bodyFontName: String?
@@ -37,6 +38,9 @@ struct IPadLiveMarkdownTheme {
     let heading1Weight: UIFont.Weight
     let heading2Weight: UIFont.Weight
     let heading3Weight: UIFont.Weight
+    let headingSpacingBeforeH1: CGFloat
+    let headingSpacingBeforeH2: CGFloat
+    let headingSpacingAfter: CGFloat
     let heading1Alignment: IPadHeadingAlignment
     let heading1RuleStyle: IPadHeadingRuleStyle
     let heading2RuleStyle: IPadHeadingRuleStyle
@@ -56,6 +60,7 @@ struct IPadLiveMarkdownTheme {
     init(
         bodyFontSize: CGFloat,
         lineSpacing: CGFloat,
+        paragraphSpacing: CGFloat? = nil,
         useSerifFont: Bool,
         inkColor: UIColor,
         mutedInkColor: UIColor,
@@ -83,6 +88,7 @@ struct IPadLiveMarkdownTheme {
         heading4Scale: CGFloat = 1.09, heading5Scale: CGFloat = 1.03, heading6Scale: CGFloat = 1.00,
         headingWeight: UIFont.Weight = .semibold,
         heading1Weight: UIFont.Weight? = nil, heading2Weight: UIFont.Weight? = nil, heading3Weight: UIFont.Weight? = nil,
+        headingSpacingBeforeH1: CGFloat = 10, headingSpacingBeforeH2: CGFloat = 8, headingSpacingAfter: CGFloat = 6,
         heading1Alignment: IPadHeadingAlignment = .leading,
         heading1RuleStyle: IPadHeadingRuleStyle = .none,
         heading2RuleStyle: IPadHeadingRuleStyle = .none,
@@ -102,6 +108,7 @@ struct IPadLiveMarkdownTheme {
         let resolvedBodyDesign = bodyDesign ?? (useSerifFont ? .serif : .default)
         self.bodyFontSize = bodyFontSize
         self.lineSpacing = lineSpacing
+        self.paragraphSpacing = paragraphSpacing ?? max(4, lineSpacing * 0.65)
         self.useSerifFont = useSerifFont || resolvedBodyDesign == .serif
         self.bodyDesign = resolvedBodyDesign
         self.bodyFontName = bodyFontName
@@ -129,6 +136,9 @@ struct IPadLiveMarkdownTheme {
         self.heading4Scale = heading4Scale; self.heading5Scale = heading5Scale; self.heading6Scale = heading6Scale
         self.headingWeight = headingWeight
         self.heading1Weight = heading1Weight ?? headingWeight; self.heading2Weight = heading2Weight ?? headingWeight; self.heading3Weight = heading3Weight ?? .semibold
+        self.headingSpacingBeforeH1 = headingSpacingBeforeH1
+        self.headingSpacingBeforeH2 = headingSpacingBeforeH2
+        self.headingSpacingAfter = headingSpacingAfter
         self.heading1Alignment = heading1Alignment
         self.heading1RuleStyle = heading1RuleStyle
         self.heading2RuleStyle = heading2RuleStyle

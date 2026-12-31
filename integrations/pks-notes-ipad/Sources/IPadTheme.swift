@@ -397,6 +397,30 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     var quoteOpacity: Double {
         (self == .warm || self == .newsprint) ? 0.84 : 0.80
     }
+
+    var paragraphSpacing: Double {
+        switch self {
+        case .leafspan, .lapis, .matcha: 1.30
+        case .newsprint: 1.42
+        case .system: 1.24
+        case .paper: 1.35
+        case .warm, .solarized: 1.44
+        case .midnight: 1.02
+        case .graphite, .nord, .catppuccin, .tokyoNight, .obsidian: 1.28
+        }
+    }
+
+    var headingSpacing: Double {
+        switch self {
+        case .leafspan, .lapis, .matcha: 1.72
+        case .newsprint: 1.82
+        case .system: 1.72
+        case .paper: 1.65
+        case .warm, .solarized: 1.85
+        case .midnight: 1.30
+        case .graphite, .nord, .catppuccin, .tokyoNight, .obsidian: 1.60
+        }
+    }
 }
 
 enum IPadReadingFontStyle: String, CaseIterable, Identifiable {

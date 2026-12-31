@@ -160,7 +160,7 @@ enum MacLiveMarkdownStyler {
         var attrs: [NSAttributedString.Key: Any] = [
             .font: baseFont,
             .foregroundColor: theme.inkColor,
-            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing)
+            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing, paragraphSpacing: theme.paragraphSpacing)
         ]
         if theme.bodyLetterSpacing != 0 {
             attrs[.kern] = theme.bodyLetterSpacing * baseFont.pointSize
@@ -168,11 +168,11 @@ enum MacLiveMarkdownStyler {
         return attrs
     }
 
-    private static func makeBaseParagraph(lineSpacing: CGFloat) -> NSParagraphStyle {
-        cachedParagraph(key: "base:\(lineSpacing)") {
+    private static func makeBaseParagraph(lineSpacing: CGFloat, paragraphSpacing: CGFloat) -> NSParagraphStyle {
+        cachedParagraph(key: "base:\(lineSpacing):\(paragraphSpacing)") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = lineSpacing
-            p.paragraphSpacing = max(4, lineSpacing * 0.65)
+            p.paragraphSpacing = paragraphSpacing
             return p
         }
     }
@@ -406,10 +406,10 @@ enum MacLiveMarkdownStyler {
         let depthInt = blockquoteDepth(for: line, in: nsText)
         let depth = CGFloat(depthInt)
         let quoteInset = max(8, min(28, theme.blockquoteInset))
-        let p = cachedParagraph(key: "bq:\(theme.lineSpacing):\(depthInt):\(Int(quoteInset.rounded()))") {
+        let p = cachedParagraph(key: "bq:\(theme.lineSpacing):\(theme.paragraphSpacing):\(depthInt):\(Int(quoteInset.rounded()))") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = theme.lineSpacing
-            p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
+            p.paragraphSpacing = theme.paragraphSpacing
             p.firstLineHeadIndent = quoteInset * depth
             p.headIndent = quoteInset * depth
             return p

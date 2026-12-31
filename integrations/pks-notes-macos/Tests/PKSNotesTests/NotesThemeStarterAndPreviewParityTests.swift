@@ -411,4 +411,95 @@ final class NotesThemeStarterAndPreviewParityTests: XCTestCase {
         let taskParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: taskLoc, effectiveRange: nil) as? NSParagraphStyle)
         XCTAssertEqual(taskParagraph.paragraphSpacing, 15, accuracy: 0.01)
     }
+
+    @MainActor
+    func testMacLiveEditorHonorsV3ParagraphSpacingInBaseAndBlockquoteParagraphs() throws {
+        let base = NotesTheme.lapis.exportStarterPackage()
+        let compact = CommunityReadingTheme(
+            formatVersion: 3,
+            id: "mac-paragraph-spacing-compact",
+            name: "Compact Spacing",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: base.syntax,
+            typography: CommunityReadingTheme.Typography(
+                fontDesign: "default",
+                bodySize: 20,
+                heading1: 1.9,
+                heading2: 1.45,
+                heading3: 1.2,
+                headingWeight: "semibold",
+                lineSpacing: 0.35,
+                paragraphSpacing: 0.8,
+                headingSpacing: 1.2,
+                pageWidth: 740,
+                quoteInset: 14,
+                codePadding: 14,
+                codeCorner: 8,
+                listSpacing: 0.25
+            ),
+            blocks: base.blocks
+        )
+        let airy = CommunityReadingTheme(
+            formatVersion: 3,
+            id: "mac-paragraph-spacing-airy",
+            name: "Airy Spacing",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: base.syntax,
+            typography: CommunityReadingTheme.Typography(
+                fontDesign: "default",
+                bodySize: 20,
+                heading1: 1.9,
+                heading2: 1.45,
+                heading3: 1.2,
+                headingWeight: "semibold",
+                lineSpacing: 0.35,
+                paragraphSpacing: 2.2,
+                headingSpacing: 2.4,
+                pageWidth: 740,
+                quoteInset: 14,
+                codePadding: 14,
+                codeCorner: 8,
+                listSpacing: 0.25
+            ),
+            blocks: base.blocks
+        )
+
+        let compactTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(.community(compact), fontSize: 20, lineSpacing: 6)
+        let airyTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(.community(airy), fontSize: 20, lineSpacing: 6)
+        XCTAssertEqual(compactTheme.paragraphSpacing, 6, accuracy: 0.01)
+        XCTAssertEqual(airyTheme.paragraphSpacing, 15, accuracy: 0.01)
+        XCTAssertGreaterThan(airyTheme.paragraphSpacing, compactTheme.paragraphSpacing)
+
+        let sample = "Body paragraph line.\n\n> Quoted paragraph line.\n"
+        let ns = sample as NSString
+
+        let compactStorage = NSTextStorage(string: sample)
+        _ = MacLiveMarkdownStyler.applyLiveStyling(
+            to: compactStorage,
+            selection: NSRange(location: compactStorage.length, length: 0),
+            theme: compactTheme,
+            isFocused: false
+        )
+        let airyStorage = NSTextStorage(string: sample)
+        _ = MacLiveMarkdownStyler.applyLiveStyling(
+            to: airyStorage,
+            selection: NSRange(location: airyStorage.length, length: 0),
+            theme: airyTheme,
+            isFocused: false
+        )
+
+        let bodyLoc = ns.range(of: "Body paragraph").location
+        let quoteLoc = ns.range(of: "Quoted paragraph").location
+        let compactBodyP = try XCTUnwrap(compactStorage.attribute(.paragraphStyle, at: bodyLoc, effectiveRange: nil) as? NSParagraphStyle)
+        let airyBodyP = try XCTUnwrap(airyStorage.attribute(.paragraphStyle, at: bodyLoc, effectiveRange: nil) as? NSParagraphStyle)
+        let compactQuoteP = try XCTUnwrap(compactStorage.attribute(.paragraphStyle, at: quoteLoc, effectiveRange: nil) as? NSParagraphStyle)
+        let airyQuoteP = try XCTUnwrap(airyStorage.attribute(.paragraphStyle, at: quoteLoc, effectiveRange: nil) as? NSParagraphStyle)
+
+        XCTAssertEqual(compactBodyP.paragraphSpacing, 6, accuracy: 0.01)
+        XCTAssertEqual(airyBodyP.paragraphSpacing, 15, accuracy: 0.01)
+        XCTAssertEqual(compactQuoteP.paragraphSpacing, 6, accuracy: 0.01)
+        XCTAssertEqual(airyQuoteP.paragraphSpacing, 15, accuracy: 0.01)
+    }
 }

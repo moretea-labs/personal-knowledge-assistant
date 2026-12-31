@@ -695,6 +695,137 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(textView.text, "Column width test\n")
     }
 
+    func testParagraphSpacingAndHeadingSpacingPropagateThroughReaderEditorAndExport() throws {
+        // Built-in presets align with macOS typography rhythm and preserve comfortable defaults.
+        let leafspanPreset = IPadActiveTheme.from(preset: .leafspan)
+        XCTAssertEqual(leafspanPreset.paragraphSpacing, 1.30, accuracy: 0.001)
+        XCTAssertEqual(leafspanPreset.headingSpacing, 1.72, accuracy: 0.001)
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.stackBlockSpacing(theme: leafspanPreset, bodyPointSize: 17),
+            18,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.headingTopPadding(for: 1, theme: leafspanPreset, bodyPointSize: 17),
+            8,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.headingTopPadding(for: 2, theme: leafspanPreset, bodyPointSize: 17),
+            14,
+            accuracy: 0.001
+        )
+
+        let midnightPreset = IPadActiveTheme.from(preset: .midnight)
+        XCTAssertEqual(midnightPreset.paragraphSpacing, 1.02, accuracy: 0.001)
+        XCTAssertEqual(midnightPreset.headingSpacing, 1.30, accuracy: 0.001)
+        XCTAssertLessThan(
+            IPadEditorialMarkdownReader.stackBlockSpacing(theme: midnightPreset, bodyPointSize: 17),
+            IPadEditorialMarkdownReader.stackBlockSpacing(theme: leafspanPreset, bodyPointSize: 17)
+        )
+
+        // Community themes propagate paragraphSpacing & headingSpacing and invalidate cacheKey on change.
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let airy = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "vertical-rhythm-test",
+            name: "Vertical Rhythm",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                paragraphSpacing: 2.3,
+                headingSpacing: 2.8
+            ),
+            blocks: LeafspanCommunityTheme.Blocks()
+        )
+        let tighterSameID = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "vertical-rhythm-test",
+            name: "Vertical Rhythm",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                paragraphSpacing: 0.7,
+                headingSpacing: 0.8
+            ),
+            blocks: LeafspanCommunityTheme.Blocks()
+        )
+
+        let activeAiry = IPadActiveTheme.from(community: airy)
+        let activeTighter = IPadActiveTheme.from(community: tighterSameID)
+        XCTAssertEqual(activeAiry.paragraphSpacing, 2.3, accuracy: 0.001)
+        XCTAssertEqual(activeAiry.headingSpacing, 2.8, accuracy: 0.001)
+        XCTAssertNotEqual(activeAiry.cacheKey, activeTighter.cacheKey)
+
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.stackBlockSpacing(theme: activeAiry, bodyPointSize: 20),
+            37,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.headingTopPadding(for: 1, theme: activeAiry, bodyPointSize: 20),
+            16,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            IPadEditorialMarkdownReader.headingTopPadding(for: 2, theme: activeAiry, bodyPointSize: 20),
+            27,
+            accuracy: 0.001
+        )
+
+        // Export preserves paragraphSpacing & headingSpacing for both community themes and presets.
+        let exportedCommunity = activeAiry.sharedExportTheme()
+        XCTAssertNil(exportedCommunity.validationError())
+        XCTAssertEqual(exportedCommunity.typography.paragraphSpacing, 2.3, accuracy: 0.001)
+        XCTAssertEqual(exportedCommunity.typography.headingSpacing, 2.8, accuracy: 0.001)
+        let roundTripped = IPadActiveTheme.from(community: exportedCommunity)
+        XCTAssertEqual(roundTripped.paragraphSpacing, 2.3, accuracy: 0.001)
+        XCTAssertEqual(roundTripped.headingSpacing, 2.8, accuracy: 0.001)
+
+        let exportedNewsprint = IPadActiveTheme.from(preset: .newsprint).sharedExportTheme()
+        XCTAssertNil(exportedNewsprint.validationError())
+        XCTAssertEqual(exportedNewsprint.typography.paragraphSpacing, 1.42, accuracy: 0.001)
+        XCTAssertEqual(exportedNewsprint.typography.headingSpacing, 1.82, accuracy: 0.001)
+
+        // Live Editor applies paragraphSpacing & headingSpacing to H1, H2, body paragraphs, and blockquotes.
+        let liveAiry = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: activeAiry,
+            fontSize: 20,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        XCTAssertEqual(liveAiry.paragraphSpacing, 16, accuracy: 0.001)
+        XCTAssertEqual(liveAiry.headingSpacingBeforeH1, 35, accuracy: 0.001)
+        XCTAssertEqual(liveAiry.headingSpacingBeforeH2, 28, accuracy: 0.001)
+        XCTAssertEqual(liveAiry.headingSpacingAfter, 13, accuracy: 0.001)
+
+        let sample = "# Heading One\n\n## Heading Two\n\nBody paragraph text.\n\n> Quoted line\n"
+        let ns = sample as NSString
+        let storage = NSTextStorage(string: sample)
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: storage.length, length: 0),
+            theme: liveAiry,
+            isFocused: false
+        )
+
+        let h1Paragraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: ns.range(of: "Heading One").location, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(h1Paragraph.paragraphSpacingBefore, 35, accuracy: 0.01)
+        XCTAssertEqual(h1Paragraph.paragraphSpacing, 13, accuracy: 0.01)
+
+        let h2Paragraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: ns.range(of: "Heading Two").location, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(h2Paragraph.paragraphSpacingBefore, 28, accuracy: 0.01)
+        XCTAssertEqual(h2Paragraph.paragraphSpacing, 13, accuracy: 0.01)
+
+        let bodyParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: ns.range(of: "Body paragraph").location, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(bodyParagraph.paragraphSpacing, 16, accuracy: 0.01)
+
+        let quoteParagraph = try XCTUnwrap(storage.attribute(.paragraphStyle, at: ns.range(of: "Quoted line").location, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(quoteParagraph.paragraphSpacing, 16, accuracy: 0.01)
+    }
+
     private func assertResolvedColorPair(
         _ color: Color,
         lightHex: String,

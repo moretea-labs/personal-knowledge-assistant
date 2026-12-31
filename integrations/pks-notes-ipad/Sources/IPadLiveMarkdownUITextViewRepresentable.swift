@@ -68,6 +68,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         return IPadLiveMarkdownTheme(
             bodyFontSize: fontSize,
             lineSpacing: lineSpacing,
+            paragraphSpacing: max(4, max(lineSpacing * 0.65, (fontSize * theme.paragraphSpacing * 0.35).rounded())),
             useSerifFont: useSerifFont || resolvedSwiftBodyDesign == .serif,
             inkColor: ink,
             mutedInkColor: ink.withAlphaComponent(0.58),
@@ -101,6 +102,9 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             heading1Weight: uiWeight(theme.heading1Weight),
             heading2Weight: uiWeight(theme.heading2Weight),
             heading3Weight: uiWeight(theme.heading3Weight),
+            headingSpacingBeforeH1: max(10, (fontSize * theme.headingSpacing * 0.62).rounded()),
+            headingSpacingBeforeH2: max(8, (fontSize * theme.headingSpacing * 0.50).rounded()),
+            headingSpacingAfter: max(5, (fontSize * theme.paragraphSpacing * 0.28).rounded()),
             heading1Alignment: theme.heading1Alignment,
             heading1RuleStyle: theme.heading1RuleStyle,
             heading2RuleStyle: theme.heading2RuleStyle,
@@ -681,7 +685,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             let fallbackFont = IPadLiveMarkdownFontCache.makeFont(size: parent.fontSize, design: resolvedDesign, weight: .regular, italic: false)
             let baseParagraph = NSMutableParagraphStyle()
             baseParagraph.lineSpacing = parent.lineSpacing
-            baseParagraph.paragraphSpacing = max(4, parent.lineSpacing * 0.65)
+            baseParagraph.paragraphSpacing = max(4, max(parent.lineSpacing * 0.65, (parent.fontSize * parent.theme.paragraphSpacing * 0.35).rounded()))
             var resolvedTyping: [NSAttributedString.Key: Any] = [.font: fallbackFont, .foregroundColor: UIColor(parent.theme.ink), .paragraphStyle: baseParagraph, .strikethroughStyle: 0, .underlineStyle: 0]
             if textView.textStorage.length > 0 {
                 let ns = textView.textStorage.string as NSString

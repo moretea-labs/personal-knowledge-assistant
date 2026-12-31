@@ -134,6 +134,7 @@ enum LiveMarkdownCoordinatorSupport {
         return LeafspanLiveMarkdownTheme(
             bodyFontSize: fontSize,
             lineSpacing: lineSpacing,
+            paragraphSpacing: max(4, max(lineSpacing * 0.65, (fontSize * CGFloat(typo.paragraphSpacing) * 0.35).rounded())),
             useSerifFont: typo.design == .serif,
             inkColor: ink,
             mutedInkColor: ink.withAlphaComponent(0.60),
@@ -207,7 +208,7 @@ enum LiveMarkdownCoordinatorSupport {
         )
         let baseParagraph = NSMutableParagraphStyle()
         baseParagraph.lineSpacing = lineSpacing
-        baseParagraph.paragraphSpacing = max(4, lineSpacing * 0.65)
+        baseParagraph.paragraphSpacing = max(4, max(lineSpacing * 0.65, (fontSize * CGFloat(theme.typography.paragraphSpacing) * 0.35).rounded()))
         var resolvedTyping: [NSAttributedString.Key: Any] = [
             .font: fallbackFont,
             .foregroundColor: NSColor(theme.ink),

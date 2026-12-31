@@ -76,6 +76,8 @@ struct IPadActiveTheme: Equatable {
     let quoteRuleWidth: CGFloat
     let quoteOpacity: Double
     let quoteInset: CGFloat
+    let paragraphSpacing: CGFloat
+    let headingSpacing: CGFloat
     let listSpacing: CGFloat
     let pageWidth: CGFloat?
     let tableHeaderBackground: Color
@@ -140,6 +142,8 @@ struct IPadActiveTheme: Equatable {
             quoteRuleWidth: preset.quoteRuleWidth,
             quoteOpacity: preset.quoteOpacity,
             quoteInset: 14,
+            paragraphSpacing: CGFloat(preset.paragraphSpacing),
+            headingSpacing: CGFloat(preset.headingSpacing),
             listSpacing: 0.25,
             pageWidth: nil,
             tableHeaderBackground: preset.surface,
@@ -217,6 +221,8 @@ struct IPadActiveTheme: Equatable {
             quoteRuleWidth: CGFloat(blocks.quoteRuleWidth).clamped(to: 1.0...5.0),
             quoteOpacity: blocks.quoteOpacity.clamped(to: 0.55...1.0),
             quoteInset: CGFloat(typo.quoteInset).clamped(to: 4.0...28.0),
+            paragraphSpacing: CGFloat(typo.paragraphSpacing).clamped(to: 0.6...2.5),
+            headingSpacing: CGFloat(typo.headingSpacing).clamped(to: 0.6...3.0),
             listSpacing: CGFloat(typo.listSpacing).clamped(to: 0.08...0.8),
             pageWidth: CGFloat(typo.pageWidth).clamped(to: 560.0...1100.0),
             tableHeaderBackground: pairColor(blocks.tableHeaderBackground) ?? surface,
@@ -366,6 +372,8 @@ struct IPadActiveTheme: Equatable {
             heading3: h3,
             headingWeight: Self.fontWeightName(headingWeight),
             lineSpacing: Double(readingScale.lineSpacing / max(readingScale.bodyPointSize, 1.0)).clamped(to: 0.08...0.8),
+            paragraphSpacing: Double(paragraphSpacing).clamped(to: 0.6...2.5),
+            headingSpacing: Double(headingSpacing).clamped(to: 0.6...3.0),
             pageWidth: Double(pageWidth ?? readingScale.maxReadingWidth).clamped(to: 560.0...1100.0),
             quoteInset: Double(quoteInset).clamped(to: 4.0...28.0),
             codePadding: Double(codePadding).clamped(to: 6.0...30.0),

@@ -66,6 +66,7 @@ final class LiveMarkdownBlockquoteBar: NSObject {
 struct LeafspanLiveMarkdownTheme {
     let bodyFontSize: CGFloat
     let lineSpacing: CGFloat
+    let paragraphSpacing: CGFloat
     let useSerifFont: Bool
     let bodyDesign: NSFontDescriptor.SystemDesign
     let headingDesign: NSFontDescriptor.SystemDesign
@@ -124,6 +125,7 @@ struct LeafspanLiveMarkdownTheme {
     init(
         bodyFontSize: CGFloat,
         lineSpacing: CGFloat,
+        paragraphSpacing: CGFloat? = nil,
         useSerifFont: Bool,
         inkColor: NSColor,
         mutedInkColor: NSColor,
@@ -155,6 +157,7 @@ struct LeafspanLiveMarkdownTheme {
         let resolvedHeadingUseSerif = headingUseSerifFont ?? useSerifFont
         self.bodyFontSize = bodyFontSize
         self.lineSpacing = lineSpacing
+        self.paragraphSpacing = paragraphSpacing ?? max(4, lineSpacing * 0.65)
         self.useSerifFont = useSerifFont || resolvedBodyDesign == .serif
         self.bodyDesign = resolvedBodyDesign
         self.headingDesign = headingDesign ?? (resolvedHeadingUseSerif ? .serif : resolvedBodyDesign)
