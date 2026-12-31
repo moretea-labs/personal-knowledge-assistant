@@ -378,21 +378,20 @@ struct IPadSettingsView: View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("leafspan.settings.appearanceMode")
 
-            Picker(
-                String(localized: "Reading Theme"),
-                selection: Binding(get: { appearance.themeSelection }, set: { appearance.themeSelection = $0 })
-            ) {
-                ForEach(IPadThemePreset.allCases) { preset in
-                    Text(preset.displayName).tag(IPadThemeSelection.preset(preset))
-                }
-                let communityThemes = appearance.pickerCommunityThemes
-                if !communityThemes.isEmpty {
-                    Divider()
-                    ForEach(communityThemes) { community in
-                        Text(community.name).tag(IPadThemeSelection.community(community.id))
-                    }
-                }
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(localized: "Reading Theme"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                IPadThemeGalleryGrid(
+                    columnCount: 2,
+                    regularColumnCount: 3,
+                    presetIDPrefix: "leafspan.settings.themePreset",
+                    communityIDPrefix: "leafspan.settings.communityTheme",
+                    includeCommunityThemes: true
+                )
             }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("leafspan.settings.readingTheme")
 
             Picker(

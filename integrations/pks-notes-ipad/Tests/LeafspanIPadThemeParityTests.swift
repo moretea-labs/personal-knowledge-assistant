@@ -348,6 +348,45 @@ final class LeafspanIPadThemeParityTests: XCTestCase {
         XCTAssertEqual(codeBlockKern ?? 0, 0, accuracy: 0.001)
     }
 
+
+    func testThemeSwatchPreviewSpecReflectsOrnamentsAndV3Tokens() {
+        let lapisSpec = IPadThemeSwatchPreviewSpec(theme: IPadActiveTheme.from(preset: .lapis))
+        XCTAssertEqual(lapisSpec.headingOrnament, .accentBar)
+        XCTAssertFalse(lapisSpec.isCenteredHeading)
+        XCTAssertFalse(lapisSpec.showsBlockquoteItalicAccent)
+
+        let newsprintSpec = IPadThemeSwatchPreviewSpec(theme: IPadActiveTheme.from(preset: .newsprint))
+        XCTAssertEqual(newsprintSpec.headingOrnament, .underlined)
+        XCTAssertTrue(newsprintSpec.showsBlockquoteItalicAccent)
+
+        let systemSpec = IPadThemeSwatchPreviewSpec(theme: IPadActiveTheme.from(preset: .system))
+        XCTAssertEqual(systemSpec.headingOrnament, .clean)
+
+        let base = LeafspanCommunityTheme.starterTemplate()
+        let v3Theme = LeafspanCommunityTheme(
+            formatVersion: 3,
+            id: "swatch-v3-test",
+            name: "Swatch V3",
+            colors: base.colors,
+            chrome: base.chrome,
+            syntax: nil,
+            typography: LeafspanCommunityTheme.Typography(
+                fontDesign: "serif",
+                heading1Alignment: "center"
+            ),
+            blocks: LeafspanCommunityTheme.Blocks(
+                heading2RuleStyle: "accentBar",
+                blockquoteCornerRadius: 10,
+                inlineCodeBorder: .init(light: "#CBD5E1", dark: "#334155")
+            )
+        )
+        let v3Spec = IPadThemeSwatchPreviewSpec(theme: IPadActiveTheme.from(community: v3Theme))
+        XCTAssertTrue(v3Spec.isCenteredHeading)
+        XCTAssertEqual(v3Spec.headingOrnament, .accentBar)
+        XCTAssertTrue(v3Spec.hasInlineCodeBorder)
+        XCTAssertEqual(v3Spec.quoteCornerRadius, 2.5, accuracy: 0.001)
+    }
+
     private func assertResolvedColorPair(
         _ color: Color,
         lightHex: String,
