@@ -361,4 +361,54 @@ final class CommunityThemeBoundaryTests: XCTestCase {
             XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
         }
     }
+
+    func testStoreImportTyporaCSSConvertsPersistsAndEnforcesBounds() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let storeDir = root.appendingPathComponent("Themes", isDirectory: true)
+        let store = LeafspanCommunityThemeStore(directoryURL: storeDir)
+
+        let cssURL = root.appendingPathComponent("Lapis-Study.css")
+        let css = """
+        :root {
+          --bg-color: #FAFBFD;
+          --text-color: #263242;
+          --primary-color: #2F5F98;
+          --code-bg: #EEF2F7;
+        }
+        h2 { border-left: 4px solid #2F5F98; color: #214A7B; }
+        blockquote { background-color: #F1F4F9; border-left: 3px solid #2F5F98; }
+        """
+        try Data(css.utf8).write(to: cssURL)
+
+        let result = try store.importTyporaCSS(cssURL)
+        XCTAssertEqual(result.theme.formatVersion, 3)
+        XCTAssertEqual(result.theme.id, "typora-lapis-study")
+        XCTAssertEqual(result.theme.name, "Typora Lapis Study")
+        XCTAssertEqual(result.theme.blocks.heading2RuleStyle, "accentBar")
+        XCTAssertNotNil(store.load(id: "typora-lapis-study"))
+        XCTAssertEqual(store.installed().map(\.id), ["typora-lapis-study"])
+
+        // Rejects symlinked CSS file
+        let symlinkCSS = root.appendingPathComponent("linked.css")
+        try FileManager.default.createSymbolicLink(at: symlinkCSS, withDestinationURL: cssURL)
+        XCTAssertThrowsError(try store.importTyporaCSS(symlinkCSS)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+
+        // Rejects oversized CSS file (> 128 KB)
+        let hugeCSS = root.appendingPathComponent("huge.css")
+        try Data(repeating: 0x20, count: TyporaThemeConverter.maxCSSBytes + 1).write(to: hugeCSS)
+        XCTAssertThrowsError(try store.importTyporaCSS(hugeCSS)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .fileTooLarge)
+        }
+
+        // Rejects empty CSS file
+        let emptyCSS = root.appendingPathComponent("empty.css")
+        try Data().write(to: emptyCSS)
+        XCTAssertThrowsError(try store.importTyporaCSS(emptyCSS)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+    }
 }

@@ -56,10 +56,11 @@ struct IPadAppearancePopover: View {
                                     .font(.caption.weight(selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? appearance.theme.ink : appearance.theme.secondaryInk)
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.horizontal, 6)
+                                    .allowsTightening(true)
+                                    .minimumScaleFactor(0.78)
+                                    .padding(.horizontal, 8)
                                     .padding(.vertical, 7)
+                                    .frame(maxWidth: scale == .comfortable ? .infinity : nil)
                                     .background(
                                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                                             .fill(selected ? appearance.theme.canvas : Color.clear)
@@ -101,16 +102,21 @@ struct IPadAppearancePopover: View {
                             .foregroundStyle(appearance.theme.secondaryInk)
                         ForEach(appearance.installedCommunityThemes) { community in
                             let selected = appearance.activeCommunityTheme?.id == community.id
+                            let resolved = IPadActiveTheme.from(community: community, fallback: appearance.themePreset)
                             Button {
                                 withAnimation(.easeInOut(duration: 0.18)) {
                                     appearance.selectCommunityTheme(community)
                                 }
                             } label: {
                                 HStack(spacing: 10) {
-                                    Circle()
-                                        .fill(IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark))
-                                        .frame(width: 22, height: 22)
-                                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 1))
+                                    themeMiniSwatch(
+                                        canvas: resolved.canvas,
+                                        hairline: resolved.hairline,
+                                        headingColor: resolved.headingColor,
+                                        accent: resolved.accent,
+                                        ink: resolved.ink,
+                                        heading2RuleStyle: resolved.heading2RuleStyle
+                                    )
                                     Text(community.name)
                                         .font(.subheadline.weight(selected ? .semibold : .medium))
                                         .foregroundStyle(appearance.theme.ink)
@@ -124,7 +130,15 @@ struct IPadAppearancePopover: View {
                                 }
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? appearance.theme.selectionFill : appearance.theme.surface))
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(selected ? appearance.theme.selectionFill : appearance.theme.surface)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(selected ? appearance.theme.accent.opacity(0.55) : Color.clear, lineWidth: 1.2)
+                                        )
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("leafspan.appearance.communityTheme.\(community.id)")
@@ -152,9 +166,9 @@ struct IPadAppearancePopover: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("leafspan.appearance.openSettings")
             }
-            .padding(18)
+            .padding(16)
         }
-        .adaptivePopoverFrame(width: 340, height: 520)
+        .adaptivePopoverFrame(width: 392, height: 540)
         .background(appearance.theme.canvas)
     }
 
@@ -163,48 +177,69 @@ struct IPadAppearancePopover: View {
         return Button {
             withAnimation(.easeInOut(duration: 0.18)) { appearance.selectPreset(preset) }
         } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(preset.canvas)
-                        .frame(width: 32, height: 32)
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(preset.hairline, lineWidth: 1))
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 2) {
-                            if preset.heading2RuleStyle == .accentBar {
-                                RoundedRectangle(cornerRadius: 1).fill(preset.accent).frame(width: 2.5, height: 6)
-                            }
-                            RoundedRectangle(cornerRadius: 1.5).fill(preset.headingColor).frame(width: preset.heading2RuleStyle == .accentBar ? 13 : 16, height: 2.5)
-                        }
-                        if preset.heading2RuleStyle == .underlined {
-                            Rectangle().fill(preset.headingColor.opacity(0.28)).frame(width: 16, height: 0.75)
-                        }
-                        HStack(spacing: 3) {
-                            RoundedRectangle(cornerRadius: 1.5).fill(preset.accent).frame(width: 4, height: 4)
-                            RoundedRectangle(cornerRadius: 1.5).fill(preset.ink.opacity(0.45)).frame(width: 9, height: 2)
-                        }
-                    }
-                }
+            HStack(spacing: 8) {
+                themeMiniSwatch(
+                    canvas: preset.canvas,
+                    hairline: preset.hairline,
+                    headingColor: preset.headingColor,
+                    accent: preset.accent,
+                    ink: preset.ink,
+                    heading2RuleStyle: preset.heading2RuleStyle
+                )
                 Text(preset.displayName)
-                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                    .font(.caption.weight(selected ? .semibold : .medium))
                     .foregroundStyle(appearance.theme.ink)
                     .lineLimit(1)
+                    .allowsTightening(true)
+                    .minimumScaleFactor(0.78)
                 Spacer(minLength: 0)
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.subheadline)
+                        .font(.footnote)
                         .foregroundStyle(appearance.theme.accent)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(selected ? appearance.theme.selectionFill : appearance.theme.surface)
                     .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(selected ? appearance.theme.accent.opacity(0.55) : Color.clear, lineWidth: 1.2))
             )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("leafspan.appearance.themePreset.\(preset.rawValue)")
+    }
+
+    private func themeMiniSwatch(
+        canvas: Color,
+        hairline: Color,
+        headingColor: Color,
+        accent: Color,
+        ink: Color,
+        heading2RuleStyle: IPadHeadingRuleStyle
+    ) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(canvas)
+                .frame(width: 28, height: 28)
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(hairline, lineWidth: 1))
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(spacing: 2) {
+                    if heading2RuleStyle == .accentBar {
+                        RoundedRectangle(cornerRadius: 1).fill(accent).frame(width: 2, height: 5)
+                    }
+                    RoundedRectangle(cornerRadius: 1.5).fill(headingColor).frame(width: heading2RuleStyle == .accentBar ? 11 : 14, height: 2.2)
+                }
+                if heading2RuleStyle == .underlined {
+                    Rectangle().fill(headingColor.opacity(0.28)).frame(width: 14, height: 0.75)
+                }
+                HStack(spacing: 2.5) {
+                    RoundedRectangle(cornerRadius: 1.5).fill(accent).frame(width: 3.5, height: 3.5)
+                    RoundedRectangle(cornerRadius: 1.5).fill(ink.opacity(0.45)).frame(width: 8, height: 1.8)
+                }
+            }
+        }
     }
 }

@@ -506,7 +506,7 @@ struct IPadActiveTheme: Equatable {
         case "serif": .serif
         case "rounded": .rounded
         case "monospaced": .monospaced
-        default: fallback.headingDesign
+        default: .default
         }
         let weight: Font.Weight = switch typo.headingWeight {
         case "bold": .bold
@@ -514,6 +514,20 @@ struct IPadActiveTheme: Equatable {
         case "regular": .regular
         default: .semibold
         }
+        let headingColor = community.blocks.headingColor.map {
+            IPadThemePreset.pair($0.light, $0.dark)
+        } ?? ink
+        let heading2RuleStyle: IPadHeadingRuleStyle = switch community.blocks.heading2RuleStyle {
+        case "underlined": .underlined
+        case "accentBar": .accentBar
+        default: .none
+        }
+        let blockquoteBackground = community.blocks.blockquoteBackground.map {
+            IPadThemePreset.pair($0.light, $0.dark)
+        } ?? surface
+        let quoteBar = community.blocks.blockquoteBorderColor.map {
+            IPadThemePreset.pair($0.light, $0.dark)
+        } ?? accent.opacity(0.65)
         return IPadActiveTheme(
             rawValue: "community:\(community.id)",
             displayName: community.name,
@@ -529,7 +543,7 @@ struct IPadActiveTheme: Equatable {
             accent: accent,
             hairline: ink.opacity(0.09),
             selectionFill: accent.opacity(0.12),
-            quoteBar: accent.opacity(0.65),
+            quoteBar: quoteBar,
             mindMapBranchPalette: [
                 accent,
                 IPadThemePreset.pair("#2E7D63", "#64C5A3"),
@@ -538,14 +552,14 @@ struct IPadActiveTheme: Equatable {
                 IPadThemePreset.pair("#B14B5C", "#E88B9A"),
                 IPadThemePreset.pair("#3A748A", "#7ABFD6"),
             ],
-            headingColor: ink,
+            headingColor: headingColor,
             headingDesign: design,
             heading1Scale: CGFloat(typo.heading1).clamped(to: 1.45...2.05),
             heading2Scale: CGFloat(typo.heading2).clamped(to: 1.24...1.62),
             heading3Scale: CGFloat(typo.heading3).clamped(to: 1.10...1.36),
             headingWeight: weight,
-            heading2RuleStyle: fallback.heading2RuleStyle,
-            blockquoteBackground: surface,
+            heading2RuleStyle: heading2RuleStyle,
+            blockquoteBackground: blockquoteBackground,
             blockquoteItalic: community.blocks.quoteItalic
         )
     }
@@ -639,6 +653,14 @@ final class IPadAppearanceStore: ObservableObject {
         installedCommunityThemes = communityStore.installed()
         storedCommunityThemeID = imported.id
         return imported
+    }
+
+    @discardableResult
+    func importTyporaCSS(from url: URL) throws -> TyporaThemeConversionResult {
+        let result = try communityStore.importTyporaCSS(url)
+        installedCommunityThemes = communityStore.installed()
+        storedCommunityThemeID = result.theme.id
+        return result
     }
 
     func deleteCommunityTheme(id: String) throws {

@@ -89,7 +89,13 @@ struct IPadSettingsView: View {
     @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = true
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
+    private enum ThemeImportMode {
+        case leafspanTheme
+        case typoraCSS
+    }
+
     @State private var showingThemeImporter = false
+    @State private var themeImportMode: ThemeImportMode = .leafspanTheme
     @State private var showingProPaywall = false
     @State private var showingFeatureGuide = false
     @State private var pendingFeatureGuideFollowUp: IPadSettingsFeatureGuideFollowUp?
@@ -111,6 +117,14 @@ struct IPadSettingsView: View {
         var types: [UTType] = [.json, .plainText, .data]
         if let custom = UTType(filenameExtension: LeafspanCommunityTheme.fileExtension) {
             types.insert(custom, at: 0)
+        }
+        return types
+    }
+
+    private static var typoraImportTypes: [UTType] {
+        var types: [UTType] = [.plainText]
+        if let css = UTType(filenameExtension: "css") {
+            types.insert(css, at: 0)
         }
         return types
     }
@@ -158,15 +172,25 @@ struct IPadSettingsView: View {
             }
             .fileImporter(
                 isPresented: $showingThemeImporter,
-                allowedContentTypes: Self.themeImportTypes,
+                allowedContentTypes: themeImportMode == .typoraCSS ? Self.typoraImportTypes : Self.themeImportTypes,
                 allowsMultipleSelection: false
             ) { result in
                 switch result {
                 case .success(let urls):
                     guard let fileURL = urls.first else { return }
                     do {
-                        let imported = try appearance.importCommunityTheme(from: fileURL)
-                        showStatus(String(format: String(localized: "Imported theme \"%@\""), imported.name))
+                        if fileURL.pathExtension.lowercased() == "css" || themeImportMode == .typoraCSS {
+                            let converted = try appearance.importTyporaCSS(from: fileURL)
+                            showStatus(String(
+                                format: String(localized: "Imported %@ (%lld rules mapped, %lld skipped)"),
+                                converted.theme.name,
+                                Int64(converted.mappedRules.count),
+                                Int64(converted.skippedRules.count)
+                            ))
+                        } else {
+                            let imported = try appearance.importCommunityTheme(from: fileURL)
+                            showStatus(String(format: String(localized: "Imported theme \"%@\""), imported.name))
+                        }
                     } catch {
                         presentError(error.localizedDescription, title: String(localized: "Theme Error"))
                     }
@@ -323,11 +347,20 @@ struct IPadSettingsView: View {
     private var communityThemesSection: some View {
         Section(String(localized: "Community Themes")) {
             Button {
+                themeImportMode = .leafspanTheme
                 showingThemeImporter = true
             } label: {
                 Label(String(localized: "Import Theme…"), systemImage: "square.and.arrow.down")
             }
             .accessibilityIdentifier("leafspan.settings.importTheme")
+
+            Button {
+                themeImportMode = .typoraCSS
+                showingThemeImporter = true
+            } label: {
+                Label(String(localized: "Import Typora CSS…"), systemImage: "doc.text.fill")
+            }
+            .accessibilityIdentifier("leafspan.settings.importTyporaCSS")
 
             Button {
                 do {
@@ -342,7 +375,7 @@ struct IPadSettingsView: View {
             .accessibilityIdentifier("leafspan.settings.exportStarterTheme")
 
             if appearance.installedCommunityThemes.isEmpty {
-                Text(String(localized: "No imported themes yet. Supports .leafspan-theme files exported from macOS."))
+                Text(String(localized: "No imported themes yet. Supports .leafspan-theme and Typora .css files."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {

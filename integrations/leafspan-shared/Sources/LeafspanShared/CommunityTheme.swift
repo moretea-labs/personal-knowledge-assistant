@@ -602,7 +602,11 @@ public struct LeafspanCommunityThemeStore: Sendable {
         return targetURL.standardizedFileURL
     }
 
-    private func readBoundedRegularFile(_ url: URL, allowedExtensions: Set<String>) throws -> Data {
+    private func readBoundedRegularFile(
+        _ url: URL,
+        allowedExtensions: Set<String>,
+        maxBytes: Int = Self.maxBytes
+    ) throws -> Data {
         guard allowedExtensions.contains(url.pathExtension.lowercased()),
               !Self.isSymbolicLink(at: url),
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
@@ -615,14 +619,14 @@ public struct LeafspanCommunityThemeStore: Sendable {
               size > 0 else {
             throw LeafspanCommunityThemeError.invalidFile
         }
-        guard size <= Self.maxBytes else {
+        guard size <= maxBytes else {
             throw LeafspanCommunityThemeError.fileTooLarge
         }
         let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         guard !data.isEmpty else {
             throw LeafspanCommunityThemeError.invalidFile
         }
-        guard data.count <= Self.maxBytes else {
+        guard data.count <= maxBytes else {
             throw LeafspanCommunityThemeError.fileTooLarge
         }
         return data
@@ -673,13 +677,49 @@ public struct LeafspanCommunityThemeStore: Sendable {
         }
         let data = try readBoundedRegularFile(url, allowedExtensions: Self.importableExtensions)
         let theme = try Self.decode(data)
+        try persistTheme(theme)
+        return theme
+    }
+
+    @discardableResult
+    public func importTyporaCSS(_ url: URL) throws -> TyporaThemeConversionResult {
+        let needsAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if needsAccess { url.stopAccessingSecurityScopedResource() }
+        }
+        let data = try readBoundedRegularFile(
+            url,
+            allowedExtensions: ["css"],
+            maxBytes: TyporaThemeConverter.maxCSSBytes
+        )
+        guard case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+            throw LeafspanCommunityThemeError.invalidFile
+        }
+        let stem = url.deletingPathExtension().lastPathComponent
+        let cleanedStem = stem
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = cleanedStem.isEmpty ? "Typora Imported" : "Typora " + cleanedStem.capitalized
+        let result = try TyporaThemeConverter.convert(
+            css: decoded.textNormalizedLF,
+            id: "typora-" + stem.lowercased(),
+            name: displayName
+        )
+        if let error = result.theme.validationError() {
+            throw LeafspanCommunityThemeError.validationFailed(error)
+        }
+        try persistTheme(result.theme)
+        return result
+    }
+
+    private func persistTheme(_ theme: LeafspanCommunityTheme) throws {
         guard !Self.isSymbolicLink(at: directoryURL) else {
             throw LeafspanCommunityThemeError.invalidFile
         }
         try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: directoryURL, withIntermediateDirectories: true)
         let targetURL = try validatedStoredFileURL(for: theme.id)
         try LeafspanCoordinatedFileIO.coordinatedWrite(encode(theme), to: targetURL)
-        return theme
     }
 
     public func export(_ theme: LeafspanCommunityTheme, to url: URL) throws {

@@ -468,8 +468,9 @@
 "Settings" = "設定";
 "Settings…" = "設定…";
 "Import Theme…" = "テーマを読み込む…";
+"Import Typora CSS…" = "Typora CSS を読み込む…";
 "Export Theme Template…" = "テーマテンプレートを書き出す…";
-"No imported themes yet. Supports .leafspan-theme files exported from macOS." = "読み込まれたテーマはまだありません。macOS 版から書き出した .leafspan-theme ファイルに対応しています。";
+"No imported themes yet. Supports .leafspan-theme and Typora .css files." = "読み込まれたテーマはまだありません。.leafspan-theme と Typora .css ファイルに対応しています。";
 "Apply" = "適用";
 "Applied theme" = "テーマを適用しました";
 "Removed theme" = "テーマを削除しました";
@@ -494,6 +495,7 @@
 "Checked purchases" = "購入状態を確認しました";
 "Theme Error" = "テーマエラー";
 "Imported theme \"%@\"" = "テーマ「%@」を読み込みました";
+"Imported %@ (%lld rules mapped, %lld skipped)" = "「%@」を読み込みました（%lld 件変換、%lld 件スキップ）";
 "Create Starter Guide" = "スターターガイドを作成";
 "Tags" = "タグ";
 "Clear Tag Filter" = "タグ絞り込みをクリア";

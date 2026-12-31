@@ -4052,4 +4052,74 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertFalse(pinnedCard.exists)
         try saveShot("short_notes_after_filtered_batch_delete.png")
     }
+
+    @MainActor
+    func testAppearancePopoverAndSettingsCommunityThemeControls() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let appearanceButton = app.buttons["Appearance"]
+        if appearanceButton.waitForExistence(timeout: 5) {
+            appearanceButton.tap()
+        } else {
+            let moreMenu = app.buttons["leafspan.library.moreMenu"]
+            XCTAssertTrue(moreMenu.waitForExistence(timeout: 5))
+            moreMenu.tap()
+            let appearanceMenuItem = app.buttons["Appearance"]
+            XCTAssertTrue(appearanceMenuItem.waitForExistence(timeout: 5))
+            appearanceMenuItem.tap()
+        }
+
+        let lightButton = app.buttons["Light"]
+        if lightButton.waitForExistence(timeout: 3) {
+            lightButton.tap()
+        }
+        let lapisCard = app.buttons["leafspan.appearance.themePreset.lapis"]
+        XCTAssertTrue(lapisCard.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["leafspan.appearance.themePreset.newsprint"].exists)
+        XCTAssertTrue(app.buttons["leafspan.appearance.themePreset.matcha"].exists)
+        XCTAssertTrue(app.buttons["leafspan.appearance.readingScale.comfortable"].isHittable)
+        lapisCard.tap()
+        try saveShot("appearance_popover_light.png")
+
+        let darkButton = app.buttons["Dark"]
+        if darkButton.waitForExistence(timeout: 3) {
+            darkButton.tap()
+            try saveShot("appearance_popover_dark.png")
+        }
+
+        let openSettings = app.buttons["leafspan.appearance.openSettings"]
+        XCTAssertTrue(openSettings.waitForExistence(timeout: 5))
+        openSettings.tap()
+
+        let importTheme = app.buttons["leafspan.settings.importTheme"]
+        XCTAssertTrue(importTheme.waitForExistence(timeout: 6))
+        let importTyporaCSS = app.buttons["leafspan.settings.importTyporaCSS"]
+        XCTAssertTrue(importTyporaCSS.waitForExistence(timeout: 4))
+        let exportStarter = app.buttons["leafspan.settings.exportStarterTheme"]
+        XCTAssertTrue(exportStarter.waitForExistence(timeout: 4))
+        XCTAssertTrue(importTheme.isHittable)
+        XCTAssertTrue(importTyporaCSS.isHittable)
+        try saveShot("settings_community_themes.png")
+
+        let doneSettings = app.buttons["leafspan.settings.done"]
+        XCTAssertTrue(doneSettings.waitForExistence(timeout: 5))
+        doneSettings.tap()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5) || app.buttons["leafspan.library.moreMenu"].waitForExistence(timeout: 5))
+    }
 }

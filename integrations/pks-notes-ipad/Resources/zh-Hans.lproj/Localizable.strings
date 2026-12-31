@@ -468,8 +468,9 @@
 "Settings" = "设置";
 "Settings…" = "设置…";
 "Import Theme…" = "导入主题…";
+"Import Typora CSS…" = "导入 Typora CSS…";
 "Export Theme Template…" = "导出主题模板…";
-"No imported themes yet. Supports .leafspan-theme files exported from macOS." = "暂无已导入的主题，支持直接导入 macOS 版导出的 .leafspan-theme 文件。";
+"No imported themes yet. Supports .leafspan-theme and Typora .css files." = "暂无已导入的主题，支持 .leafspan-theme 与 Typora .css 文件。";
 "Apply" = "应用";
 "Applied theme" = "已应用主题";
 "Removed theme" = "已删除主题";
@@ -494,6 +495,7 @@
 "Checked purchases" = "已检查购买记录";
 "Theme Error" = "主题错误";
 "Imported theme \"%@\"" = "已导入主题“%@”";
+"Imported %@ (%lld rules mapped, %lld skipped)" = "已导入「%@」（映射 %lld 条规则，跳过 %lld 条）";
 "Create Starter Guide" = "创建上手指南";
 "Tags" = "标签";
 "Clear Tag Filter" = "清除标签筛选";

@@ -468,8 +468,9 @@
 "Settings" = "Settings";
 "Settings…" = "Settings…";
 "Import Theme…" = "Import Theme…";
+"Import Typora CSS…" = "Import Typora CSS…";
 "Export Theme Template…" = "Export Theme Template…";
-"No imported themes yet. Supports .leafspan-theme files exported from macOS." = "No imported themes yet. Supports .leafspan-theme files exported from macOS.";
+"No imported themes yet. Supports .leafspan-theme and Typora .css files." = "No imported themes yet. Supports .leafspan-theme and Typora .css files.";
 "Apply" = "Apply";
 "Applied theme" = "Applied theme";
 "Removed theme" = "Removed theme";
@@ -494,6 +495,7 @@
 "Checked purchases" = "Checked purchases";
 "Theme Error" = "Theme Error";
 "Imported theme \"%@\"" = "Imported theme \"%@\"";
+"Imported %@ (%lld rules mapped, %lld skipped)" = "Imported %@ (%lld rules mapped, %lld skipped)";
 "Create Starter Guide" = "Create Starter Guide";
 "Tags" = "Tags";
 "Clear Tag Filter" = "Clear Tag Filter";
