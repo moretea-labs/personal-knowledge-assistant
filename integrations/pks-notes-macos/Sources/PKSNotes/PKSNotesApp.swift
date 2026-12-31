@@ -6089,7 +6089,23 @@ struct NotesWindow: View {
         }
     }
 
-    @ViewBuilder
+    private var fileActionHandlers: WorkspaceFileActionHandlers {
+        WorkspaceFileActionHandlers(
+            beginNewNote: { beginNewNote(in: $0) },
+            beginNewFolder: { beginNewFolder(in: $0) },
+            importAsEditableMindMap: { importAsEditableMindMap($0) },
+            openTwoFilesSideBySide: { openTwoFilesSideBySide($0, $1) },
+            openInSplitPane: { openInSplitPane($0) },
+            openInPrimaryPane: { url in
+                activePane = .primary
+                model.openFile(url)
+            },
+            beginRename: { beginRename($0) },
+            chooseDestination: { chooseDestination(for: $0, copying: $1) },
+            requestMoveToTrash: { requestMoveToTrash($0) }
+        )
+    }
+
     private func fileActions(
         _ url: URL,
         includesOpenInLeafspanAction: Bool = true,
@@ -6097,163 +6113,29 @@ struct NotesWindow: View {
         knownCanManage: Bool? = nil,
         knownIsCloudOnly: Bool = false
     ) -> some View {
-        let isFolder = knownIsFolder
-            ?? ((try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-                && !WorkspaceFiles.isOpaqueDocumentPackage(url))
-        // Menu rendering runs as part of SwiftUI view updates. Keep presentation
-        // eligibility lexical and cheap; every mutating action revalidates with
-        // NotesModel.canManage immediately before touching the filesystem.
-        let canManage = knownCanManage ?? canPresentManageActions(for: url)
-
-        if isFolder {
-            folderFileActions(url, canManage: canManage)
-        } else {
-            documentFileActions(
-                url,
-                includesOpenInLeafspanAction: includesOpenInLeafspanAction,
-                canManage: canManage,
-                knownIsCloudOnly: knownIsCloudOnly
-            )
-        }
+        WorkspaceFileContextActionsView(
+            url: url,
+            includesOpenInLeafspanAction: includesOpenInLeafspanAction,
+            knownIsFolder: knownIsFolder,
+            knownCanManage: knownCanManage,
+            knownIsCloudOnly: knownIsCloudOnly,
+            model: model,
+            language: language,
+            multiSelectedSidebarURLs: multiSelectedSidebarURLs,
+            hasSecondaryPane: secondaryPane != nil,
+            handlers: fileActionHandlers
+        )
     }
 
-    @ViewBuilder
-    private func folderFileActions(_ url: URL, canManage: Bool) -> some View {
-        Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
-            beginNewNote(in: url)
-        }
-        Button(language.text("New Folder…"), systemImage: "folder.badge.plus") {
-            beginNewFolder(in: url)
-        }
-        Divider()
-        WorkspaceCloudFolderDownloadMenuItem(url: url, model: model, language: language)
-        Button(language.text("Show in Finder"), systemImage: "folder") {
-            model.revealInFinder(url)
-        }
-        if canManage {
-            manageFileActions(url)
-        }
-    }
-
-    @ViewBuilder
-    private func documentFileActions(
-        _ url: URL,
-        includesOpenInLeafspanAction: Bool,
-        canManage: Bool,
-        knownIsCloudOnly: Bool = false
-    ) -> some View {
-        if ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) {
-            Button(language.text("Import as Editable Mind Map"),
-                   systemImage: "point.3.connected.trianglepath.dotted") {
-                importAsEditableMindMap(url)
-            }
-            Divider()
-        }
-        documentOpenActions(url, includesOpenInLeafspanAction: includesOpenInLeafspanAction)
-        WorkspaceCloudFileDownloadMenuItem(url: url, isCloudOnly: knownIsCloudOnly, model: model, language: language)
-        Button(language.text("Quick Look"), systemImage: "eye") {
-            SidebarQuickLookPresenter.shared.preview(url: url)
-        }
-        Button(language.text("Show in Finder"), systemImage: "folder") {
-            model.revealInFinder(url)
-        }
-        Button(language.text("Copy Absolute Path"), systemImage: "doc.on.doc") {
-            model.copySource(WorkspacePathPresentation.canonicalAbsolutePath(for: url))
-        }
-        ShareLink(item: url) {
-            Label(language.text("Share…"), systemImage: "square.and.arrow.up")
-        }
-        if model.selected == url, model.isDirty {
-            Button(language.text("Save Draft Copy"), systemImage: "doc.badge.plus") {
-                model.saveDraftCopy()
-            }
-            .accessibilityIdentifier("pks-save-draft-copy")
-        }
-        MarkdownFileContextActionsView(url: url, model: model, language: language)
-        if canManage {
-            manageFileActions(url)
-        }
-    }
-
-    @ViewBuilder
-    private func documentOpenActions(_ url: URL, includesOpenInLeafspanAction: Bool) -> some View {
-        if WorkspaceFiles.opensInsideLeafspan(url) {
-            if includesOpenInLeafspanAction {
-                Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
-                    model.openTransientFile(url)
-                }
-            }
-            if multiSelectedSidebarURLs.count >= 2 {
-                Button(language.text("Open Selected 2 Files Side by Side"), systemImage: "rectangle.split.2x1") {
-                    openTwoFilesSideBySide(multiSelectedSidebarURLs[0], multiSelectedSidebarURLs[1])
-                }
-                Divider()
-            }
-            Button(language.text("Open in Right Pane"), systemImage: "rectangle.split.2x1") {
-                openInSplitPane(url)
-            }
-            if secondaryPane != nil {
-                Button(language.text("Open in Left Pane"), systemImage: "sidebar.left") {
-                    activePane = .primary
-                    model.openFile(url)
-                }
-            }
-        } else {
-            Button(language.text("Open with Default App"), systemImage: "arrow.up.right.square") {
-                model.openInDefaultApp(url)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func manageFileActions(_ url: URL) -> some View {
-        Divider()
-        Button(language.text("Rename…"), systemImage: "pencil") {
-            beginRename(url)
-        }
-        .disabled(model.fileOperationInProgress != nil)
-        Button(language.text("Move to Folder…"), systemImage: "folder.badge.gearshape") {
-            chooseDestination(for: url, copying: false)
-        }
-        .disabled(model.fileOperationInProgress != nil)
-        Button(language.text("Copy to Folder…"), systemImage: "doc.on.doc") {
-            chooseDestination(for: url, copying: true)
-        }
-        .disabled(model.fileOperationInProgress != nil)
-        Button(role: .destructive) {
-            requestMoveToTrash(url)
-        } label: {
-            Label(language.text("Move to Trash"), systemImage: "trash")
-        }
-        .disabled(model.fileOperationInProgress != nil)
-    }
-
-    private func canPresentManageActions(for item: URL) -> Bool {
-        guard let root = model.root else { return false }
-        let rootPath = root.standardizedFileURL.path
-        let path = item.standardizedFileURL.path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        return path.hasPrefix(prefix)
-    }
-
-    @ViewBuilder
     private func resultActions(_ hit: SearchHit) -> some View {
-        if let file = hit.localFileURL {
-            // SearchHit is a document/chunk result. Local sources resolve to files,
-            // never directory navigation rows, so avoid synchronous metadata I/O.
-            fileActions(file, knownIsFolder: false)
-        } else if let link = hit.webURL {
-            Button(language.text("Open Source in Browser"), systemImage: "globe") {
-                model.openSourceLink(link)
-            }
-            Button(language.text("Copy Source Link"), systemImage: "link") {
-                model.copySource(link.absoluteString)
-            }
-        } else {
-            Button(language.text("Copy Source Identifier"), systemImage: "doc.on.doc") {
-                model.copySource(hit.uri)
-            }
-        }
+        WorkspaceSearchResultContextActionsView(
+            hit: hit,
+            model: model,
+            language: language,
+            multiSelectedSidebarURLs: multiSelectedSidebarURLs,
+            hasSecondaryPane: secondaryPane != nil,
+            handlers: fileActionHandlers
+        )
     }
 
     private func chooseDestination(for item: URL, copying: Bool) {
