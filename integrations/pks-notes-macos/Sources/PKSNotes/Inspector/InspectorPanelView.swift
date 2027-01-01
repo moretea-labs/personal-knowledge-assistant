@@ -62,6 +62,7 @@ struct InspectorPanelView: View {
     var onLoadMoreCloudBacklinks: (() -> Void)? = nil
 
     @State private var selectedAnnotationColorFilter: PDFHighlightColor?
+    @State private var annotationSearchQuery: String = ""
 
     var body: some View {
         auxiliaryListPanel
@@ -695,6 +696,11 @@ struct InspectorPanelView: View {
             hasWorkspaceRoot: model.root != nil,
             hasAnnotations: !allItems.isEmpty,
             selectedColorFilter: $selectedAnnotationColorFilter,
+            searchQuery: $annotationSearchQuery,
+            canUndo: pdfAnnotationStore.canUndo(for: pdf, in: model.root),
+            canRedo: pdfAnnotationStore.canRedo(for: pdf, in: model.root),
+            onUndo: { pdfAnnotationStore.undo(for: pdf, in: model.root) },
+            onRedo: { pdfAnnotationStore.redo(for: pdf, in: model.root) },
             onStartStudyReview: onStartPDFStudyReview,
             onExportStudyDigest: onExportPDFStudyDigest,
             onExportAnnotations: onExportPDFAnnotations,
@@ -705,14 +711,22 @@ struct InspectorPanelView: View {
     @ViewBuilder
     private func pdfAnnotationsListContent(pdf: URL) -> some View {
         let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
-        let filtered = selectedAnnotationColorFilter == nil ? allItems : allItems.filter { $0.color == selectedAnnotationColorFilter }
-        let visibleCitedRegions = selectedAnnotationColorFilter == nil ? pdfReaderController.citedRegions : []
+        let trimmedQuery = annotationSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = pdfAnnotationStore.searchAnnotations(
+            for: pdf,
+            in: model.root,
+            query: trimmedQuery,
+            color: selectedAnnotationColorFilter
+        )
+        let visibleCitedRegions = (selectedAnnotationColorFilter == nil && trimmedQuery.isEmpty) ? pdfReaderController.citedRegions : []
 
         if filtered.isEmpty && visibleCitedRegions.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text(selectedAnnotationColorFilter == nil
-                     ? language.localized(en: "No PDF highlights yet", zh: "暂无 PDF 批注", ja: "PDF のハイライトはまだありません")
-                     : language.localized(en: "No highlights in this color", zh: "该颜色下暂无批注", ja: "この色のハイライトはありません"))
+                Text(!trimmedQuery.isEmpty
+                     ? language.localized(en: "No matching highlights", zh: "没有匹配的批注", ja: "一致するハイライトがありません")
+                     : (selectedAnnotationColorFilter == nil
+                        ? language.localized(en: "No PDF highlights yet", zh: "暂无 PDF 批注", ja: "PDF のハイライトはまだありません")
+                        : language.localized(en: "No highlights in this color", zh: "该颜色下暂无批注", ja: "この色のハイライトはありません")))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                 if allItems.isEmpty {

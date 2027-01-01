@@ -579,7 +579,135 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertEqual(reloadedB.first?.color, .green)
     }
 
-    func testMacPDFJumpArrivalMessageAndCitedAnnotationRendererCoverage() throws {
+    @MainActor
+    func testPDFAnnotationStoreUndoRedoCoversCreateEditRecolorDeleteAndRebase() async throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfA = root.appendingPathComponent("PaperA.pdf")
+        let pdfB = root.appendingPathComponent("PaperB.pdf")
+        let renamedA = root.appendingPathComponent("PaperA-Renamed.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfA)
+        try Data("%PDF-1.4\n".utf8).write(to: pdfB)
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+        XCTAssertFalse(store.canUndo(for: pdfA, in: root))
+        XCTAssertFalse(store.canRedo(for: pdfA, in: root))
+
+        // 1. Add -> edit note -> recolor -> delete on PaperA, plus independent entry on PaperB.
+        let annA = store.add(pdf: pdfA, in: root, page: 3, quote: "Gradient descent converges", note: "Initial note", color: .yellow, anchor: nil)
+        let annB = store.add(pdf: pdfB, in: root, page: 1, quote: "Unrelated paper", note: "Keep intact", color: .blue, anchor: nil)
+        XCTAssertTrue(store.canUndo(for: pdfA, in: root))
+        XCTAssertFalse(store.canRedo(for: pdfA, in: root))
+
+        // No-op edits must not pollute undo history.
+        store.updateNote(id: annA.id, for: pdfA, in: root, note: "  Initial note  ")
+        store.updateColor(id: annA.id, for: pdfA, in: root, color: .yellow)
+
+        store.updateNote(id: annA.id, for: pdfA, in: root, note: "Updated insight")
+        store.updateColor(id: annA.id, for: pdfA, in: root, color: .green)
+        store.delete(id: annA.id, for: pdfA, in: root)
+        XCTAssertTrue(store.annotations(for: pdfA, in: root).isEmpty)
+
+        // Undo delete restores item with updated note & green color.
+        XCTAssertTrue(store.undo(for: pdfA, in: root))
+        XCTAssertEqual(store.annotations(for: pdfA, in: root).count, 1)
+        XCTAssertEqual(store.annotations(for: pdfA, in: root).first?.note, "Updated insight")
+        XCTAssertEqual(store.annotations(for: pdfA, in: root).first?.color, .green)
+        XCTAssertTrue(store.canRedo(for: pdfA, in: root))
+
+        // Undo recolor -> yellow.
+        XCTAssertTrue(store.undo(for: pdfA, in: root))
+        XCTAssertEqual(store.annotations(for: pdfA, in: root).first?.color, .yellow)
+
+        // Undo edit note -> Initial note.
+        XCTAssertTrue(store.undo(for: pdfA, in: root))
+        XCTAssertEqual(store.annotations(for: pdfA, in: root).first?.note, "Initial note")
+
+        // Undo add -> empty on PaperA, while PaperB remains untouched.
+        XCTAssertTrue(store.undo(for: pdfA, in: root))
+        XCTAssertTrue(store.annotations(for: pdfA, in: root).isEmpty)
+        XCTAssertFalse(store.canUndo(for: pdfA, in: root))
+        XCTAssertEqual(store.annotations(for: pdfB, in: root).map(\.id), [annB.id])
+
+        // Redo add + edit + recolor.
+        XCTAssertTrue(store.redo(for: pdfA, in: root))
+        XCTAssertTrue(store.redo(for: pdfA, in: root))
+        XCTAssertTrue(store.redo(for: pdfA, in: root))
+        XCTAssertEqual(store.annotations(for: pdfA, in: root).first?.note, "Updated insight")
+        XCTAssertEqual(store.annotations(for: pdfA, in: root).first?.color, .green)
+
+        // Renaming PaperA must rebase its undo/redo stacks cleanly.
+        store.replacePath(pdfA, with: renamedA, in: root)
+        XCTAssertFalse(store.canUndo(for: pdfA, in: root))
+        XCTAssertTrue(store.canUndo(for: renamedA, in: root))
+        XCTAssertTrue(store.canRedo(for: renamedA, in: root))
+
+        // A new mutation clears the redo stack.
+        store.updateNote(id: annA.id, for: renamedA, in: root, note: "Post-rename note")
+        XCTAssertFalse(store.canRedo(for: renamedA, in: root))
+        XCTAssertTrue(store.undo(for: renamedA, in: root))
+        XCTAssertEqual(store.annotations(for: renamedA, in: root).first?.note, "Updated insight")
+
+        // Verify persisted disk sidecar reflects undo state.
+        let sidecarURL = root.appendingPathComponent(".leafspan/pdf-annotations.json")
+        for _ in 0..<60 {
+            if let text = try? String(contentsOf: sidecarURL, encoding: .utf8),
+               text.contains("Updated insight"),
+               text.contains("PaperA-Renamed.pdf") {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let diskText = try String(contentsOf: sidecarURL, encoding: .utf8)
+        XCTAssertTrue(diskText.contains("Updated insight"))
+        XCTAssertTrue(diskText.contains("PaperA-Renamed.pdf"))
+        XCTAssertFalse(diskText.contains("Post-rename note"))
+    }
+
+    @MainActor
+    func testPDFAnnotationStoreSearchMatchesCommentsQuotesPagesCJKAndColorFilter() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfA = root.appendingPathComponent("Transformer.pdf")
+        let pdfB = root.appendingPathComponent("Notes.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfA)
+        try Data("%PDF-1.4\n".utf8).write(to: pdfB)
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+
+        let a1 = store.add(pdf: pdfA, in: root, page: 2, quote: "Attention Is All You Need", note: "核心架构结论", color: .yellow, anchor: nil)
+        let a2 = store.add(pdf: pdfA, in: root, page: 5, quote: "Scaled Dot-Product Attention", note: "Follow up on softmax scaling", color: .green, anchor: nil)
+        let b1 = store.add(pdf: pdfB, in: root, page: 8, quote: "日本語の抜粋テキスト", note: "重要ポイント", color: .green, anchor: nil)
+
+        // Empty query returns all annotations in page order.
+        XCTAssertEqual(store.searchAnnotations(for: pdfA, in: root, query: "   ").map(\.id), [a1.id, a2.id])
+
+        // Case-insensitive quote match.
+        XCTAssertEqual(store.searchAnnotations(for: pdfA, in: root, query: "attention").map(\.id), [a1.id, a2.id])
+
+        // Multi-term AND match across quote + comment.
+        XCTAssertEqual(store.searchAnnotations(for: pdfA, in: root, query: "attention softmax").map(\.id), [a2.id])
+
+        // CJK comment match.
+        XCTAssertEqual(store.searchAnnotations(for: pdfA, in: root, query: "核心架构").map(\.id), [a1.id])
+
+        // Page number match.
+        XCTAssertEqual(store.searchAnnotations(for: pdfA, in: root, query: "p.5").map(\.id), [a2.id])
+
+        // Combined query + color filter.
+        XCTAssertEqual(store.searchAnnotations(for: pdfA, in: root, query: "attention", color: .green).map(\.id), [a2.id])
+        XCTAssertTrue(store.searchAnnotations(for: pdfA, in: root, query: "核心架构", color: .green).isEmpty)
+
+        // Workspace-wide search across multiple PDFs including Japanese text.
+        XCTAssertEqual(store.searchAllAnnotations(query: "抜粋").map(\.id), [b1.id])
+        XCTAssertEqual(store.searchAllAnnotations(query: "", color: .green).map(\.id), [b1.id, a2.id])
+    }
+
+        func testMacPDFJumpArrivalMessageAndCitedAnnotationRendererCoverage() throws {
         let anchor = try XCTUnwrap(PDFSourceAnchor(
             page: 2,
             normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.05)],

@@ -128,8 +128,46 @@ final class PDFAnnotationStore: ObservableObject {
         case replace(old: URL, new: URL, root: URL)
     }
 
+    private enum AnnotationMutation: Equatable, Sendable {
+        case add(PDFStudyAnnotation)
+        case delete(PDFStudyAnnotation, index: Int)
+        case updateNote(id: UUID, oldNote: String, newNote: String)
+        case updateColor(id: UUID, oldColor: PDFHighlightColor, newColor: PDFHighlightColor)
+
+        func rebasing(pdfKey newKey: String) -> AnnotationMutation {
+            switch self {
+            case .add(let item):
+                return .add(Self.rebased(item, pdfKey: newKey))
+            case .delete(let item, let index):
+                return .delete(Self.rebased(item, pdfKey: newKey), index: index)
+            case .updateNote, .updateColor:
+                return self
+            }
+        }
+
+        private static func rebased(_ item: PDFStudyAnnotation, pdfKey: String) -> PDFStudyAnnotation {
+            PDFStudyAnnotation(
+                id: item.id,
+                pdfKey: pdfKey,
+                page: item.page,
+                quote: item.quote,
+                note: item.note,
+                color: item.color,
+                anchor: item.anchor,
+                createdAt: item.createdAt,
+                kind: item.kind,
+                isEmbedded: item.isEmbedded
+            )
+        }
+    }
+
+    static let maxUndoHistoryPerPDF = 100
+
     @Published private(set) var annotationsByPDF: [String: [PDFStudyAnnotation]] = [:]
     @Published private(set) var embeddedByPDF: [String: [PDFStudyAnnotation]] = [:]
+    @Published private(set) var historyRevision: UInt64 = 0
+    private var undoStacksByPDF: [String: [AnnotationMutation]] = [:]
+    private var redoStacksByPDF: [String: [AnnotationMutation]] = [:]
     private var loadedRootPath: String?
     private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
@@ -170,6 +208,7 @@ final class PDFAnnotationStore: ObservableObject {
         deletedIDsDuringLoad.removeAll()
         pendingPathMutationsDuringLoad.removeAll()
         hasInFlightMutationDuringLoad = false
+        clearAllHistory()
 
         if !annotationsByPDF.isEmpty {
             annotationsByPDF = [:]
@@ -217,6 +256,7 @@ final class PDFAnnotationStore: ObservableObject {
             pendingPathMutationsDuringLoad.append(.remove(item: item, root: rootURL))
             hasInFlightMutationDuringLoad = true
         }
+        removeHistory(forPath: item, in: rootURL)
         let changed = Self.applyRemovePath(item, in: rootURL, to: &annotationsByPDF)
         if changed {
             scheduleSave(for: rootURL)
@@ -230,6 +270,7 @@ final class PDFAnnotationStore: ObservableObject {
             pendingPathMutationsDuringLoad.append(.replace(old: old, new: new, root: rootURL))
             hasInFlightMutationDuringLoad = true
         }
+        rebaseHistory(old: old, new: new, in: rootURL)
         let changed = Self.applyReplacePath(old, with: new, in: rootURL, to: &annotationsByPDF)
         if changed {
             scheduleSave(for: rootURL)
@@ -332,7 +373,9 @@ final class PDFAnnotationStore: ObservableObject {
         var list = annotationsByPDF[key] ?? []
         list.append(entry)
         annotationsByPDF[key] = list
+        recordUndo(.add(entry), forKey: key)
         if loadTask != nil {
+            deletedIDsDuringLoad.remove(entry.id)
             hasInFlightMutationDuringLoad = true
         }
         scheduleSave(for: root)
@@ -344,8 +387,12 @@ final class PDFAnnotationStore: ObservableObject {
         let key = Self.pdfKey(for: pdf, in: root)
         guard var list = annotationsByPDF[key],
               let idx = list.firstIndex(where: { $0.id == id }) else { return }
-        list[idx].note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previous = list[idx].note
+        guard previous != normalized else { return }
+        list[idx].note = normalized
         annotationsByPDF[key] = list
+        recordUndo(.updateNote(id: id, oldNote: previous, newNote: normalized), forKey: key)
         if loadTask != nil {
             hasInFlightMutationDuringLoad = true
         }
@@ -356,8 +403,11 @@ final class PDFAnnotationStore: ObservableObject {
         let key = Self.pdfKey(for: pdf, in: root)
         guard var list = annotationsByPDF[key],
               let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        let previous = list[idx].color
+        guard previous != color else { return }
         list[idx].color = color
         annotationsByPDF[key] = list
+        recordUndo(.updateColor(id: id, oldColor: previous, newColor: color), forKey: key)
         if loadTask != nil {
             hasInFlightMutationDuringLoad = true
         }
@@ -370,14 +420,242 @@ final class PDFAnnotationStore: ObservableObject {
             deletedIDsDuringLoad.insert(id)
             hasInFlightMutationDuringLoad = true
         }
-        guard var list = annotationsByPDF[key] else { return }
-        list.removeAll { $0.id == id }
+        guard var list = annotationsByPDF[key],
+              let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        let removed = list.remove(at: idx)
         if list.isEmpty {
             annotationsByPDF.removeValue(forKey: key)
         } else {
             annotationsByPDF[key] = list
         }
+        recordUndo(.delete(removed, index: idx), forKey: key)
         scheduleSave(for: root)
+    }
+
+    func canUndo(for pdf: URL, in root: URL?) -> Bool {
+        let key = Self.pdfKey(for: pdf, in: root)
+        return !(undoStacksByPDF[key]?.isEmpty ?? true)
+    }
+
+    func canRedo(for pdf: URL, in root: URL?) -> Bool {
+        let key = Self.pdfKey(for: pdf, in: root)
+        return !(redoStacksByPDF[key]?.isEmpty ?? true)
+    }
+
+    @discardableResult
+    func undo(for pdf: URL, in root: URL?) -> Bool {
+        let key = Self.pdfKey(for: pdf, in: root)
+        guard var stack = undoStacksByPDF[key], let mutation = stack.popLast() else {
+            return false
+        }
+        if stack.isEmpty {
+            undoStacksByPDF.removeValue(forKey: key)
+        } else {
+            undoStacksByPDF[key] = stack
+        }
+        applyMutation(mutation, isUndo: true, key: key)
+        var redoStack = redoStacksByPDF[key] ?? []
+        redoStack.append(mutation)
+        if redoStack.count > Self.maxUndoHistoryPerPDF {
+            redoStack.removeFirst(redoStack.count - Self.maxUndoHistoryPerPDF)
+        }
+        redoStacksByPDF[key] = redoStack
+        historyRevision &+= 1
+        scheduleSave(for: root)
+        return true
+    }
+
+    @discardableResult
+    func redo(for pdf: URL, in root: URL?) -> Bool {
+        let key = Self.pdfKey(for: pdf, in: root)
+        guard var stack = redoStacksByPDF[key], let mutation = stack.popLast() else {
+            return false
+        }
+        if stack.isEmpty {
+            redoStacksByPDF.removeValue(forKey: key)
+        } else {
+            redoStacksByPDF[key] = stack
+        }
+        applyMutation(mutation, isUndo: false, key: key)
+        var undoStack = undoStacksByPDF[key] ?? []
+        undoStack.append(mutation)
+        if undoStack.count > Self.maxUndoHistoryPerPDF {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoHistoryPerPDF)
+        }
+        undoStacksByPDF[key] = undoStack
+        historyRevision &+= 1
+        scheduleSave(for: root)
+        return true
+    }
+
+    func searchAnnotations(
+        for pdf: URL,
+        in root: URL?,
+        query: String,
+        color: PDFHighlightColor? = nil
+    ) -> [PDFStudyAnnotation] {
+        let base = annotations(for: pdf, in: root)
+        return Self.filterAnnotations(base, query: query, color: color)
+    }
+
+    func searchAllAnnotations(
+        query: String,
+        color: PDFHighlightColor? = nil
+    ) -> [PDFStudyAnnotation] {
+        var all: [PDFStudyAnnotation] = []
+        for items in annotationsByPDF.values {
+            all.append(contentsOf: items)
+        }
+        for items in embeddedByPDF.values {
+            all.append(contentsOf: items)
+        }
+        let sorted = all.sorted { lhs, rhs in
+            if lhs.pdfKey != rhs.pdfKey { return lhs.pdfKey < rhs.pdfKey }
+            if lhs.page != rhs.page { return lhs.page < rhs.page }
+            return lhs.createdAt < rhs.createdAt
+        }
+        return Self.filterAnnotations(sorted, query: query, color: color)
+    }
+
+    nonisolated static func filterAnnotations(
+        _ annotations: [PDFStudyAnnotation],
+        query: String,
+        color: PDFHighlightColor? = nil
+    ) -> [PDFStudyAnnotation] {
+        let colorFiltered = color == nil ? annotations : annotations.filter { $0.color == color }
+        let terms = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .map { String($0) }
+        guard !terms.isEmpty else { return colorFiltered }
+        return colorFiltered.filter { item in
+            let pageToken = "p.\(item.page) p\(item.page) \(item.page)"
+            return terms.allSatisfy { term in
+                item.note.localizedStandardContains(term)
+                    || item.quote.localizedStandardContains(term)
+                    || pageToken.localizedStandardContains(term)
+            }
+        }
+    }
+
+    private func recordUndo(_ mutation: AnnotationMutation, forKey key: String) {
+        var stack = undoStacksByPDF[key] ?? []
+        stack.append(mutation)
+        if stack.count > Self.maxUndoHistoryPerPDF {
+            stack.removeFirst(stack.count - Self.maxUndoHistoryPerPDF)
+        }
+        undoStacksByPDF[key] = stack
+        redoStacksByPDF.removeValue(forKey: key)
+        historyRevision &+= 1
+    }
+
+    private func applyMutation(_ mutation: AnnotationMutation, isUndo: Bool, key: String) {
+        var list = annotationsByPDF[key] ?? []
+        switch mutation {
+        case .add(let item):
+            if isUndo {
+                list.removeAll { $0.id == item.id }
+                if loadTask != nil {
+                    deletedIDsDuringLoad.insert(item.id)
+                    hasInFlightMutationDuringLoad = true
+                }
+            } else {
+                if !list.contains(where: { $0.id == item.id }) {
+                    list.append(item)
+                }
+                if loadTask != nil {
+                    deletedIDsDuringLoad.remove(item.id)
+                    hasInFlightMutationDuringLoad = true
+                }
+            }
+        case .delete(let item, let index):
+            if isUndo {
+                if !list.contains(where: { $0.id == item.id }) {
+                    let insertIndex = min(max(0, index), list.count)
+                    list.insert(item, at: insertIndex)
+                }
+                if loadTask != nil {
+                    deletedIDsDuringLoad.remove(item.id)
+                    hasInFlightMutationDuringLoad = true
+                }
+            } else {
+                list.removeAll { $0.id == item.id }
+                if loadTask != nil {
+                    deletedIDsDuringLoad.insert(item.id)
+                    hasInFlightMutationDuringLoad = true
+                }
+            }
+        case .updateNote(let id, let oldNote, let newNote):
+            if let idx = list.firstIndex(where: { $0.id == id }) {
+                list[idx].note = isUndo ? oldNote : newNote
+                if loadTask != nil {
+                    hasInFlightMutationDuringLoad = true
+                }
+            }
+        case .updateColor(let id, let oldColor, let newColor):
+            if let idx = list.firstIndex(where: { $0.id == id }) {
+                list[idx].color = isUndo ? oldColor : newColor
+                if loadTask != nil {
+                    hasInFlightMutationDuringLoad = true
+                }
+            }
+        }
+        if list.isEmpty {
+            annotationsByPDF.removeValue(forKey: key)
+        } else {
+            annotationsByPDF[key] = list
+        }
+    }
+
+    private func clearAllHistory() {
+        guard !undoStacksByPDF.isEmpty || !redoStacksByPDF.isEmpty else { return }
+        undoStacksByPDF.removeAll()
+        redoStacksByPDF.removeAll()
+        historyRevision &+= 1
+    }
+
+    private func removeHistory(forPath item: URL, in rootURL: URL) {
+        guard let relative = NoteNavigationStore.relativePath(item, in: rootURL) else { return }
+        let prefix = relative + "/"
+        let oldUndoCount = undoStacksByPDF.count
+        let oldRedoCount = redoStacksByPDF.count
+        undoStacksByPDF = undoStacksByPDF.filter { key, _ in key != relative && !key.hasPrefix(prefix) }
+        redoStacksByPDF = redoStacksByPDF.filter { key, _ in key != relative && !key.hasPrefix(prefix) }
+        if undoStacksByPDF.count != oldUndoCount || redoStacksByPDF.count != oldRedoCount {
+            historyRevision &+= 1
+        }
+    }
+
+    private func rebaseHistory(old: URL, new: URL, in rootURL: URL) {
+        let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
+        var changed = false
+        func rebaseMap(_ map: inout [String: [AnnotationMutation]]) {
+            var moved: [(String, [AnnotationMutation])] = []
+            for (key, entries) in map {
+                let absolute = rootURL.appendingPathComponent(key).standardizedFileURL
+                guard let rebased = mutation.rebased(absolute),
+                      let newKey = NoteNavigationStore.relativePath(rebased, in: rootURL) else { continue }
+                moved.append((newKey, entries.map { $0.rebasing(pdfKey: newKey) }))
+            }
+            guard !moved.isEmpty else { return }
+            changed = true
+            let oldRel = NoteNavigationStore.relativePath(old, in: rootURL)
+            let newRel = NoteNavigationStore.relativePath(new, in: rootURL)
+            if let oldRel {
+                map = map.filter { key, _ in key != oldRel && !key.hasPrefix(oldRel + "/") }
+            }
+            if let newRel {
+                map = map.filter { key, _ in key != newRel && !key.hasPrefix(newRel + "/") }
+            }
+            for (key, entries) in moved {
+                map[key] = entries
+            }
+        }
+        rebaseMap(&undoStacksByPDF)
+        rebaseMap(&redoStacksByPDF)
+        if changed {
+            historyRevision &+= 1
+        }
     }
 
     func exportMarkdown(for pdf: URL, in root: URL, chinese: Bool) -> String {

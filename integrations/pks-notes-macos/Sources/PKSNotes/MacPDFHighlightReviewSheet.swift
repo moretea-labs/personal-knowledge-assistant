@@ -267,6 +267,11 @@ struct MacPDFAnnotationsToolbar: View {
     let hasWorkspaceRoot: Bool
     let hasAnnotations: Bool
     @Binding var selectedColorFilter: PDFHighlightColor?
+    @Binding var searchQuery: String
+    var canUndo: Bool = false
+    var canRedo: Bool = false
+    var onUndo: () -> Void = {}
+    var onRedo: () -> Void = {}
     let onStartStudyReview: () -> Void
     let onExportStudyDigest: () -> Void
     let onExportAnnotations: () -> Void
@@ -275,6 +280,9 @@ struct MacPDFAnnotationsToolbar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             colorFilterRow
+            if hasAnnotations || !searchQuery.isEmpty {
+                searchRow
+            }
             if hasAnnotations || hasWorkspaceRoot {
                 actionRows
             }
@@ -310,7 +318,77 @@ struct MacPDFAnnotationsToolbar: View {
                 colorCircleButton(color)
             }
             Spacer(minLength: 0)
+            if canUndo || canRedo {
+                HStack(spacing: 2) {
+                    Button(action: onUndo) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(canUndo ? Color.primary.opacity(0.75) : Color.secondary.opacity(0.35))
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canUndo)
+                    .help(language.localized(en: "Undo annotation change", zh: "撤销批注修改", ja: "注釈の変更を取り消す"))
+                    .accessibilityLabel(language.localized(en: "Undo annotation change", zh: "撤销批注修改", ja: "注釈の変更を取り消す"))
+                    .accessibilityIdentifier("pks-pdf-annotations-undo")
+
+                    Button(action: onRedo) {
+                        Image(systemName: "arrow.uturn.forward")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(canRedo ? Color.primary.opacity(0.75) : Color.secondary.opacity(0.35))
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canRedo)
+                    .help(language.localized(en: "Redo annotation change", zh: "重做批注修改", ja: "注釈の変更をやり直す"))
+                    .accessibilityLabel(language.localized(en: "Redo annotation change", zh: "重做批注修改", ja: "注釈の変更をやり直す"))
+                    .accessibilityIdentifier("pks-pdf-annotations-redo")
+                }
+            }
         }
+    }
+
+    private var searchRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(
+                language.localized(
+                    en: "Search highlights & notes",
+                    zh: "搜索批注与摘录",
+                    ja: "ハイライトとメモを検索"
+                ),
+                text: $searchQuery
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 11.5))
+            .accessibilityIdentifier("pks-pdf-annotations-search")
+
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(language.localized(en: "Clear search", zh: "清空搜索", ja: "検索をクリア"))
+                .accessibilityLabel(language.localized(en: "Clear search", zh: "清空搜索", ja: "検索をクリア"))
+                .accessibilityIdentifier("pks-pdf-annotations-search-clear")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
     }
 
     private func colorCircleButton(_ color: PDFHighlightColor) -> some View {
