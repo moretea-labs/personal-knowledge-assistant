@@ -9,6 +9,7 @@ public struct LeafspanMarkdownExportOptions: Sendable {
     public let richAssetsDirectory: URL?
     public let inlineRichAssets: Bool
     public let inlineLocalImages: Bool
+    public let leafnotePreviewRenderer: (@Sendable (_ packageURL: URL, _ pageIndex: Int) -> Data?)?
 
     public init(
         title: String,
@@ -17,7 +18,8 @@ public struct LeafspanMarkdownExportOptions: Sendable {
         documentBaseURL: URL? = nil,
         richAssetsDirectory: URL? = LeafspanRichRenderAssets.directoryURL,
         inlineRichAssets: Bool = false,
-        inlineLocalImages: Bool? = nil
+        inlineLocalImages: Bool? = nil,
+        leafnotePreviewRenderer: (@Sendable (_ packageURL: URL, _ pageIndex: Int) -> Data?)? = nil
     ) {
         self.title = title
         self.theme = theme
@@ -26,6 +28,7 @@ public struct LeafspanMarkdownExportOptions: Sendable {
         self.richAssetsDirectory = richAssetsDirectory
         self.inlineRichAssets = inlineRichAssets
         self.inlineLocalImages = inlineLocalImages ?? inlineRichAssets
+        self.leafnotePreviewRenderer = leafnotePreviewRenderer
     }
 }
 
@@ -41,7 +44,9 @@ public enum LeafspanMarkdownHTMLExporter {
 
         let (frontmatter, bodyWithoutFM) = LeafspanTagAndFrontmatterParser.extractFrontmatterAndBody(from: normalized)
         let (referenceMap, bodyClean) = extractReferenceDefinitions(from: bodyWithoutFM)
-        let assetInliner = options.inlineLocalImages ? LeafspanMarkdownHTMLAssetInliner() : nil
+        let assetInliner = options.inlineLocalImages
+            ? LeafspanMarkdownHTMLAssetInliner(leafnotePreviewRenderer: options.leafnotePreviewRenderer)
+            : nil
         let rendered = renderBlocks(
             bodyClean,
             references: referenceMap,

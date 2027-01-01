@@ -800,4 +800,206 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(html.contains("<span class=\"wikilink\">Flow</span>"))
         XCTAssertTrue(html.contains("<span class=\"wikilink\">attachments/Screen Shot.png</span>"))
     }
+
+    func testLeafnoteEmbedsRenderPortablePNGSnapshotsAcrossWikiInlineAndReferenceSyntax() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-html-leafnote-embed-\(UUID().uuidString)", isDirectory: true)
+        let noteDir = rootDir.appendingPathComponent("Vault/Notes", isDirectory: true)
+        let subDir = noteDir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let page1ID = LeafspanInkPageID(rawValue: "page-1")
+        let page2ID = LeafspanInkPageID(rawValue: "page-2")
+        let space = LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 840, height: 1188))
+        let page1 = LeafspanInkPageDescriptor(id: page1ID, coordinateSpace: space)
+        let page2 = LeafspanInkPageDescriptor(id: page2ID, coordinateSpace: space)
+
+        let diagramDescriptor = LeafspanInkDocumentDescriptor(
+            pages: [page1, page2],
+            layers: [],
+            nodes: [
+                LeafspanCanvasNode(id: "n1", pageID: page1ID, shape: .rounded, title: "Client", x: 180, y: 160, width: 160, height: 64),
+                LeafspanCanvasNode(id: "n2", pageID: page1ID, shape: .database, title: "Server", x: 460, y: 160, width: 160, height: 64),
+                LeafspanCanvasNode(id: "n3", pageID: page2ID, shape: .diamond, title: "Page Two Hub", x: 300, y: 260, width: 180, height: 96),
+            ],
+            connectors: [
+                LeafspanCanvasConnector(id: "c1", pageID: page1ID, fromNodeID: "n1", toNodeID: "n2", label: "HTTPS"),
+            ]
+        )
+        try writeLeafnotePackage(at: noteDir.appendingPathComponent("Diagram.leafnote", isDirectory: true), descriptor: diagramDescriptor)
+        try writeLeafnotePackage(at: subDir.appendingPathComponent("Flow.leafnote", isDirectory: true), descriptor: diagramDescriptor)
+
+        let emptyDescriptor = LeafspanInkDocumentDescriptor(pages: [page1], layers: [])
+        try writeLeafnotePackage(at: noteDir.appendingPathComponent("Empty.leafnote", isDirectory: true), descriptor: emptyDescriptor)
+
+        let noteURL = noteDir.appendingPathComponent("Spec.md")
+        let md = """
+        Wiki default: ![[Diagram.leafnote]]
+        Wiki page 2: ![[Diagram.leafnote#page-2|System Flow]]
+        Inline image syntax: ![Architecture](sub/Flow.leafnote#p2)
+        Reference image syntax: ![Ref Diagram][diag]
+        Empty leafnote fallback: ![[Empty.leafnote]]
+
+        [diag]: Diagram.leafnote
+        """
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Leafnote Embeds",
+                documentBaseURL: noteURL,
+                richAssetsDirectory: nil,
+                inlineRichAssets: false,
+                inlineLocalImages: true
+            )
+        )
+
+        XCTAssertTrue(html.contains(".leafspan-leafnote-embed"))
+        XCTAssertFalse(html.contains("file://"))
+        XCTAssertTrue(html.contains("<span class=\"leafspan-leafnote-caption\">Diagram</span>"))
+        XCTAssertTrue(html.contains("<span class=\"leafspan-leafnote-caption\">System Flow</span>"))
+        XCTAssertTrue(html.contains("<span class=\"leafspan-leafnote-caption\">Architecture</span>"))
+        XCTAssertTrue(html.contains("<span class=\"leafspan-leafnote-caption\">Ref Diagram</span>"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">Empty.leafnote</span>"))
+
+        let regex = try NSRegularExpression(pattern: #"<img src="data:image/png;base64,([A-Za-z0-9+/=]+)" alt="([^"]*)">"#)
+        let nsHTML = html as NSString
+        let matches = regex.matches(in: html, range: NSRange(location: 0, length: nsHTML.length))
+        XCTAssertEqual(matches.count, 4, "Expected 4 rendered .leafnote PNG snapshots")
+
+        var base64ByAlt: [String: String] = [:]
+        let pngMagic = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        for match in matches {
+            let b64 = nsHTML.substring(with: match.range(at: 1))
+            let alt = nsHTML.substring(with: match.range(at: 2))
+            let decoded = try XCTUnwrap(Data(base64Encoded: b64), "Invalid base64 PNG for \(alt)")
+            XCTAssertTrue(decoded.starts(with: pngMagic), "Expected valid PNG header for \(alt)")
+            XCTAssertGreaterThan(decoded.count, 200, "Expected non-trivial rendered PNG for \(alt)")
+            base64ByAlt[alt] = b64
+        }
+
+        XCTAssertNotNil(base64ByAlt["Diagram"])
+        XCTAssertNotNil(base64ByAlt["System Flow"])
+        XCTAssertNotEqual(base64ByAlt["Diagram"], base64ByAlt["System Flow"], "Page 1 and Page 2 snapshots should differ")
+        XCTAssertEqual(base64ByAlt["Diagram"], base64ByAlt["Ref Diagram"], "Same package+page should produce identical cached PNG")
+    }
+
+    func testLeafnoteEmbedsEnforceSecurityGuardsCustomRendererAndCaching() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-html-leafnote-sec-\(UUID().uuidString)", isDirectory: true)
+        let noteDir = rootDir.appendingPathComponent("Vault/Notes", isDirectory: true)
+        let outsideDir = rootDir.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let page1ID = LeafspanInkPageID(rawValue: "p1")
+        let space = LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 840, height: 1188))
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: page1ID, coordinateSpace: space)],
+            layers: [],
+            nodes: [LeafspanCanvasNode(id: "n1", pageID: page1ID, shape: .rectangle, title: "Safe", x: 200, y: 200)]
+        )
+
+        let validPkg = noteDir.appendingPathComponent("Valid.leafnote", isDirectory: true)
+        let outsidePkg = outsideDir.appendingPathComponent("Secret.leafnote", isDirectory: true)
+        try writeLeafnotePackage(at: validPkg, descriptor: descriptor)
+        try writeLeafnotePackage(at: outsidePkg, descriptor: descriptor)
+
+        // Symlinked .leafnote directory escaping outside root
+        try FileManager.default.createSymbolicLink(
+            at: noteDir.appendingPathComponent("SymlinkDir.leafnote", isDirectory: true),
+            withDestinationURL: outsidePkg
+        )
+
+        // Symlinked document.json inside an otherwise local .leafnote directory
+        let symlinkManifestPkg = noteDir.appendingPathComponent("SymlinkManifest.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkManifestPkg, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: symlinkManifestPkg.appendingPathComponent("document.json"),
+            withDestinationURL: outsidePkg.appendingPathComponent("document.json")
+        )
+
+        let noteURL = noteDir.appendingPathComponent("Security.md")
+        let md = """
+        First: ![[Valid.leafnote|<script>alert(1)</script>]]
+        Second cached: ![[Valid.leafnote|Cached]]
+        Traversal: ![[../../Outside/Secret.leafnote]]
+        Symlink dir: ![[SymlinkDir.leafnote]]
+        Symlink manifest: ![[SymlinkManifest.leafnote]]
+        Inline traversal: ![Leak](../../Outside/Secret.leafnote)
+        """
+
+        final class RenderCallRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var storage: [(String, Int)] = []
+
+            func record(_ name: String, _ pageIndex: Int) {
+                lock.lock()
+                storage.append((name, pageIndex))
+                lock.unlock()
+            }
+
+            var calls: [(String, Int)] {
+                lock.lock()
+                defer { lock.unlock() }
+                return storage
+            }
+        }
+
+        let fakePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02])
+        let recorder = RenderCallRecorder()
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Leafnote Security",
+                documentBaseURL: noteURL,
+                richAssetsDirectory: nil,
+                inlineRichAssets: false,
+                inlineLocalImages: true,
+                leafnotePreviewRenderer: { packageURL, pageIndex in
+                    recorder.record(packageURL.lastPathComponent, pageIndex)
+                    return fakePNG
+                }
+            )
+        )
+
+        let renderCalls = recorder.calls
+        XCTAssertEqual(renderCalls.count, 1, "Duplicate embeds of Valid.leafnote#0 should hit per-export cache")
+        XCTAssertEqual(renderCalls.first?.0, "Valid.leafnote")
+        XCTAssertEqual(renderCalls.first?.1, 0)
+
+        let expectedURI = "data:image/png;base64,\(fakePNG.base64EncodedString())"
+        XCTAssertTrue(html.contains("<img src=\"\(expectedURI)\" alt=\"&lt;script&gt;alert(1)&lt;/script&gt;\">"))
+        XCTAssertTrue(html.contains("<span class=\"leafspan-leafnote-caption\">&lt;script&gt;alert(1)&lt;/script&gt;</span>"))
+        XCTAssertFalse(html.contains("<script>alert(1)</script>"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">../../Outside/Secret.leafnote</span>"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">SymlinkDir.leafnote</span>"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">SymlinkManifest.leafnote</span>"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">Leak</span>"))
+        XCTAssertFalse(html.contains("src=\"../../Outside/Secret.leafnote\""))
+
+        // When inlineLocalImages is false, .leafnote embeds should degrade cleanly without emitting broken img tags
+        let nonInlineHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: "![[Valid.leafnote|NoInline]] and ![Alt](Valid.leafnote)",
+            options: LeafspanMarkdownExportOptions(
+                title: "No Inline",
+                documentBaseURL: noteURL,
+                richAssetsDirectory: nil,
+                inlineRichAssets: false,
+                inlineLocalImages: false
+            )
+        )
+        XCTAssertFalse(nonInlineHTML.contains("<img"))
+        XCTAssertTrue(nonInlineHTML.contains("<span class=\"wikilink\">NoInline</span>"))
+        XCTAssertTrue(nonInlineHTML.contains("<span class=\"wikilink\">Alt</span>"))
+    }
+
+    private func writeLeafnotePackage(at packageURL: URL, descriptor: LeafspanInkDocumentDescriptor) throws {
+        try FileManager.default.createDirectory(at: packageURL, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(descriptor)
+        try data.write(to: packageURL.appendingPathComponent("document.json", isDirectory: false), options: .atomic)
+    }
 }

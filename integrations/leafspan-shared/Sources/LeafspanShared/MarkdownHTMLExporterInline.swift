@@ -5,16 +5,38 @@ final class LeafspanMarkdownHTMLAssetInliner {
     static let defaultMaxSingleImageBytes = 10 * 1024 * 1024
     static let defaultMaxTotalBytes = 25 * 1024 * 1024
 
+    let leafnotePreviewRenderer: (@Sendable (_ packageURL: URL, _ pageIndex: Int) -> Data?)?
     private let maxSingleImageBytes: Int
     private var remainingBudgetBytes: Int
     private var cache: [String: String] = [:]
 
     init(
         maxSingleImageBytes: Int = defaultMaxSingleImageBytes,
-        maxTotalBytes: Int = defaultMaxTotalBytes
+        maxTotalBytes: Int = defaultMaxTotalBytes,
+        leafnotePreviewRenderer: (@Sendable (_ packageURL: URL, _ pageIndex: Int) -> Data?)? = nil
     ) {
         self.maxSingleImageBytes = max(1, maxSingleImageBytes)
         self.remainingBudgetBytes = max(0, maxTotalBytes)
+        self.leafnotePreviewRenderer = leafnotePreviewRenderer
+    }
+
+    func cachedDataURI(forKey key: String) -> String? {
+        cache[key]
+    }
+
+    func storeInlineData(_ data: Data, mimeType: String, cacheKey: String) -> String? {
+        if let cached = cache[cacheKey] {
+            return cached
+        }
+        guard !data.isEmpty,
+              data.count <= maxSingleImageBytes,
+              data.count <= remainingBudgetBytes else {
+            return nil
+        }
+        remainingBudgetBytes -= data.count
+        let dataURI = "data:\(mimeType);base64,\(data.base64EncodedString())"
+        cache[cacheKey] = dataURI
+        return dataURI
     }
 
     func inlineDataURIIfSafe(for rawTarget: String, baseURL: URL?) -> String? {
@@ -105,8 +127,25 @@ enum LeafspanMarkdownHTMLInlineRenderer {
         // 2. Inline math $...$ (avoiding currency amounts/ranges, $$ runs, and escaped $)
         working = stashInlineMathSpans(in: working, hasMath: &hasMath, stash: stash)
 
-        // 3. Images ![alt](src) (supports balanced parentheses and <...> destinations)
+        // 3. Images ![alt](src) (supports balanced parentheses, <...> destinations, and .leafnote embeds)
         working = LeafspanMarkdownHTMLInlineLinks.replaceInlineLinks(in: working, imagesOnly: true) { alt, rawTarget in
+            let (pathPart, _) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(rawTarget)
+            if LeafspanMarkdownHTMLLeafnoteEmbedRenderer.isLeafnotePath(pathPart) {
+                let fallbackAlt = LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(
+                    pathPart,
+                    strippingExtension: true
+                )
+                let label = alt.isEmpty ? (fallbackAlt.isEmpty ? pathPart : fallbackAlt) : alt
+                if isSafeExportURL(pathPart, allowDataImage: false),
+                   let dataURI = LeafspanMarkdownHTMLLeafnoteEmbedRenderer.inlinePNGDataURI(
+                       for: rawTarget,
+                       baseURL: baseURL,
+                       assetInliner: assetInliner
+                   ) {
+                    return stash(renderLeafnoteEmbedHTML(dataURI: dataURI, caption: label))
+                }
+                return stash("<span class=\"wikilink\">\(escapeHTML(label))</span>")
+            }
             guard isSafeExportURL(rawTarget, allowDataImage: true) else {
                 return stash(escapeHTML(alt))
             }
@@ -303,7 +342,24 @@ enum LeafspanMarkdownHTMLInlineRenderer {
                 let key = parsed.second.trimmingCharacters(in: .whitespaces).lowercased()
                 if let target = references[key] {
                     if isImage {
-                        if isSafeExportURL(target, allowDataImage: true) {
+                        let (pathPart, _) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(target)
+                        if LeafspanMarkdownHTMLLeafnoteEmbedRenderer.isLeafnotePath(pathPart) {
+                            let fallbackAlt = LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(
+                                pathPart,
+                                strippingExtension: true
+                            )
+                            let label = parsed.first.isEmpty ? (fallbackAlt.isEmpty ? pathPart : fallbackAlt) : parsed.first
+                            if isSafeExportURL(pathPart, allowDataImage: false),
+                               let dataURI = LeafspanMarkdownHTMLLeafnoteEmbedRenderer.inlinePNGDataURI(
+                                   for: target,
+                                   baseURL: baseURL,
+                                   assetInliner: assetInliner
+                               ) {
+                                out += stash(renderLeafnoteEmbedHTML(dataURI: dataURI, caption: label))
+                            } else {
+                                out += stash("<span class=\"wikilink\">\(escapeHTML(label))</span>")
+                            }
+                        } else if isSafeExportURL(target, allowDataImage: true) {
                             let resolved = resolveResourceURL(target, baseURL: baseURL, assetInliner: assetInliner)
                             out += stash("<img src=\"\(escapeAttribute(resolved))\" alt=\"\(escapeAttribute(parsed.first))\">")
                         } else {
@@ -435,6 +491,23 @@ enum LeafspanMarkdownHTMLInlineRenderer {
                                 i = closeIdx + 2
                                 continue
                             }
+                            if !pathPart.isEmpty && LeafspanMarkdownHTMLLeafnoteEmbedRenderer.isLeafnotePath(pathPart) {
+                                let fallbackAlt = LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(
+                                    pathPart,
+                                    strippingExtension: true
+                                )
+                                let alt = explicitAlias ?? (fallbackAlt.isEmpty ? label : fallbackAlt)
+                                if isSafeExportURL(pathPart, allowDataImage: false),
+                                   let dataURI = LeafspanMarkdownHTMLLeafnoteEmbedRenderer.inlinePNGDataURI(
+                                       for: rawTarget,
+                                       baseURL: baseURL,
+                                       assetInliner: assetInliner
+                                   ) {
+                                    out += stash(renderLeafnoteEmbedHTML(dataURI: dataURI, caption: alt))
+                                    i = closeIdx + 2
+                                    continue
+                                }
+                            }
                         }
                         out += stash("<span class=\"wikilink\">\(escapeHTML(label))</span>")
                         i = closeIdx + 2
@@ -446,6 +519,14 @@ enum LeafspanMarkdownHTMLInlineRenderer {
             i += 1
         }
         return out
+    }
+
+    private static func renderLeafnoteEmbedHTML(dataURI: String, caption: String) -> String {
+        let trimmedCaption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let captionHTML = trimmedCaption.isEmpty
+            ? ""
+            : "<span class=\"leafspan-leafnote-caption\">\(escapeHTML(trimmedCaption))</span>"
+        return "<span class=\"leafspan-leafnote-embed\"><img src=\"\(escapeAttribute(dataURI))\" alt=\"\(escapeAttribute(trimmedCaption))\">\(captionHTML)</span>"
     }
 
     private static func isSafeExportURL(_ raw: String, allowDataImage: Bool) -> Bool {

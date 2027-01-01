@@ -265,6 +265,27 @@ enum LeafspanMarkdownHTMLThemeCSS {
           break-inside: avoid;
         }
         .leafspan-mermaid svg { max-width: 100%; height: auto; }
+        .leafspan-leafnote-embed {
+          display: block;
+          margin: 1.2em 0;
+          padding: 10px;
+          background: var(--surface);
+          border: 1px solid var(--hairline);
+          border-radius: 10px;
+          text-align: center;
+          break-inside: avoid;
+        }
+        .leafspan-leafnote-embed img {
+          margin: 0 auto;
+          border-radius: 6px;
+          background: #FFFFFF;
+        }
+        .leafspan-leafnote-caption {
+          display: block;
+          margin-top: 6px;
+          font-size: 0.85em;
+          color: var(--muted);
+        }
         \(LeafspanDiagramStyle.css(scope: ".leafspan-mermaid", inkColor: p.inkHex))
         @page {
           size: auto;
