@@ -228,4 +228,128 @@ enum MarkdownExportCopy {
             ja: "印刷に失敗しました: \(message)"
         )
     }
+
+    static func exportCenterMenuTitle(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Export & Print…",
+            zh: "导出与打印…",
+            ja: "書き出しと印刷…"
+        )
+    }
+
+    static func exportCenterSheetTitle(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Export & Print",
+            zh: "导出与打印",
+            ja: "書き出しと印刷"
+        )
+    }
+
+    static func exportPNGMenuTitle(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Export as Long Image (PNG)…",
+            zh: "导出为长图（PNG）…",
+            ja: "長い画像（PNG）として書き出す…"
+        )
+    }
+
+    static func exportPNGPanelTitle(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Export as Long Image (PNG)",
+            zh: "导出为长图（PNG）",
+            ja: "長い画像（PNG）として書き出す"
+        )
+    }
+
+    static func exportingPNG(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Exporting Long Image…",
+            zh: "正在导出长图…",
+            ja: "長い画像を書き出し中…"
+        )
+    }
+
+    static func exportedPNG(filename: String, language: AppLanguage) -> String {
+        language.localized(
+            en: "Exported Long Image: \(filename)",
+            zh: "已导出长图：\(filename)",
+            ja: "長い画像を書き出しました: \(filename)"
+        )
+    }
+
+    static func pngExportFailed(message: String, language: AppLanguage) -> String {
+        language.localized(
+            en: "Long image export failed: \(message)",
+            zh: "导出长图失败：\(message)",
+            ja: "長い画像の書き出しに失敗しました: \(message)"
+        )
+    }
+
+    static func formatLabel(_ language: AppLanguage) -> String {
+        language.localized(en: "Format", zh: "格式", ja: "形式")
+    }
+
+    static func pdfFormatTitle(_ language: AppLanguage) -> String {
+        "PDF"
+    }
+
+    static func htmlFormatTitle(_ language: AppLanguage) -> String {
+        "HTML"
+    }
+
+    static func pngFormatTitle(_ language: AppLanguage) -> String {
+        language.localized(en: "Long Image (PNG)", zh: "长图（PNG）", ja: "長い画像（PNG）")
+    }
+
+    static func pdfFormatSubtitle(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Paginated vector PDF with current theme, math formulas, and diagrams.",
+            zh: "使用当前阅读主题导出分页矢量 PDF，完整保留公式与图表。",
+            ja: "現在の読書テーマで数式や図を含むページ分割 PDF を書き出します。"
+        )
+    }
+
+    static func htmlFormatSubtitle(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Self-contained offline HTML document with embedded styles and images.",
+            zh: "自包含的离线 HTML 文档，内置样式与本地图片。",
+            ja: "スタイルと画像を埋め込んだ単体のオフライン HTML ファイルを書き出します。"
+        )
+    }
+
+    static func pngFormatSubtitle(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Continuous high-resolution vertical PNG image for sharing and archiving.",
+            zh: "连续高清竖版 PNG 长图，适合分享与归档。",
+            ja: "共有や保存に適した高解像度の縦長 PNG 画像を書き出します。"
+        )
+    }
+
+    static func darkAppearanceToggle(_ language: AppLanguage) -> String {
+        language.localized(en: "Dark Appearance", zh: "深色外观", ja: "ダーク外観")
+    }
+
+    static func darkAppearanceHint(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Render exported document and print output with dark theme colors.",
+            zh: "使用当前主题的深色配色渲染导出结果与打印输出。",
+            ja: "現在のテーマのダーク配色で書き出しおよび印刷出力を描画します。"
+        )
+    }
+
+    static func activeThemeLabel(_ language: AppLanguage) -> String {
+        language.localized(en: "Reading Theme", zh: "阅读主题", ja: "読書テーマ")
+    }
+
+    static func exportActionTitle(_ language: AppLanguage) -> String {
+        language.localized(en: "Export…", zh: "导出…", ja: "書き出す…")
+    }
+
+    static func printActionTitle(_ language: AppLanguage) -> String {
+        language.localized(en: "Print…", zh: "打印…", ja: "印刷…")
+    }
+
+    static func cancelActionTitle(_ language: AppLanguage) -> String {
+        language.localized(en: "Cancel", zh: "取消", ja: "キャンセル")
+    }
 }

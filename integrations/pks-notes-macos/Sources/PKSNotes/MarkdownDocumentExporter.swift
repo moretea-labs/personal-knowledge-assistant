@@ -1,5 +1,7 @@
 import AppKit
+import CoreGraphics
 import Foundation
+import ImageIO
 import LeafspanShared
 import UniformTypeIdentifiers
 import WebKit
@@ -10,8 +12,30 @@ import WebKit
 final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
     static let shared = MarkdownDocumentExporter()
 
+    enum ExportError: LocalizedError {
+        case emptyPNGOutput
+
+        var errorDescription: String? {
+            switch self {
+            case .emptyPNGOutput:
+                return "Unable to rasterize document into a PNG image."
+            }
+        }
+    }
+
+    nonisolated static let defaultLongImageScale: CGFloat = 2.0
+    nonisolated static let defaultLongImageMaxPixelHeight: CGFloat = 16_000
+
     private enum PendingAction {
         case pdf(destinationURL: URL, onComplete: (Result<URL, Error>) -> Void)
+        case png(
+            destinationURL: URL,
+            theme: LeafspanCommunityTheme?,
+            isDark: Bool,
+            scale: CGFloat,
+            maxPixelHeight: CGFloat,
+            onComplete: (Result<URL, Error>) -> Void
+        )
         case print(window: NSWindow?, onComplete: (Result<Void, Error>) -> Void)
     }
 
@@ -93,6 +117,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         title: String,
         sourceURL: URL?,
         theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false,
         language: AppLanguage = .current,
         onStart: (() -> Void)? = nil,
         onComplete: @escaping (Result<URL, Error>) -> Void
@@ -111,6 +136,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             title: title,
             sourceURL: sourceURL,
             theme: theme,
+            isDark: isDark,
             destinationURL: destination,
             onComplete: onComplete
         )
@@ -121,6 +147,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         title: String,
         sourceURL: URL?,
         theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false,
         destinationURL: URL,
         onComplete: @escaping (Result<URL, Error>) -> Void
     ) {
@@ -129,7 +156,70 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             title: title,
             sourceURL: sourceURL,
             theme: theme,
+            isDark: isDark,
             action: .pdf(destinationURL: destinationURL, onComplete: onComplete)
+        )
+    }
+
+    func exportLongImagePNG(
+        markdown: String,
+        title: String,
+        sourceURL: URL?,
+        theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false,
+        scale: CGFloat = defaultLongImageScale,
+        maxPixelHeight: CGFloat = defaultLongImageMaxPixelHeight,
+        language: AppLanguage = .current,
+        onStart: (() -> Void)? = nil,
+        onComplete: @escaping (Result<URL, Error>) -> Void
+    ) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = Self.sanitizedBaseName(title: title, sourceURL: sourceURL) + ".png"
+        panel.title = MarkdownExportCopy.exportPNGPanelTitle(language)
+        guard panel.runModal() == .OK, let destination = panel.url else {
+            return
+        }
+
+        onStart?()
+        beginLongImagePNGExport(
+            markdown: markdown,
+            title: title,
+            sourceURL: sourceURL,
+            theme: theme,
+            isDark: isDark,
+            scale: scale,
+            maxPixelHeight: maxPixelHeight,
+            destinationURL: destination,
+            onComplete: onComplete
+        )
+    }
+
+    func beginLongImagePNGExport(
+        markdown: String,
+        title: String,
+        sourceURL: URL?,
+        theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false,
+        scale: CGFloat = defaultLongImageScale,
+        maxPixelHeight: CGFloat = defaultLongImageMaxPixelHeight,
+        destinationURL: URL,
+        onComplete: @escaping (Result<URL, Error>) -> Void
+    ) {
+        loadForWebRender(
+            markdown: markdown,
+            title: title,
+            sourceURL: sourceURL,
+            theme: theme,
+            isDark: isDark,
+            action: .png(
+                destinationURL: destinationURL,
+                theme: theme,
+                isDark: isDark,
+                scale: scale,
+                maxPixelHeight: maxPixelHeight,
+                onComplete: onComplete
+            )
         )
     }
 
@@ -138,6 +228,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         title: String,
         sourceURL: URL?,
         theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false,
         window: NSWindow? = nil,
         onComplete: @escaping (Result<Void, Error>) -> Void = { _ in }
     ) {
@@ -147,6 +238,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             title: title,
             sourceURL: sourceURL,
             theme: theme,
+            isDark: isDark,
             action: .print(window: targetWindow, onComplete: onComplete)
         )
     }
@@ -168,6 +260,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         title: String,
         sourceURL: URL?,
         theme: LeafspanCommunityTheme?,
+        isDark: Bool,
         action: PendingAction
     ) {
         cancelActiveRender()
@@ -183,7 +276,8 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             markdown: markdown,
             title: title,
             sourceURL: sourceURL,
-            theme: theme
+            theme: theme,
+            isDark: isDark
         )
         view.loadHTMLString(html, baseURL: LeafspanRichRenderAssets.directoryURL ?? sourceURL?.deletingLastPathComponent())
     }
@@ -192,7 +286,8 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         markdown: String,
         title: String,
         sourceURL: URL?,
-        theme: LeafspanCommunityTheme? = nil
+        theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false
     ) -> String {
         // Keep bundled KaTeX/Mermaid external via baseURL while inlining local note images.
         LeafspanMarkdownHTMLExporter.renderHTML(
@@ -200,7 +295,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             options: LeafspanMarkdownExportOptions(
                 title: title,
                 theme: theme,
-                isDark: false,
+                isDark: isDark,
                 documentBaseURL: sourceURL,
                 richAssetsDirectory: LeafspanRichRenderAssets.directoryURL,
                 inlineRichAssets: false,
@@ -291,69 +386,144 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
 
         switch action {
         case .pdf(let destinationURL, let onComplete):
-            let pdfConfig = WKPDFConfiguration()
-            webView.createPDF(configuration: pdfConfig) { [weak self] result in
-                Task { @MainActor in
-                    guard let self,
-                          self.renderGeneration == generation,
-                          self.renderWebView === webView else {
-                        onComplete(.failure(CancellationError()))
-                        return
-                    }
-                    self.renderWebView?.navigationDelegate = nil
-                    self.renderWebView = nil
-                    switch result {
-                    case .success(let data):
-                        self.commitPDFData(
-                            data,
-                            to: destinationURL,
-                            generation: generation,
-                            onComplete: onComplete
-                        )
-                    case .failure(let error):
-                        onComplete(.failure(error))
-                    }
-                }
-            }
+            executePDFAction(in: webView, generation: generation, destinationURL: destinationURL, onComplete: onComplete)
+
+        case .png(let destinationURL, let theme, let isDark, let scale, let maxPixelHeight, let onComplete):
+            executePNGAction(
+                in: webView,
+                generation: generation,
+                destinationURL: destinationURL,
+                theme: theme,
+                isDark: isDark,
+                scale: scale,
+                maxPixelHeight: maxPixelHeight,
+                onComplete: onComplete
+            )
 
         case .print(let window, let onComplete):
-            let printInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo.shared
-            printInfo.horizontalPagination = .fit
-            printInfo.verticalPagination = .automatic
-            printInfo.isHorizontallyCentered = true
-            printInfo.isVerticallyCentered = false
-            let operation = webView.printOperation(with: printInfo)
-            operation.showsPrintPanel = true
-            operation.showsProgressPanel = true
-            renderWebView = nil
-            if let window {
-                // runModal(for:delegate:didRun:contextInfo:) returns immediately while the
-                // print sheet stays open asynchronously; retain printWebView and operation
-                // independently of renderWebView until printOperationDidRun fires so printing
-                // never reads a deallocated WKWebView even if another PDF export starts.
-                if let displacedCompletion = activePrintCompletion {
-                    activePrintCompletion = nil
-                    activePrintOperation = nil
-                    printWebView?.navigationDelegate = nil
-                    printWebView = nil
-                    displacedCompletion(.failure(CancellationError()))
+            executePrintAction(in: webView, window: window, onComplete: onComplete)
+        }
+    }
+
+    private func executePDFAction(
+        in webView: WKWebView,
+        generation: UInt64,
+        destinationURL: URL,
+        onComplete: @escaping (Result<URL, Error>) -> Void
+    ) {
+        let pdfConfig = WKPDFConfiguration()
+        webView.createPDF(configuration: pdfConfig) { [weak self] result in
+            Task { @MainActor in
+                guard let self,
+                      self.renderGeneration == generation,
+                      self.renderWebView === webView else {
+                    onComplete(.failure(CancellationError()))
+                    return
                 }
-                printWebView = webView
-                activePrintOperation = operation
-                activePrintCompletion = onComplete
-                operation.runModal(
-                    for: window,
-                    delegate: self,
-                    didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
-                    contextInfo: nil
-                )
-            } else {
-                printWebView = webView
-                operation.run()
-                webView.navigationDelegate = nil
-                printWebView = nil
-                onComplete(.success(()))
+                self.renderWebView?.navigationDelegate = nil
+                self.renderWebView = nil
+                switch result {
+                case .success(let data):
+                    self.commitPDFData(
+                        data,
+                        to: destinationURL,
+                        generation: generation,
+                        onComplete: onComplete
+                    )
+                case .failure(let error):
+                    onComplete(.failure(error))
+                }
             }
+        }
+    }
+
+    private func executePNGAction(
+        in webView: WKWebView,
+        generation: UInt64,
+        destinationURL: URL,
+        theme: LeafspanCommunityTheme?,
+        isDark: Bool,
+        scale: CGFloat,
+        maxPixelHeight: CGFloat,
+        onComplete: @escaping (Result<URL, Error>) -> Void
+    ) {
+        let pdfConfig = WKPDFConfiguration()
+        webView.createPDF(configuration: pdfConfig) { [weak self] result in
+            Task { @MainActor in
+                guard let self,
+                      self.renderGeneration == generation,
+                      self.renderWebView === webView else {
+                    onComplete(.failure(CancellationError()))
+                    return
+                }
+                self.renderWebView?.navigationDelegate = nil
+                self.renderWebView = nil
+                switch result {
+                case .success(let pdfData):
+                    let backgroundColor = Self.resolvedLongImageBackgroundColor(theme: theme, isDark: isDark)
+                    self.commitPDFData(
+                        pdfData,
+                        to: destinationURL,
+                        generation: generation,
+                        writeOperation: { bytes, url in
+                            let pngData = try Self.rasterizePDFToLongPNG(
+                                pdfData: bytes,
+                                scale: scale,
+                                maxPixelHeight: maxPixelHeight,
+                                backgroundColor: backgroundColor
+                            )
+                            try Self.writeWithSecurityScope(pngData, to: url)
+                        },
+                        onComplete: onComplete
+                    )
+                case .failure(let error):
+                    onComplete(.failure(error))
+                }
+            }
+        }
+    }
+
+    private func executePrintAction(
+        in webView: WKWebView,
+        window: NSWindow?,
+        onComplete: @escaping (Result<Void, Error>) -> Void
+    ) {
+        let printInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo.shared
+        printInfo.horizontalPagination = .fit
+        printInfo.verticalPagination = .automatic
+        printInfo.isHorizontallyCentered = true
+        printInfo.isVerticallyCentered = false
+        let operation = webView.printOperation(with: printInfo)
+        operation.showsPrintPanel = true
+        operation.showsProgressPanel = true
+        renderWebView = nil
+        if let window {
+            // runModal(for:delegate:didRun:contextInfo:) returns immediately while the
+            // print sheet stays open asynchronously; retain printWebView and operation
+            // independently of renderWebView until printOperationDidRun fires so printing
+            // never reads a deallocated WKWebView even if another PDF export starts.
+            if let displacedCompletion = activePrintCompletion {
+                activePrintCompletion = nil
+                activePrintOperation = nil
+                printWebView?.navigationDelegate = nil
+                printWebView = nil
+                displacedCompletion(.failure(CancellationError()))
+            }
+            printWebView = webView
+            activePrintOperation = operation
+            activePrintCompletion = onComplete
+            operation.runModal(
+                for: window,
+                delegate: self,
+                didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
+                contextInfo: nil
+            )
+        } else {
+            printWebView = webView
+            operation.run()
+            webView.navigationDelegate = nil
+            printWebView = nil
+            onComplete(.success(()))
         }
     }
 
@@ -457,9 +627,141 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         switch action {
         case .pdf(_, let onComplete):
             onComplete(.failure(error))
+        case .png(_, _, _, _, _, let onComplete):
+            onComplete(.failure(error))
         case .print(_, let onComplete):
             onComplete(.failure(error))
         }
+    }
+
+    nonisolated static func resolvedLongImageBackgroundColor(
+        theme: LeafspanCommunityTheme?,
+        isDark: Bool
+    ) -> CGColor {
+        if let pair = theme?.colors.canvas {
+            let hex = isDark ? pair.dark : pair.light
+            if let parsed = parseHexColor(hex) {
+                return parsed
+            }
+        }
+        return isDark
+            ? CGColor(srgbRed: 0x11 / 255.0, green: 0x13 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
+            : CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+    }
+
+    private nonisolated static func parseHexColor(_ hex: String) -> CGColor? {
+        let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 7, trimmed.hasPrefix("#") else { return nil }
+        guard let value = UInt32(trimmed.dropFirst(), radix: 16) else { return nil }
+        let r = CGFloat((value >> 16) & 0xFF) / 255.0
+        let g = CGFloat((value >> 8) & 0xFF) / 255.0
+        let b = CGFloat(value & 0xFF) / 255.0
+        return CGColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+    }
+
+    /// Rasterizes one or more PDF pages into a single continuous top-to-bottom PNG image,
+    /// clamping scale when needed so output height stays within `maxPixelHeight`.
+    nonisolated static func rasterizePDFToLongPNG(
+        pdfData: Data,
+        scale: CGFloat = defaultLongImageScale,
+        maxPixelHeight: CGFloat = defaultLongImageMaxPixelHeight,
+        backgroundColor: CGColor = CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+    ) throws -> Data {
+        guard !pdfData.isEmpty,
+              let provider = CGDataProvider(data: pdfData as CFData),
+              let document = CGPDFDocument(provider),
+              document.numberOfPages > 0 else {
+            throw ExportError.emptyPNGOutput
+        }
+
+        var pages: [(page: CGPDFPage, box: CGRect)] = []
+        pages.reserveCapacity(document.numberOfPages)
+        var totalWidth: CGFloat = 0
+        var totalHeight: CGFloat = 0
+
+        for index in 1...document.numberOfPages {
+            guard let page = document.page(at: index) else { continue }
+            let box = page.getBoxRect(.mediaBox).standardized
+            guard box.width.isFinite, box.height.isFinite,
+                  box.minX.isFinite, box.minY.isFinite else { continue }
+            let pageWidth = max(1, box.width)
+            let pageHeight = max(1, box.height)
+            pages.append((page: page, box: CGRect(x: box.minX, y: box.minY, width: pageWidth, height: pageHeight)))
+            totalWidth = max(totalWidth, pageWidth)
+            totalHeight += pageHeight
+        }
+
+        guard !pages.isEmpty, totalWidth.isFinite, totalHeight.isFinite, totalWidth > 0, totalHeight > 0 else {
+            throw ExportError.emptyPNGOutput
+        }
+
+        let safeScale = (scale.isFinite && scale > 0) ? max(1.0, scale) : defaultLongImageScale
+        let safeMaxPixelHeight = (maxPixelHeight.isFinite && maxPixelHeight > 0)
+            ? maxPixelHeight
+            : defaultLongImageMaxPixelHeight
+        var effectiveScale = safeScale
+        if totalHeight * effectiveScale > safeMaxPixelHeight {
+            effectiveScale = max(0.25, safeMaxPixelHeight / totalHeight)
+        }
+
+        let pixelWidth = max(1, Int((totalWidth * effectiveScale).rounded()))
+        let pixelHeight = max(1, Int((totalHeight * effectiveScale).rounded()))
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil,
+                width: pixelWidth,
+                height: pixelHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            throw ExportError.emptyPNGOutput
+        }
+
+        context.interpolationQuality = .high
+        context.setFillColor(backgroundColor)
+        context.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+        context.scaleBy(x: effectiveScale, y: effectiveScale)
+
+        var currentYFromTop: CGFloat = 0
+        for entry in pages {
+            currentYFromTop += entry.box.height
+            let offsetX = (totalWidth - entry.box.width) / 2.0
+            let cgY = totalHeight - currentYFromTop
+            let targetRect = CGRect(x: offsetX, y: cgY, width: entry.box.width, height: entry.box.height)
+            context.saveGState()
+            context.clip(to: targetRect)
+            context.concatenate(
+                entry.page.getDrawingTransform(
+                    .mediaBox,
+                    rect: targetRect,
+                    rotate: 0,
+                    preserveAspectRatio: true
+                )
+            )
+            context.drawPDFPage(entry.page)
+            context.restoreGState()
+        }
+
+        guard let cgImage = context.makeImage() else {
+            throw ExportError.emptyPNGOutput
+        }
+
+        let outputData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            outputData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            throw ExportError.emptyPNGOutput
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination), outputData.length > 0 else {
+            throw ExportError.emptyPNGOutput
+        }
+        return outputData as Data
     }
 
     static func sanitizedBaseName(title: String, sourceURL: URL?) -> String {

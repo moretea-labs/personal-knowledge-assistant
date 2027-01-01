@@ -193,35 +193,30 @@ struct PKSNotesApp: App {
                     )
                 )
                 Divider()
+                let canExportMarkdown = (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
+                    || model.hasActiveMarkdownDocument
+                Button(MarkdownExportCopy.exportCenterMenuTitle(language)) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.showMarkdownExportCenter, object: nil)
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(!canExportMarkdown)
                 Button(language.text("Export as PDF…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.exportMarkdownPDF, object: nil)
                 }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(
-                    !(
-                        (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
-                        || model.hasActiveMarkdownDocument
-                    )
-                )
+                .disabled(!canExportMarkdown)
                 Button(language.text("Export as HTML…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.exportMarkdownHTML, object: nil)
                 }
-                .disabled(
-                    !(
-                        (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
-                        || model.hasActiveMarkdownDocument
-                    )
-                )
+                .disabled(!canExportMarkdown)
+                Button(MarkdownExportCopy.exportPNGMenuTitle(language)) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.exportMarkdownPNG, object: nil)
+                }
+                .disabled(!canExportMarkdown)
                 Button(language.text("Print…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.printMarkdown, object: nil)
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
-                .disabled(
-                    !(
-                        (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
-                        || model.hasActiveMarkdownDocument
-                    )
-                )
+                .disabled(!canExportMarkdown)
             }
             // PKS Notes edits plain Markdown. Remove AppKit rich-text formatting
             // equivalents (notably Cmd+B/Cmd+I) so one shortcut has one authority.
@@ -526,6 +521,7 @@ struct NotesWindow: View {
     @State private var showingCommandPalette = false
     @State private var showingHelpCenter = false
     @State private var showingVersionHistory = false
+    @State private var showingMarkdownExportCenter = false
     @State private var showingPDFMindMapProjection = false
     @State private var pendingPDFMindMapTarget: URL? = nil
     @State private var showingBacklinks = false
@@ -914,17 +910,25 @@ struct NotesWindow: View {
             guard controlActiveState == .key, secondaryPane != nil else { return }
             activePane = (activePane == .primary) ? .secondary : .primary
         }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.showMarkdownExportCenter)) { _ in
+            guard controlActiveState == .key, activeMarkdownExportPayload() != nil else { return }
+            showingMarkdownExportCenter = true
+        }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.exportMarkdownHTML)) { _ in
             guard controlActiveState == .key else { return }
-            exportActiveMarkdown(format: .html)
+            exportActiveMarkdown(action: .html(isDark: colorScheme == .dark))
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.exportMarkdownPDF)) { _ in
             guard controlActiveState == .key else { return }
-            exportActiveMarkdown(format: .pdf)
+            exportActiveMarkdown(action: .pdf(isDark: false))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.exportMarkdownPNG)) { _ in
+            guard controlActiveState == .key else { return }
+            exportActiveMarkdown(action: .png(isDark: colorScheme == .dark))
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.printMarkdown)) { _ in
             guard controlActiveState == .key else { return }
-            exportActiveMarkdown(format: .print)
+            exportActiveMarkdown(action: .print(isDark: false))
         }
         .onChange(of: activePane) { _, _ in
             syncDualPaneCommandState()
@@ -1218,6 +1222,31 @@ struct NotesWindow: View {
         }
         .onChange(of: model.selected) { _, _ in
             if showingVersionHistory { showingVersionHistory = false }
+            if showingMarkdownExportCenter { showingMarkdownExportCenter = false }
+        }
+        .sheet(isPresented: $showingMarkdownExportCenter) {
+            if let payload = activeMarkdownExportPayload() {
+                MarkdownExportSheet(
+                    documentTitle: payload.title,
+                    themeName: theme.sharedExportTheme.name,
+                    defaultDarkAppearance: colorScheme == .dark,
+                    language: language,
+                    onExport: { format, isDark in
+                        showingMarkdownExportCenter = false
+                        let action: MacMarkdownExportAction = switch format {
+                        case .pdf: .pdf(isDark: isDark)
+                        case .html: .html(isDark: isDark)
+                        case .png: .png(isDark: isDark)
+                        }
+                        exportActiveMarkdown(action: action)
+                    },
+                    onPrint: { isDark in
+                        showingMarkdownExportCenter = false
+                        exportActiveMarkdown(action: .print(isDark: isDark))
+                    },
+                    onCancel: { showingMarkdownExportCenter = false }
+                )
+            }
         }
         .sheet(isPresented: $showingPDFMindMapProjection) {
             let targetPDF = pendingPDFMindMapTarget ?? inspectedPDFURL ?? model.previewPDF
@@ -1899,72 +1928,30 @@ struct NotesWindow: View {
         }
     }
 
-    private enum MarkdownExportFormat {
-        case html
-        case pdf
-        case print
+    private func activeMarkdownExportPayload() -> (markdown: String, sourceURL: URL?, title: String)? {
+        if secondaryPane != nil && activePane == .secondary, let session = secondarySession {
+            let title = session.fileURL?.deletingPathExtension().lastPathComponent
+                ?? MarkdownExportCopy.untitledNote(language)
+            return (session.draft, session.fileURL, title)
+        } else if model.hasActiveMarkdownDocument {
+            let title = model.selected?.deletingPathExtension().lastPathComponent
+                ?? MarkdownExportCopy.untitledNote(language)
+            return (model.externalBody ?? model.draft, model.selected, title)
+        }
+        return nil
     }
 
-    private func exportActiveMarkdown(format: MarkdownExportFormat) {
-        let markdown: String
-        let sourceURL: URL?
-        let title: String
-        if secondaryPane != nil && activePane == .secondary, let session = secondarySession {
-            markdown = session.draft
-            sourceURL = session.fileURL
-            title = session.fileURL?.deletingPathExtension().lastPathComponent
-                ?? MarkdownExportCopy.untitledNote(language)
-        } else if model.hasActiveMarkdownDocument {
-            markdown = model.externalBody ?? model.draft
-            sourceURL = model.selected
-            title = model.selected?.deletingPathExtension().lastPathComponent
-                ?? MarkdownExportCopy.untitledNote(language)
-        } else {
-            return
-        }
-        switch format {
-        case .html:
-            if let result = MarkdownDocumentExporter.shared.exportHTML(
-                markdown: markdown,
-                title: title,
-                sourceURL: sourceURL, theme: theme.sharedExportTheme, isDark: colorScheme == .dark,
-                language: language
-            ) {
-                switch result {
-                case .success(let url):
-                    model.message = MarkdownExportCopy.exportedHTML(filename: url.lastPathComponent, language: language)
-                case .failure(let error):
-                    model.message = MarkdownExportCopy.htmlExportFailed(message: error.localizedDescription, language: language)
-                }
-            }
-        case .pdf:
-            MarkdownDocumentExporter.shared.exportPDF(
-                markdown: markdown,
-                title: title,
-                sourceURL: sourceURL, theme: theme.sharedExportTheme,
-                language: language,
-                onStart: { model.message = MarkdownExportCopy.exportingPDF(language) }
-            ) { result in
-                switch result {
-                case .success(let url):
-                    model.message = MarkdownExportCopy.exportedPDF(filename: url.lastPathComponent, language: language)
-                case .failure(let error):
-                    if !(error is CancellationError) {
-                        model.message = MarkdownExportCopy.pdfExportFailed(message: error.localizedDescription, language: language)
-                    }
-                }
-            }
-        case .print:
-            MarkdownDocumentExporter.shared.printMarkdown(
-                markdown: markdown,
-                title: title,
-                sourceURL: sourceURL, theme: theme.sharedExportTheme
-            ) { result in
-                if case .failure(let error) = result, !(error is CancellationError) {
-                    model.message = MarkdownExportCopy.printFailed(message: error.localizedDescription, language: language)
-                }
-            }
-        }
+    private func exportActiveMarkdown(action: MacMarkdownExportAction) {
+        guard let payload = activeMarkdownExportPayload() else { return }
+        MacMarkdownExportDispatcher.dispatch(
+            action: action,
+            markdown: payload.markdown,
+            title: payload.title,
+            sourceURL: payload.sourceURL,
+            theme: theme.sharedExportTheme,
+            language: language,
+            setMessage: { model.message = $0 }
+        )
     }
 
     private func openSearchResult(_ hit: SearchHit) {

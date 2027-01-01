@@ -1,4 +1,6 @@
 import WebKit
+import CoreGraphics
+import ImageIO
 import XCTest
 @testable import PKSNotes
 
@@ -284,5 +286,165 @@ final class MarkdownDocumentExporterTests: XCTestCase {
         )
         XCTAssertTrue(lapisDark.contains("--bg: #151A22;"))
         XCTAssertTrue(lapisDark.contains("--ink: #DFE6F0;"))
+    }
+
+    func testRenderWebViewHTMLHonorsThemeAndDarkAppearance() {
+        let lightHTML = MarkdownDocumentExporter.renderWebViewHTML(
+            markdown: "# Heading\n\nParagraph",
+            title: "Light",
+            sourceURL: nil,
+            theme: NotesTheme.lapis.sharedExportTheme,
+            isDark: false
+        )
+        XCTAssertTrue(lightHTML.contains("--bg: #FAFBFD;"))
+        XCTAssertTrue(lightHTML.contains("--heading-color: #214A7B;"))
+
+        let darkHTML = MarkdownDocumentExporter.renderWebViewHTML(
+            markdown: "# Heading\n\nParagraph",
+            title: "Dark",
+            sourceURL: nil,
+            theme: NotesTheme.lapis.sharedExportTheme,
+            isDark: true
+        )
+        XCTAssertTrue(darkHTML.contains("--bg: #151A22;"))
+        XCTAssertTrue(darkHTML.contains("--ink: #DFE6F0;"))
+    }
+
+    private func makeSyntheticPDFData(pageSizes: [CGSize]) -> Data {
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData) else {
+            return Data()
+        }
+        var firstBox = CGRect(origin: .zero, size: pageSizes.first ?? CGSize(width: 200, height: 300))
+        guard let context = CGContext(consumer: consumer, mediaBox: &firstBox, nil) else {
+            return Data()
+        }
+        for (index, size) in pageSizes.enumerated() {
+            var box = CGRect(origin: .zero, size: size)
+            let pageInfo: [CFString: Any] = [kCGPDFContextMediaBox: Data(bytes: &box, count: MemoryLayout<CGRect>.size)]
+            context.beginPDFPage(pageInfo as CFDictionary)
+            context.setFillColor(
+                index % 2 == 0
+                    ? CGColor(srgbRed: 0.2, green: 0.4, blue: 0.8, alpha: 1.0)
+                    : CGColor(srgbRed: 0.8, green: 0.3, blue: 0.2, alpha: 1.0)
+            )
+            context.fill(CGRect(x: 10, y: 10, width: max(1, size.width - 20), height: max(1, size.height - 20)))
+            context.endPDFPage()
+        }
+        context.closePDF()
+        return data as Data
+    }
+
+    func testRasterizePDFToLongPNGProducesValidPNGAndClampsHeight() throws {
+        let pdfData = makeSyntheticPDFData(pageSizes: [
+            CGSize(width: 200, height: 300),
+            CGSize(width: 240, height: 400)
+        ])
+        XCTAssertFalse(pdfData.isEmpty)
+
+        // 1. Standard 2x stitch: width = 240 * 2 = 480, height = (300 + 400) * 2 = 1400
+        let pngData = try MarkdownDocumentExporter.rasterizePDFToLongPNG(
+            pdfData: pdfData,
+            scale: 2.0,
+            maxPixelHeight: 16_000,
+            backgroundColor: MarkdownDocumentExporter.resolvedLongImageBackgroundColor(
+                theme: NotesTheme.lapis.sharedExportTheme,
+                isDark: false
+            )
+        )
+        XCTAssertTrue(pngData.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        guard let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return XCTFail("Failed to decode rasterized PNG")
+        }
+        XCTAssertEqual(image.width, 480)
+        XCTAssertEqual(image.height, 1400)
+
+        // 2. Clamped maxPixelHeight = 700 -> effectiveScale = 1.0 -> height = 700
+        let clampedPNG = try MarkdownDocumentExporter.rasterizePDFToLongPNG(
+            pdfData: pdfData,
+            scale: 2.0,
+            maxPixelHeight: 700
+        )
+        guard let clampedSource = CGImageSourceCreateWithData(clampedPNG as CFData, nil),
+              let clampedImage = CGImageSourceCreateImageAtIndex(clampedSource, 0, nil) else {
+            return XCTFail("Failed to decode clamped PNG")
+        }
+        XCTAssertEqual(clampedImage.width, 240)
+        XCTAssertEqual(clampedImage.height, 700)
+
+        // 3. Invalid PDF input throws ExportError.emptyPNGOutput
+        XCTAssertThrowsError(try MarkdownDocumentExporter.rasterizePDFToLongPNG(pdfData: Data())) { error in
+            XCTAssertTrue(error is MarkdownDocumentExporter.ExportError)
+        }
+    }
+
+    func testResolvedLongImageBackgroundColorUsesThemeCanvasAndFallback() {
+        let fallbackLight = MarkdownDocumentExporter.resolvedLongImageBackgroundColor(theme: nil, isDark: false)
+        let fallbackDark = MarkdownDocumentExporter.resolvedLongImageBackgroundColor(theme: nil, isDark: true)
+        XCTAssertEqual(fallbackLight.components?.first ?? -1, 1.0, accuracy: 0.01)
+        XCTAssertEqual(fallbackDark.components?.first ?? -1, 0x11 / 255.0, accuracy: 0.01)
+
+        let lapisDark = MarkdownDocumentExporter.resolvedLongImageBackgroundColor(
+            theme: NotesTheme.lapis.sharedExportTheme,
+            isDark: true
+        )
+        XCTAssertEqual(lapisDark.components?.first ?? -1, 0x15 / 255.0, accuracy: 0.01)
+    }
+
+    func testMarkdownExportCopyTrilingualParityForPNGAndExportCenter() {
+        let languages: [AppLanguage] = [.english, .simplifiedChinese, .japanese]
+        for lang in languages {
+            XCTAssertFalse(MarkdownExportCopy.exportCenterMenuTitle(lang).isEmpty)
+            XCTAssertFalse(MarkdownExportCopy.exportCenterSheetTitle(lang).isEmpty)
+            XCTAssertFalse(MarkdownExportCopy.exportPNGMenuTitle(lang).isEmpty)
+            XCTAssertFalse(MarkdownExportCopy.exportPNGPanelTitle(lang).isEmpty)
+            XCTAssertFalse(MarkdownExportCopy.exportingPNG(lang).isEmpty)
+            XCTAssertFalse(MarkdownExportCopy.exportedPNG(filename: "note.png", language: lang).isEmpty)
+            XCTAssertFalse(MarkdownExportCopy.pngExportFailed(message: "err", language: lang).isEmpty)
+            XCTAssertFalse(MarkdownExportCopy.darkAppearanceToggle(lang).isEmpty)
+            XCTAssertFalse(MarkdownExportCopy.darkAppearanceHint(lang).isEmpty)
+            for fmt in MacMarkdownExportFormat.allCases {
+                XCTAssertFalse(fmt.title(lang).isEmpty)
+                XCTAssertFalse(fmt.subtitle(lang).isEmpty)
+            }
+        }
+        XCTAssertEqual(MarkdownExportCopy.exportCenterSheetTitle(.english), "Export & Print")
+        XCTAssertEqual(MarkdownExportCopy.exportCenterSheetTitle(.simplifiedChinese), "导出与打印")
+        XCTAssertEqual(MarkdownExportCopy.exportCenterSheetTitle(.japanese), "書き出しと印刷")
+        XCTAssertEqual(MarkdownExportCopy.darkAppearanceToggle(.japanese), "ダーク外観")
+        XCTAssertEqual(MarkdownExportCopy.pngFormatTitle(.japanese), "長い画像（PNG）")
+    }
+
+    func testBeginLongImagePNGExportCancellationFailsCleanly() {
+        let exporter = MarkdownDocumentExporter()
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-png-cancel-\(UUID().uuidString).png")
+
+        var firstResult: Result<URL, Error>?
+        exporter.beginLongImagePNGExport(
+            markdown: "# First",
+            title: "First",
+            sourceURL: nil,
+            theme: NotesTheme.lapis.sharedExportTheme,
+            isDark: true,
+            destinationURL: tempURL
+        ) { firstResult = $0 }
+        XCTAssertTrue(exporter.hasActiveRenderWebViewForTesting)
+
+        // Supersede with a second export; first must fail with CancellationError.
+        exporter.beginPDFExport(
+            markdown: "# Second",
+            title: "Second",
+            sourceURL: nil,
+            isDark: false,
+            destinationURL: tempURL.deletingPathExtension().appendingPathExtension("pdf")
+        ) { _ in }
+
+        if case .failure(let error)? = firstResult {
+            XCTAssertTrue(error is CancellationError)
+        } else {
+            XCTFail("Expected superseded PNG export to fail with CancellationError")
+        }
     }
 }
