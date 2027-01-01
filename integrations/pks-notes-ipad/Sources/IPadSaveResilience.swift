@@ -284,9 +284,35 @@ enum IPadSaveRecoveryHelper {
         return destination
     }
 
+    static func collectInkLayerPayloads(
+        descriptor: LeafspanInkDocumentDescriptor?,
+        cachedPayloads: [LeafspanInkLayerID: Data],
+        activeLayer: LeafspanInkLayerDescriptor?,
+        activePayload: Data?
+    ) -> [(layer: LeafspanInkLayerDescriptor, payload: Data)] {
+        var ordered: [(layer: LeafspanInkLayerDescriptor, payload: Data)] = []
+        var indexByLayerID: [LeafspanInkLayerID: Int] = [:]
+
+        for layer in descriptor?.layers ?? [] {
+            guard let payload = cachedPayloads[layer.id] else { continue }
+            indexByLayerID[layer.id] = ordered.count
+            ordered.append((layer: layer, payload: payload))
+        }
+
+        if let activeLayer, let activePayload {
+            if let existingIndex = indexByLayerID[activeLayer.id] {
+                ordered[existingIndex] = (layer: activeLayer, payload: activePayload)
+            } else {
+                ordered.append((layer: activeLayer, payload: activePayload))
+            }
+        }
+        return ordered
+    }
+
     static func saveInkPackageCopy(
         from sourceURL: URL,
-        descriptor: LeafspanInkDocumentDescriptor?
+        descriptor: LeafspanInkDocumentDescriptor?,
+        layerPayloads: [(layer: LeafspanInkLayerDescriptor, payload: Data)] = []
     ) async throws -> URL {
         let target = sourceURL.standardizedFileURL
         let destination = try await Task.detached(priority: .userInitiated) {
@@ -296,36 +322,86 @@ enum IPadSaveRecoveryHelper {
                 fileExists: { fm.fileExists(atPath: $0) }
             )
             if fm.fileExists(atPath: target.path) {
-                try fm.copyItem(at: target, to: dest)
+                var coordError: NSError?
+                var copyError: Error?
+                NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: target, options: [], error: &coordError) { coordinatedSource in
+                    do {
+                        try fm.copyItem(at: coordinatedSource, to: dest)
+                    } catch {
+                        copyError = error
+                    }
+                }
+                if let coordError { throw coordError }
+                if let copyError { throw copyError }
             } else {
                 try fm.createDirectory(at: dest, withIntermediateDirectories: true)
             }
             return dest
         }.value
-        if let descriptor {
-            try await LeafspanInkPackageStore(rootURL: destination).saveDocument(descriptor)
+
+        do {
+            let store = LeafspanInkPackageStore(rootURL: destination)
+            if let descriptor {
+                try await store.saveDocument(descriptor)
+            }
+            for entry in layerPayloads {
+                try await store.savePayload(entry.payload, for: entry.layer)
+            }
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
-        return destination
+    }
+
+    @MainActor
+    static func performMarkdownRecoveryCopy(
+        text: String,
+        targetURL: URL,
+        encoding: LeafspanTextEncodingKind,
+        lineEnding: LeafspanLineEnding,
+        isStillCurrent: @escaping @MainActor () -> Bool = { true },
+        onSuccess: @escaping @MainActor (String) -> Void,
+        onError: @escaping @MainActor (String) -> Void
+    ) {
+        Task {
+            do {
+                let copyURL = try await Task.detached(priority: .userInitiated) {
+                    try saveMarkdownCopy(text: text, for: targetURL, encoding: encoding, lineEnding: lineEnding)
+                }.value
+                guard isStillCurrent() else { return }
+                let message = String(format: String(localized: "Saved recovery copy: %@"), copyURL.lastPathComponent)
+                onSuccess(message)
+            } catch {
+                guard isStillCurrent() else { return }
+                onError(error.localizedDescription)
+            }
+        }
     }
 
     @MainActor
     static func performPDFRecoveryCopy(
         document: PDFDocument,
         targetURL: URL,
-        onSuccess: @escaping @MainActor () -> Void,
+        isStillCurrent: @escaping @MainActor () -> Bool = { true },
+        onSuccess: @escaping @MainActor (String) -> Void,
         onError: @escaping @MainActor (String) -> Void
     ) {
         Task {
             guard let data = IPadPDFDocumentHelpers.cleanDataRepresentation(of: document) ?? document.dataRepresentation() else {
+                guard isStillCurrent() else { return }
                 onError(String(localized: "Unable to Save Document"))
                 return
             }
             do {
-                _ = try await Task.detached(priority: .userInitiated) {
+                let copyURL = try await Task.detached(priority: .userInitiated) {
                     try savePDFCopy(data: data, for: targetURL)
                 }.value
-                onSuccess()
+                guard isStillCurrent() else { return }
+                let message = String(format: String(localized: "Saved recovery copy: %@"), copyURL.lastPathComponent)
+                onSuccess(message)
             } catch {
+                guard isStillCurrent() else { return }
                 onError(error.localizedDescription)
             }
         }
@@ -335,13 +411,18 @@ enum IPadSaveRecoveryHelper {
     static func performInkPackageRecoveryCopy(
         targetURL: URL,
         descriptor: LeafspanInkDocumentDescriptor?,
+        layerPayloads: [(layer: LeafspanInkLayerDescriptor, payload: Data)] = [],
         isStillCurrent: @escaping @MainActor () -> Bool,
         onSuccess: @escaping @MainActor (String) -> Void,
         onError: @escaping @MainActor (String) -> Void
     ) {
         Task {
             do {
-                let copyURL = try await saveInkPackageCopy(from: targetURL, descriptor: descriptor)
+                let copyURL = try await saveInkPackageCopy(
+                    from: targetURL,
+                    descriptor: descriptor,
+                    layerPayloads: layerPayloads
+                )
                 guard isStillCurrent() else { return }
                 let message = String(format: String(localized: "Saved recovery copy: %@"), copyURL.lastPathComponent)
                 onSuccess(message)
@@ -350,6 +431,44 @@ enum IPadSaveRecoveryHelper {
                 onError(error.localizedDescription)
             }
         }
+    }
+}
+
+@MainActor
+final class IPadSaveFeedbackController: ObservableObject {
+    @Published var errorMessage: String?
+    @Published private(set) var statusMessage: String?
+    private var statusTask: Task<Void, Never>?
+
+    func recordFailure(_ message: String) {
+        errorMessage = message
+    }
+
+    func clearError() {
+        errorMessage = nil
+    }
+
+    func showStatus(_ message: String) {
+        statusTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.16)) {
+            statusMessage = message
+        }
+        statusTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.6))
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                if self.statusMessage == message {
+                    self.statusMessage = nil
+                }
+            }
+        }
+    }
+
+    func resetForDocumentChange() {
+        statusTask?.cancel()
+        statusTask = nil
+        errorMessage = nil
+        statusMessage = nil
     }
 }
 
@@ -481,6 +600,7 @@ struct IPadSaveErrorBanner: View {
 extension View {
     func saveErrorBanner(
         message: String?,
+        statusMessage: String? = nil,
         theme: IPadActiveTheme,
         onRetry: @escaping () -> Void,
         onSaveCopy: (() -> Void)? = nil,
@@ -497,6 +617,27 @@ extension View {
                 )
                 .padding(.top, 6)
                 .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let statusMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                    Text(statusMessage)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule()
+                        .fill(theme.surface)
+                        .overlay(Capsule().strokeBorder(theme.hairline, lineWidth: 1))
+                        .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
+                )
+                .padding(.top, 6)
+                .transition(.opacity)
+                .accessibilityIdentifier("leafspan.saveStatusBanner")
             }
         }
     }

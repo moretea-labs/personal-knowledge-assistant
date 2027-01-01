@@ -18,6 +18,10 @@ struct IPadInkPagePayloadCache {
         payloads[layerID] != nil
     }
 
+    func snapshot() -> [LeafspanInkLayerID: Data] {
+        payloads
+    }
+
     mutating func payload(for layerID: LeafspanInkLayerID) -> Data? {
         guard let value = payloads[layerID] else { return nil }
         touch(layerID)

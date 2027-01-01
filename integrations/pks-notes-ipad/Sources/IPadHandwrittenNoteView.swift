@@ -1623,7 +1623,8 @@ struct IPadHandwrittenNoteView: View {
 
     private func saveRecoveryCopy() {
         let targetURL = url
-        IPadSaveRecoveryHelper.performInkPackageRecoveryCopy(targetURL: targetURL, descriptor: descriptor, isStillCurrent: { targetURL.standardizedFileURL == url.standardizedFileURL }, onSuccess: { msg in saveErrorMessage = nil; failedStoreWriteRetry = nil; workspace.refresh(); showTransientStatus(msg) }, onError: { saveErrorMessage = $0 })
+        let payloads = IPadSaveRecoveryHelper.collectInkLayerPayloads(descriptor: descriptor, cachedPayloads: pagePayloadCache.snapshot(), activeLayer: loadedLayer, activePayload: loadedLayer != nil ? inkState.drawingPayload : nil)
+        IPadSaveRecoveryHelper.performInkPackageRecoveryCopy(targetURL: targetURL, descriptor: descriptor, layerPayloads: payloads, isStillCurrent: { targetURL.standardizedFileURL == url.standardizedFileURL }, onSuccess: { msg in saveErrorMessage = nil; failedStoreWriteRetry = nil; workspace.refresh(); showTransientStatus(msg) }, onError: { saveErrorMessage = $0 })
     }
 
     private var handwrittenModePill: some View {

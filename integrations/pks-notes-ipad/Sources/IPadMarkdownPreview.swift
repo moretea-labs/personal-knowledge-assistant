@@ -39,8 +39,7 @@ struct MarkdownFilePreview: View {
     @State private var loadFailed = false
     @State private var loadErrorDetail: String?
     @State private var reloadToken = 0
-    @State private var saveFailed = false
-    @State private var saveErrorMessage: String?
+    @StateObject private var saveFeedback = IPadSaveFeedbackController()
     @State private var conflictCopyURL: URL?
     @State private var presentedConflictItem: LeafspanCloudConflictItem?
     @State private var loadedURL: URL?
@@ -205,7 +204,7 @@ struct MarkdownFilePreview: View {
                 lastCompletedReloadVersion = reloadToken
                 loadFailed = false
                 loadErrorDetail = nil
-                saveFailed = false
+                saveFeedback.clearError()
                 let launchArgs = ProcessInfo.processInfo.arguments
                 if let mmIdx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_MINDMAP_FILE"),
                    launchArgs.indices.contains(mmIdx + 1),
@@ -242,11 +241,12 @@ struct MarkdownFilePreview: View {
             applyPendingMarkdownAnchorIfNeeded()
         }
         .saveErrorBanner(
-            message: saveFailed ? (saveErrorMessage ?? "") : nil,
+            message: saveFeedback.errorMessage,
+            statusMessage: saveFeedback.statusMessage,
             theme: appearance.theme,
             onRetry: { save() },
             onSaveCopy: { saveRecoveryCopy() },
-            onDismiss: { saveFailed = false; saveErrorMessage = nil }
+            onDismiss: { saveFeedback.clearError() }
         )
         .safeAreaInset(edge: .top, spacing: 0) {
             if presentation == .studyNote {
@@ -441,7 +441,7 @@ struct MarkdownFilePreview: View {
             commandTarget.clear()
         }
         .onChange(of: url) { _, _ in
-            suppressDisappearSave = false; saveFailed = false; saveErrorMessage = nil
+            suppressDisappearSave = false; saveFeedback.resetForDocumentChange()
             stopLiveVoiceCapture(); findSession.resetForDocumentChange()
         }
         .onChange(of: findSession.query) { _, _ in
@@ -826,21 +826,17 @@ struct MarkdownFilePreview: View {
                     conflictCopyURL = conflictURL
                     workspace.refresh()
                 }
-                saveFailed = false
-                saveErrorMessage = nil
+                saveFeedback.clearError()
                 AppReviewPromptPolicy.shared.recordPositiveMilestone()
             case .failure(let error):
-                saveFailed = true
-                saveErrorMessage = error.localizedDescription
+                saveFeedback.recordFailure(error.localizedDescription)
             }
         }
     }
 
     private func saveRecoveryCopy() {
-        do {
-            _ = try IPadSaveRecoveryHelper.saveMarkdownCopy(text: document.draft, for: url, encoding: document.textEncoding, lineEnding: document.lineEnding)
-            saveFailed = false; saveErrorMessage = nil; workspace.refresh()
-        } catch { saveFailed = true; saveErrorMessage = error.localizedDescription }
+        let targetURL = url
+        IPadSaveRecoveryHelper.performMarkdownRecoveryCopy(text: document.draft, targetURL: targetURL, encoding: document.textEncoding, lineEnding: document.lineEnding, isStillCurrent: { url.standardizedFileURL == targetURL.standardizedFileURL }, onSuccess: { msg in saveFeedback.clearError(); workspace.refresh(); saveFeedback.showStatus(msg) }, onError: { saveFeedback.recordFailure($0) })
     }
 }
 

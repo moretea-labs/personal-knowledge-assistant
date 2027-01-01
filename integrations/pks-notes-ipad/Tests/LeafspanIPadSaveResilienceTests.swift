@@ -1,5 +1,6 @@
 import Foundation
 import LeafspanShared
+import PDFKit
 import UIKit
 import XCTest
 @testable import Leafspan
@@ -240,5 +241,149 @@ final class LeafspanIPadSaveResilienceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: copyURL.appendingPathComponent("asset.txt"), encoding: .utf8), "ink-asset")
         let reloaded = try await LeafspanInkPackageStore(rootURL: copyURL).loadDocument()
         XCTAssertEqual(reloaded?.customPaperTemplateName, "Recovered Template")
+    }
+
+    func testInkPackageRecoveryCopyPersistsUnsavedLayerPayloadsAndActiveOverridesCache() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-ink-payloads-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let coord = LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 794, height: 1123))
+        let page1 = LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "page-1"), coordinateSpace: coord)
+        let page2 = LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "page-2"), coordinateSpace: coord)
+        let layer1 = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: page1.id)
+        let layer2 = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-2"), pageID: page2.id)
+        let descriptor = LeafspanInkDocumentDescriptor(pages: [page1, page2], layers: [layer1, layer2])
+
+        let source = tempDir.appendingPathComponent("LiveInk.leafnote", isDirectory: true)
+        let sourceStore = LeafspanInkPackageStore(rootURL: source)
+        try await sourceStore.createDocument(descriptor)
+        try await sourceStore.savePayload(Data("old-disk-p2".utf8), for: layer2)
+
+        let cached: [LeafspanInkLayerID: Data] = [
+            layer1.id: Data("cached-p1".utf8),
+            layer2.id: Data("stale-cache-p2".utf8)
+        ]
+        let collected = IPadSaveRecoveryHelper.collectInkLayerPayloads(
+            descriptor: descriptor,
+            cachedPayloads: cached,
+            activeLayer: layer2,
+            activePayload: Data("live-unsaved-p2".utf8)
+        )
+        XCTAssertEqual(collected.map(\.layer.id), [layer1.id, layer2.id])
+
+        let copyURL = try await IPadSaveRecoveryHelper.saveInkPackageCopy(
+            from: source,
+            descriptor: descriptor,
+            layerPayloads: collected
+        )
+
+        let copyStore = LeafspanInkPackageStore(rootURL: copyURL)
+        let recoveredP1 = try await copyStore.loadPayload(for: layer1)
+        let recoveredP2 = try await copyStore.loadPayload(for: layer2)
+        XCTAssertEqual(recoveredP1, Data("cached-p1".utf8))
+        XCTAssertEqual(recoveredP2, Data("live-unsaved-p2".utf8))
+        let originalP2 = try await sourceStore.loadPayload(for: layer2)
+        XCTAssertEqual(originalP2, Data("old-disk-p2".utf8))
+    }
+
+    func testInkPackageRecoveryCopyCleansUpPartialDirectoryOnWriteFailure() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-ink-cleanup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let source = tempDir.appendingPathComponent("Broken.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("marker".utf8).write(to: source.appendingPathComponent("marker.txt"))
+
+        let invalidDescriptor = LeafspanInkDocumentDescriptor(
+            schemaVersion: 999,
+            pages: [],
+            layers: []
+        )
+
+        do {
+            _ = try await IPadSaveRecoveryHelper.saveInkPackageCopy(
+                from: source,
+                descriptor: invalidDescriptor
+            )
+            XCTFail("Expected unsupportedSchema error")
+        } catch {
+            let contents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+            XCTAssertEqual(contents, ["Broken.leafnote"])
+        }
+    }
+
+    @MainActor
+    func testMarkdownAndPDFRecoveryCopyRespectIsStillCurrentGuard() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-recovery-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mdSource = tempDir.appendingPathComponent("Note.md")
+        var mdMessages: [String] = []
+        let mdCurrentExp = expectation(description: "markdown current callback")
+        IPadSaveRecoveryHelper.performMarkdownRecoveryCopy(
+            text: "# Unsaved",
+            targetURL: mdSource,
+            encoding: .utf8,
+            lineEnding: .lf,
+            isStillCurrent: { true },
+            onSuccess: { msg in
+                mdMessages.append(msg)
+                mdCurrentExp.fulfill()
+            },
+            onError: { err in XCTFail("Unexpected error: \(err)") }
+        )
+        await fulfillment(of: [mdCurrentExp], timeout: 5.0)
+        XCTAssertEqual(mdMessages.count, 1)
+        XCTAssertTrue(mdMessages[0].contains("Note (Recovery Copy).md"))
+
+        var staleCalled = false
+        IPadSaveRecoveryHelper.performMarkdownRecoveryCopy(
+            text: "# Stale",
+            targetURL: mdSource,
+            encoding: .utf8,
+            lineEnding: .lf,
+            isStillCurrent: { false },
+            onSuccess: { _ in staleCalled = true },
+            onError: { _ in staleCalled = true }
+        )
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(staleCalled)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("Note (Recovery Copy 2).md").path))
+
+        let pdfDoc = PDFDocument()
+        pdfDoc.insert(PDFPage(), at: 0)
+        let pdfSource = tempDir.appendingPathComponent("Paper.pdf")
+        var pdfMessages: [String] = []
+        let pdfExp = expectation(description: "pdf current callback")
+        IPadSaveRecoveryHelper.performPDFRecoveryCopy(
+            document: pdfDoc,
+            targetURL: pdfSource,
+            isStillCurrent: { true },
+            onSuccess: { msg in
+                pdfMessages.append(msg)
+                pdfExp.fulfill()
+            },
+            onError: { err in XCTFail("Unexpected PDF error: \(err)") }
+        )
+        await fulfillment(of: [pdfExp], timeout: 5.0)
+        XCTAssertEqual(pdfMessages.count, 1)
+        XCTAssertTrue(pdfMessages[0].contains("Paper (Recovery Copy).pdf"))
+
+        var pdfStaleCalled = false
+        IPadSaveRecoveryHelper.performPDFRecoveryCopy(
+            document: pdfDoc,
+            targetURL: pdfSource,
+            isStillCurrent: { false },
+            onSuccess: { _ in pdfStaleCalled = true },
+            onError: { _ in pdfStaleCalled = true }
+        )
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(pdfStaleCalled)
     }
 }
