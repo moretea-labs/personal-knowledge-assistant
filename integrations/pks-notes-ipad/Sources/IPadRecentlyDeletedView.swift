@@ -35,6 +35,7 @@ struct IPadRecentlyDeletedView: View {
     @EnvironmentObject private var appLock: IPadAppLockController
 
     @State private var items: [LeafspanTrashedDocument] = []
+    @State private var skippedCloudPlaceholderCount = 0
     @State private var showingEmptyConfirm = false
     @State private var pendingEmptyWorkspaceRoot: URL?
     @State private var isMutating = false
@@ -56,15 +57,28 @@ struct IPadRecentlyDeletedView: View {
 
     var body: some View {
         Group {
-            if items.isEmpty {
+            if items.isEmpty && skippedCloudPlaceholderCount == 0 {
                 ContentUnavailableView(
                     String(localized: "No Recently Deleted Items"),
                     systemImage: "trash",
-                    description: Text(String(localized: "Deleted notes, PDFs, and folders stay here until you restore or remove them."))
+                    description: Text(String(localized: "Deleted notes, PDFs, and folders stay here for 30 days before permanent removal."))
                 )
             } else {
                 List {
-                    ForEach(items) { entry in
+                    if skippedCloudPlaceholderCount > 0 {
+                        Section {
+                            Label {
+                                Text(String(format: String(localized: "%d deleted item(s) are in iCloud and not downloaded yet."), skippedCloudPlaceholderCount))
+                                    .font(.footnote)
+                                    .foregroundStyle(appearance.theme.secondaryInk)
+                            } icon: {
+                                Image(systemName: "icloud.and.arrow.down")
+                                    .foregroundStyle(appearance.theme.accent)
+                            }
+                        }
+                    }
+                    Section {
+                        ForEach(items) { entry in
                         row(for: entry)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
@@ -83,6 +97,11 @@ struct IPadRecentlyDeletedView: View {
                                 .tint(appearance.theme.accent)
                                 .disabled(isBusy)
                             }
+                        }
+                    } footer: {
+                        if !items.isEmpty {
+                            Text(String(localized: "Items are permanently removed after 30 days."))
+                        }
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -190,6 +209,10 @@ struct IPadRecentlyDeletedView: View {
                         Text("·")
                     }
                     Text(entry.record.trashedAt, style: .relative)
+                    let daysLeft = entry.record.daysRemaining()
+                    Text("·")
+                    Text(String(format: String(localized: "%dd left"), daysLeft))
+                        .foregroundStyle(daysLeft <= 3 ? Color.orange : .secondary)
                     if entry.record.byteSize > 0 {
                         Text("·")
                         Text(Self.byteFormatter.string(fromByteCount: Int64(clamping: entry.record.byteSize)))
@@ -239,7 +262,18 @@ struct IPadRecentlyDeletedView: View {
     }
 
     private func reload() {
-        items = workspace.trashedDocuments()
+        guard let currentRoot = workspace.root else {
+            items = []
+            skippedCloudPlaceholderCount = 0
+            return
+        }
+        let purged = LeafspanDocumentTrashManager.purgeExpired(workspaceRoot: currentRoot)
+        let listing = LeafspanDocumentTrashManager.listTrashedDetailed(workspaceRoot: currentRoot)
+        items = listing.items
+        skippedCloudPlaceholderCount = listing.skippedCloudPlaceholderCount
+        if purged > 0 {
+            workspace.refresh(selecting: workspace.selectedDocument?.url)
+        }
     }
 
     private func restore(_ entry: LeafspanTrashedDocument) {

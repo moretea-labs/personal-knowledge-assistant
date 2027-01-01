@@ -3450,8 +3450,9 @@ final class NotesModel: ObservableObject {
         return lhs == rhs || lhs.hasPrefix(rhs + "/")
     }
 
-    /// Returns the actual macOS Trash destination, which can be restored by
-    /// Finder. Never call removeItem for user-owned documents.
+    /// Moves a user-owned item into the shared workspace Recently Deleted store
+    /// (`<workspace>/.leafspan/document-trash/`) so deletions stay synced across
+    /// macOS and iPadOS and remain recoverable via Undo or Recently Deleted.
     @discardableResult
     func moveToTrash(_ item: URL, navigationDecision: UnsavedNoteDecision? = nil) -> URL? {
         guard fileOperationInProgress == nil else {
@@ -3459,7 +3460,7 @@ final class NotesModel: ObservableObject {
             return nil
         }
         let target = item.standardizedFileURL
-        guard canManage(target) else {
+        guard let workspaceRoot = root, canManage(target) else {
             message = AppLanguage.current.text("Only existing files inside the notes folder can be moved to Trash.")
             return nil
         }
@@ -3469,17 +3470,11 @@ final class NotesModel: ObservableObject {
             return nil
         }
         let targetIsDirectory = (targetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
-        let affectsCurrent = isInside(selected, item: target)
-            || isInside(previewPDF, item: target)
-            || isInside(previewImage, item: target)
-            || isInside(previewLeafnote, item: target)
+        let affectsCurrent = isInside(selected, item: target) || isInside(previewPDF, item: target) || isInside(previewImage, item: target) || isInside(previewLeafnote, item: target)
         if affectsCurrent && !confirmLeavingNote(decision: navigationDecision) { return nil }
-
-        let indexContainedTarget = targetIsDirectory
-            || globalFileIndexSnapshot?.contains(target) == true
+        let indexContainedTarget = targetIsDirectory || globalFileIndexSnapshot?.contains(target) == true
         do {
-            var destination: NSURL?
-            try FileManager.default.trashItem(at: target, resultingItemURL: &destination)
+            let trashedURL = try LeafspanDocumentTrashManager.moveToTrash(itemURL: target, kind: LeafspanDocumentKind(url: target, isDirectory: targetIsDirectory), workspaceRoot: workspaceRoot).trashedItemURL.standardizedFileURL
             if affectsCurrent || isInside(requestedNote, item: target) {
                 clearActiveSurfaceForRemovedNote()
             }
@@ -3491,10 +3486,8 @@ final class NotesModel: ObservableObject {
                 globalIndexHandled: indexPatched && indexContainedTarget
             )
             message = nil
-            if let trashedURL = destination as URL?, let workspaceRoot = root {
-                fileOperationUndo.record(.trash(originalURL: target, trashedURL: trashedURL.standardizedFileURL, isDirectory: targetIsDirectory, workspaceRoot: workspaceRoot))
-            }
-            return destination as URL?
+            fileOperationUndo.record(.trash(originalURL: target, trashedURL: trashedURL, isDirectory: targetIsDirectory, workspaceRoot: workspaceRoot))
+            return trashedURL
         } catch {
             message = "\(AppLanguage.current.text("Could not move to Trash")): \(error.localizedDescription)"
             return nil

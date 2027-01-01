@@ -1194,3 +1194,7 @@
 "Subprocess" = "子流程";
 "Preparation" = "准备";
 "Filter by tag %@" = "按标签 %@ 筛选";
+"Deleted notes, PDFs, and folders stay here for 30 days before permanent removal." = "已删除的笔记、PDF 和文件夹将在此保留 30 天，之后自动永久移除。";
+"%d deleted item(s) are in iCloud and not downloaded yet." = "有 %d 个已删除项目位于 iCloud 中，尚未下载到本地。";
+"Items are permanently removed after 30 days." = "项目将在 30 天后永久移除。";
+"%dd left" = "剩余 %d 天";

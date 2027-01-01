@@ -85,7 +85,7 @@ final class WorkspaceTrashRestoreIntegrationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: trashURL.path))
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), targetContents)
         XCTAssertEqual(
-            Set(try FileManager.default.contentsOfDirectory(atPath: root.path)),
+            Set(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { !$0.hasPrefix(".") }),
             ["Source.md", "Target.md"]
         )
 
@@ -102,7 +102,7 @@ final class WorkspaceTrashRestoreIntegrationTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), targetContents)
         XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), sourceContents)
         XCTAssertEqual(
-            Set(try FileManager.default.contentsOfDirectory(atPath: root.path)),
+            Set(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { !$0.hasPrefix(".") }),
             ["Source.md", "Target.md"],
             "Restoring from Trash must not create a duplicate or alternate target."
         )

@@ -271,4 +271,55 @@ final class DocumentTrashManagerTests: XCTestCase {
         XCTAssertEqual(restored.restoredRelativePath, "ValidSketch.leafnote")
         XCTAssertTrue(FileManager.default.fileExists(atPath: cleanPkg.appendingPathComponent("document.json").path))
     }
+
+    func testPurgeExpiredRemovesOnlyItemsOlderThanRetentionWindowAndComputesDaysRemaining() throws {
+        let recent = tempRoot.appendingPathComponent("Recent.md")
+        let expired = tempRoot.appendingPathComponent("Expired.md")
+        try "recent".write(to: recent, atomically: true, encoding: .utf8)
+        try "expired".write(to: expired, atomically: true, encoding: .utf8)
+
+        let recentTrashed = try LeafspanDocumentTrashManager.moveToTrash(itemURL: recent, kind: .markdown, workspaceRoot: tempRoot)
+        let expiredTrashed = try LeafspanDocumentTrashManager.moveToTrash(itemURL: expired, kind: .markdown, workspaceRoot: tempRoot)
+
+        let now = Date()
+        let oldDate = now.addingTimeInterval(-31 * LeafspanDocumentTrashManager.retentionSecondsPerDay)
+        let expiredManifestURL = expiredTrashed.trashedItemURL.deletingLastPathComponent().appendingPathComponent("manifest.json")
+        let oldRecord = LeafspanTrashedDocumentRecord(
+            id: expiredTrashed.record.id,
+            originalRelativePath: expiredTrashed.record.originalRelativePath,
+            itemName: expiredTrashed.record.itemName,
+            kind: expiredTrashed.record.kind,
+            isDirectory: expiredTrashed.record.isDirectory,
+            byteSize: expiredTrashed.record.byteSize,
+            trashedAt: oldDate
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(oldRecord).write(to: expiredManifestURL, options: .atomic)
+
+        XCTAssertTrue(oldRecord.isExpired(retentionDays: 30, now: now))
+        XCTAssertEqual(oldRecord.daysRemaining(retentionDays: 30, now: now), 0)
+        XCTAssertFalse(recentTrashed.record.isExpired(retentionDays: 30, now: now))
+        XCTAssertEqual(recentTrashed.record.daysRemaining(retentionDays: 30, now: now), 30)
+
+        let purgedCount = LeafspanDocumentTrashManager.purgeExpired(workspaceRoot: tempRoot, retentionDays: 30, now: now)
+        XCTAssertEqual(purgedCount, 1)
+
+        let remaining = LeafspanDocumentTrashManager.listTrashedDetailed(workspaceRoot: tempRoot)
+        XCTAssertEqual(remaining.skippedCloudPlaceholderCount, 0)
+        XCTAssertEqual(remaining.items.map(\.id), [recentTrashed.id])
+    }
+
+    func testListTrashedDetailedReportsEvictedCloudPlaceholderCount() throws {
+        let note = tempRoot.appendingPathComponent("CloudDeleted.md")
+        try "cloud".write(to: note, atomically: true, encoding: .utf8)
+        let trashed = try LeafspanDocumentTrashManager.moveToTrash(itemURL: note, kind: .markdown, workspaceRoot: tempRoot)
+        let entryDir = trashed.trashedItemURL.deletingLastPathComponent()
+        try FileManager.default.removeItem(at: trashed.trashedItemURL)
+        try Data().write(to: entryDir.appendingPathComponent(".CloudDeleted.md.icloud"))
+
+        let listing = LeafspanDocumentTrashManager.listTrashedDetailed(workspaceRoot: tempRoot)
+        XCTAssertTrue(listing.items.isEmpty)
+        XCTAssertEqual(listing.skippedCloudPlaceholderCount, 1)
+    }
 }

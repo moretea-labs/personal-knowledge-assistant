@@ -1194,3 +1194,7 @@
 "Subprocess" = "サブプロセス";
 "Preparation" = "準備";
 "Filter by tag %@" = "タグ %@ で絞り込む";
+"Deleted notes, PDFs, and folders stay here for 30 days before permanent removal." = "削除したノート、PDF、フォルダは 30 日間ここに保持された後、完全に削除されます。";
+"%d deleted item(s) are in iCloud and not downloaded yet." = "%d 件の削除済み項目が iCloud 上にあり、まだダウンロードされていません。";
+"Items are permanently removed after 30 days." = "項目は 30 日後に完全に削除されます。";
+"%dd left" = "残り %d 日";

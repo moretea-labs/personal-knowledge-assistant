@@ -345,33 +345,10 @@ final class WorkspaceFileOperationUndoManager: ObservableObject {
             }
         }
 
-        enum RestoreOutcome: Sendable {
-            case restored
-            case missingInTrash
-            case destinationExists
-            case failed(String)
-        }
+        
 
         let outcome: RestoreOutcome = await Task.detached(priority: .userInitiated) {
-            let fm = FileManager.default
-            guard fm.fileExists(atPath: source.path) else {
-                return .missingInTrash
-            }
-            if LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: destination, replacing: source) {
-                return .destinationExists
-            }
-            do {
-                if !fm.fileExists(atPath: parentFolder.path) {
-                    try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
-                        at: parentFolder,
-                        withIntermediateDirectories: true
-                    )
-                }
-                try fm.moveItem(at: source, to: destination)
-                return .restored
-            } catch {
-                return .failed(error.localizedDescription)
-            }
+            Self.performTrashRestore(source: source, destination: destination, parentFolder: parentFolder, workspaceRoot: workspaceRoot)
         }.value
 
         guard let currentRoot = model.root,
@@ -410,6 +387,47 @@ final class WorkspaceFileOperationUndoManager: ObservableObject {
             )
             model.message = "\(prefix): \(description)"
             return false
+        }
+    }
+
+    private enum RestoreOutcome: Sendable {
+        case restored
+        case missingInTrash
+        case destinationExists
+        case failed(String)
+    }
+
+    private nonisolated static func performTrashRestore(
+        source: URL,
+        destination: URL,
+        parentFolder: URL,
+        workspaceRoot: URL
+    ) -> RestoreOutcome {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: source.path) else { return .missingInTrash }
+        if LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: destination, replacing: source) {
+            return .destinationExists
+        }
+        let sharedTrashDir = LeafspanDocumentTrashManager.trashDirectoryURL(for: workspaceRoot).resolvingSymlinksInPath()
+        let sourceEntryDir = source.deletingLastPathComponent().resolvingSymlinksInPath()
+        if sourceEntryDir.deletingLastPathComponent().path == sharedTrashDir.path {
+            do {
+                _ = try LeafspanDocumentTrashManager.restore(sourceEntryDir.lastPathComponent, workspaceRoot: workspaceRoot, fileManager: fm)
+                return .restored
+            } catch LeafspanDocumentTrashError.missingTrashedItem, LeafspanDocumentTrashError.invalidTrashRecord {
+                return .missingInTrash
+            } catch {
+                return .failed(error.localizedDescription)
+            }
+        }
+        do {
+            if !fm.fileExists(atPath: parentFolder.path) {
+                try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: parentFolder, withIntermediateDirectories: true)
+            }
+            try fm.moveItem(at: source, to: destination)
+            return .restored
+        } catch {
+            return .failed(error.localizedDescription)
         }
     }
 }

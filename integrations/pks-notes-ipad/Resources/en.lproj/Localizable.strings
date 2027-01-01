@@ -1194,3 +1194,7 @@
 "Subprocess" = "Subprocess";
 "Preparation" = "Preparation";
 "Filter by tag %@" = "Filter by tag %@";
+"Deleted notes, PDFs, and folders stay here for 30 days before permanent removal." = "Deleted notes, PDFs, and folders stay here for 30 days before permanent removal.";
+"%d deleted item(s) are in iCloud and not downloaded yet." = "%d deleted item(s) are in iCloud and not downloaded yet.";
+"Items are permanently removed after 30 days." = "Items are permanently removed after 30 days.";
+"%dd left" = "%dd left";

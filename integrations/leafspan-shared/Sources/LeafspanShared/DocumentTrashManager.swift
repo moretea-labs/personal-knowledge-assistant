@@ -17,6 +17,26 @@ public struct LeafspanTrashedDocumentRecord: Codable, Equatable, Sendable, Ident
         !lockedRelativePaths.isEmpty
     }
 
+    public func isExpired(
+        retentionDays: Int = LeafspanDocumentTrashManager.defaultRetentionDays,
+        now: Date = Date()
+    ) -> Bool {
+        guard retentionDays > 0 else { return false }
+        let threshold = TimeInterval(retentionDays) * LeafspanDocumentTrashManager.retentionSecondsPerDay
+        return now.timeIntervalSince(trashedAt) >= threshold
+    }
+
+    public func daysRemaining(
+        retentionDays: Int = LeafspanDocumentTrashManager.defaultRetentionDays,
+        now: Date = Date()
+    ) -> Int {
+        guard retentionDays > 0 else { return 0 }
+        let elapsed = max(0, now.timeIntervalSince(trashedAt))
+        let remainingSeconds = TimeInterval(retentionDays) * LeafspanDocumentTrashManager.retentionSecondsPerDay - elapsed
+        guard remainingSeconds > 0 else { return 0 }
+        return Int(ceil(remainingSeconds / LeafspanDocumentTrashManager.retentionSecondsPerDay))
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id
         case originalRelativePath
@@ -85,6 +105,16 @@ public struct LeafspanTrashedDocument: Equatable, Sendable, Identifiable {
     public init(record: LeafspanTrashedDocumentRecord, trashedItemURL: URL) {
         self.record = record
         self.trashedItemURL = trashedItemURL
+    }
+}
+
+public struct LeafspanTrashedDocumentListing: Equatable, Sendable {
+    public let items: [LeafspanTrashedDocument]
+    public let skippedCloudPlaceholderCount: Int
+
+    public init(items: [LeafspanTrashedDocument], skippedCloudPlaceholderCount: Int = 0) {
+        self.items = items
+        self.skippedCloudPlaceholderCount = skippedCloudPlaceholderCount
     }
 }
 
@@ -172,6 +202,9 @@ public enum LeafspanDocumentTrashError: Error, Equatable, LocalizedError {
 }
 
 public enum LeafspanDocumentTrashManager: Sendable {
+    public static let defaultRetentionDays: Int = 30
+    public static let retentionSecondsPerDay: TimeInterval = 86_400
+
     public static func trashDirectoryURL(for workspaceRoot: URL) -> URL {
         workspaceRoot.standardizedFileURL
             .appendingPathComponent(".leafspan", isDirectory: true)
@@ -268,6 +301,13 @@ public enum LeafspanDocumentTrashManager: Sendable {
         workspaceRoot: URL,
         fileManager: FileManager = .default
     ) -> [LeafspanTrashedDocument] {
+        listTrashedDetailed(workspaceRoot: workspaceRoot, fileManager: fileManager).items
+    }
+
+    public static func listTrashedDetailed(
+        workspaceRoot: URL,
+        fileManager: FileManager = .default
+    ) -> LeafspanTrashedDocumentListing {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
         guard let trashDir = try? validatedTrashDirectory(for: root, fileManager: fileManager),
               let entries = try? fileManager.contentsOfDirectory(
@@ -275,12 +315,13 @@ public enum LeafspanDocumentTrashManager: Sendable {
                   includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                   options: [.skipsHiddenFiles]
               ) else {
-            return []
+            return LeafspanTrashedDocumentListing(items: [], skippedCloudPlaceholderCount: 0)
         }
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var items: [LeafspanTrashedDocument] = []
+        var skippedCloudPlaceholderCount = 0
 
         for entryDir in entries {
             let entryID = entryDir.lastPathComponent
@@ -296,16 +337,22 @@ public enum LeafspanDocumentTrashManager: Sendable {
                 continue
             }
             let manifestURL = validatedEntryDir.appendingPathComponent("manifest.json", isDirectory: false)
-            guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager),
-                  let manifestMode = lstatMode(at: manifestURL),
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
+                skippedCloudPlaceholderCount += 1
+                continue
+            }
+            guard let manifestMode = lstatMode(at: manifestURL),
                   (manifestMode & mode_t(S_IFMT)) == mode_t(S_IFREG),
                   let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: manifestURL, fileManager: fileManager),
                   let record = decodeManifestRecord(from: data, decoder: decoder, expectedID: entryID) else {
                 continue
             }
             let payloadURL = validatedEntryDir.appendingPathComponent(record.itemName, isDirectory: record.isDirectory)
-            guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: payloadURL, fileManager: fileManager),
-                  let payloadMode = lstatMode(at: payloadURL) else {
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: payloadURL, fileManager: fileManager) {
+                skippedCloudPlaceholderCount += 1
+                continue
+            }
+            guard let payloadMode = lstatMode(at: payloadURL) else {
                 continue
             }
             let payloadType = payloadMode & mode_t(S_IFMT)
@@ -321,7 +368,28 @@ public enum LeafspanDocumentTrashManager: Sendable {
             items.append(LeafspanTrashedDocument(record: record, trashedItemURL: validatedPayloadURL))
         }
 
-        return items.sorted { $0.record.trashedAt > $1.record.trashedAt }
+        return LeafspanTrashedDocumentListing(
+            items: items.sorted { $0.record.trashedAt > $1.record.trashedAt },
+            skippedCloudPlaceholderCount: skippedCloudPlaceholderCount
+        )
+    }
+
+    @discardableResult
+    public static func purgeExpired(
+        workspaceRoot: URL,
+        retentionDays: Int = defaultRetentionDays,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) -> Int {
+        guard retentionDays > 0 else { return 0 }
+        let listing = listTrashedDetailed(workspaceRoot: workspaceRoot, fileManager: fileManager)
+        var removed = 0
+        for entry in listing.items where entry.record.isExpired(retentionDays: retentionDays, now: now) {
+            if (try? permanentlyDelete(entry.id, workspaceRoot: workspaceRoot, fileManager: fileManager)) != nil {
+                removed += 1
+            }
+        }
+        return removed
     }
 
     public static func restore(
