@@ -495,7 +495,7 @@ private enum AppLanguageSimplifiedChineseCore {
         "Move to Folder": "移动到文件夹",
         "Choose a destination inside the current notes workspace.": "请选择当前笔记工作区内的目标文件夹。",
         "Could not save the pasted image inside this notes workspace.": "无法将粘贴的图片保存到当前笔记工作区。",
-        "New Markdown note (⌘N)": "新建 Markdown 笔记（⌘N）",
+        "New Markdown note (⌘N)": "新建笔记（⌘N）",
         "No document outline": "此 PDF 没有文档大纲",
         "Previous Page": "上一页",
         "Next Page": "下一页",

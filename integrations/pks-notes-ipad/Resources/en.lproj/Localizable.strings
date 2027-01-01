@@ -434,9 +434,9 @@
 "Create Linked Note" = "Create Linked Note";
 "Saved to search index" = "Saved to search index";
 "Recognized & indexed handwriting" = "Recognized & indexed handwriting";
-"Created linked Markdown note" = "Created linked Markdown note";
+"Created linked Markdown note" = "Created linked note";
 
-"Failed to create linked Markdown note" = "Failed to create linked Markdown note";
+"Failed to create linked Markdown note" = "Failed to create linked note";
 "Failed to save annotated image" = "Failed to save annotated image";
 
 "Discard Annotations?" = "Discard Annotations?";
@@ -864,7 +864,7 @@
 "Protects access to the app. Notes remain standard unlocked files." = "Protects access to the app. Notes remain standard unlocked files.";
 "Index Notes in Spotlight" = "Index Notes in Spotlight";
 "Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled." = "Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled.";
-"Markdown Note" = "Markdown Note";
+"Markdown Note" = "Note";
 "Notebook" = "Notebook";
 "Mind Map" = "Mind Map";
 "Image" = "Image";

@@ -434,9 +434,9 @@
 "Create Linked Note" = "リンクノートを作成";
 "Saved to search index" = "検索インデックスに保存しました";
 "Recognized & indexed handwriting" = "手書き文字を認識しインデックスに登録しました";
-"Created linked Markdown note" = "リンクされた Markdown ノートを作成しました";
+"Created linked Markdown note" = "リンクされたノートを作成しました";
 
-"Failed to create linked Markdown note" = "リンクされた Markdown ノートの作成に失敗しました";
+"Failed to create linked Markdown note" = "リンクされたノートの作成に失敗しました";
 "Failed to save annotated image" = "注釈付き画像の保存に失敗しました";
 
 "Discard Annotations?" = "注釈を破棄しますか？";
@@ -864,7 +864,7 @@
 "Protects access to the app. Notes remain standard unlocked files." = "アプリへのアクセスを保護します。ノートファイル自体は通常の未暗号化ファイルのまま維持されます。";
 "Index Notes in Spotlight" = "Spotlight でノートを検索可能にする";
 "Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled." = "アプリへのアクセスを保護します。ノートファイル自体は通常の未暗号化ファイルのまま維持されます。アプリロック有効中は Spotlight のインデックス作成が一時停止されます。";
-"Markdown Note" = "Markdown ノート";
+"Markdown Note" = "ノート";
 "Notebook" = "ノートブック";
 "Mind Map" = "マインドマップ";
 "Image" = "画像";

@@ -431,12 +431,12 @@
 "Unable to Open PDF" = "无法打开 PDF";
 "Undo" = "撤销";
 "Recognized Handwriting" = "手写识别结果";
-"Create Linked Note" = "生成联动 Markdown 笔记";
+"Create Linked Note" = "生成联动笔记";
 "Saved to search index" = "已保存至全文搜索索引";
 "Recognized & indexed handwriting" = "手写已识别并写入搜索索引";
-"Created linked Markdown note" = "已创建联动 Markdown 笔记并分屏打开";
+"Created linked Markdown note" = "已创建联动笔记并分屏打开";
 
-"Failed to create linked Markdown note" = "创建联动 Markdown 笔记失败";
+"Failed to create linked Markdown note" = "创建联动笔记失败";
 "Failed to save annotated image" = "保存标注图片失败";
 
 "Discard Annotations?" = "放弃未保存的标注？";
@@ -864,7 +864,7 @@
 "Protects access to the app. Notes remain standard unlocked files." = "仅保护应用访问入口，笔记本身仍保持标准开放文件格式。";
 "Index Notes in Spotlight" = "在系统聚焦搜索中索引笔记";
 "Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled." = "仅保护应用访问入口，笔记本身仍保持标准开放文件格式。开启应用锁时将自动暂停系统聚焦搜索索引。";
-"Markdown Note" = "Markdown 笔记";
+"Markdown Note" = "笔记";
 "Notebook" = "手写本";
 "Mind Map" = "思维导图";
 "Image" = "图片";
