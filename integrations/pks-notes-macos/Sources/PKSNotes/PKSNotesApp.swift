@@ -126,6 +126,7 @@ struct PKSNotesApp: App {
         }
         .commands {
             LeafspanUndoRedoCommands(language: language)
+            WorkspaceFileUndoCommands(undoManager: model.fileOperationUndo, model: model, language: language)
 
             // Notes, folders and workspace selection are native File-menu operations.
             CommandGroup(replacing: .newItem) {
@@ -7025,6 +7026,9 @@ struct NotesWindow: View {
             }
         }
         .background(theme.canvas)
+        .overlay(alignment: .bottom) {
+            WorkspaceUndoToastOverlay(undoManager: model.fileOperationUndo, model: model, theme: theme, language: language, reduceMotion: reduceMotion)
+        }
         .overlay {
             if let expandedRichBlock {
                 LeafspanRichBlockExpandedView(

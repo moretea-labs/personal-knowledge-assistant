@@ -66,7 +66,8 @@ final class NotesModel: ObservableObject {
     /// UI-only ownership marker for the one async file-operation path.
     /// Filesystem state remains authoritative; this prevents overlapping
     /// rename/move/copy mutations while hydration/link preparation is awaiting.
-    @Published private(set) var fileOperationInProgress: URL?
+    @Published var fileOperationInProgress: URL?
+    let fileOperationUndo = WorkspaceFileOperationUndoManager()
     /// Rare path-identity event emitted only after a successful filesystem move/rename.
     /// Window-local presentation state consumes this; the filesystem stays authoritative.
     @Published private(set) var pathMutation: WorkspacePathMutation?
@@ -861,6 +862,7 @@ final class NotesModel: ObservableObject {
         externalNoteTask?.cancel()
         pendingExternalPaths.removeAll()
         navigationHistory.reset()
+        fileOperationUndo.reset()
         root = resolved
         workspaceMonitor = WorkspaceChangeMonitor(root: resolved) { [weak self] paths, requiresFullRescan in
             Task { @MainActor [weak self] in
@@ -1260,7 +1262,7 @@ final class NotesModel: ObservableObject {
     /// A local filesystem mutation only invalidates the global derived index and
     /// re-reads parent directories that are currently materialized in the UI.
     /// Directory membership still comes exclusively from a fresh filesystem scan.
-    private func scheduleFilesystemMutationRefresh(
+    func scheduleFilesystemMutationRefresh(
         parentFolders: [URL],
         globalIndexHandled: Bool = false
     ) {
@@ -3478,6 +3480,9 @@ final class NotesModel: ObservableObject {
                 globalIndexHandled: indexPatched && indexContainedTarget
             )
             message = nil
+            if let trashedURL = destination as URL?, let workspaceRoot = root {
+                fileOperationUndo.record(.trash(originalURL: target, trashedURL: trashedURL.standardizedFileURL, isDirectory: targetIsDirectory, workspaceRoot: workspaceRoot))
+            }
             return destination as URL?
         } catch {
             message = "\(AppLanguage.current.text("Could not move to Trash")): \(error.localizedDescription)"
@@ -3537,32 +3542,24 @@ final class NotesModel: ObservableObject {
     @discardableResult
     func renameItem(_ item: URL, to enteredName: String,
                     navigationDecision: UnsavedNoteDecision? = nil) async -> URL? {
-        await WorkspaceItemTransferCoordinator.renameItem(
-            item,
-            to: enteredName,
-            navigationDecision: navigationDecision,
-            host: makeTransferHost()
-        )
+        let source = item.standardizedFileURL
+        let result = await WorkspaceItemTransferCoordinator.renameItem(item, to: enteredName, navigationDecision: navigationDecision, host: makeTransferHost())
+        if let dest = result?.standardizedFileURL, dest != source, let r = root { fileOperationUndo.record(.rename(from: source, to: dest, workspaceRoot: r)) }
+        return result
     }
 
     @discardableResult
     func copyItem(_ item: URL, to directory: URL) async -> URL? {
-        await WorkspaceItemTransferCoordinator.copyItem(
-            item,
-            to: directory,
-            host: makeTransferHost()
-        )
+        await WorkspaceItemTransferCoordinator.copyItem(item, to: directory, host: makeTransferHost())
     }
 
     @discardableResult
     func moveItem(_ item: URL, to directory: URL,
                   navigationDecision: UnsavedNoteDecision? = nil) async -> URL? {
-        await WorkspaceItemTransferCoordinator.moveItem(
-            item,
-            to: directory,
-            navigationDecision: navigationDecision,
-            host: makeTransferHost()
-        )
+        let source = item.standardizedFileURL
+        let result = await WorkspaceItemTransferCoordinator.moveItem(item, to: directory, navigationDecision: navigationDecision, host: makeTransferHost())
+        if let dest = result?.standardizedFileURL, dest != source, let r = root { fileOperationUndo.record(.move(from: source, to: dest, workspaceRoot: r)) }
+        return result
     }
 
     func revealInFinder(_ file: URL) {
