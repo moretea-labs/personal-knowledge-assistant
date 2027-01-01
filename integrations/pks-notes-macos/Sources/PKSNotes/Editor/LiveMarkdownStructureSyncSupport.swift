@@ -107,6 +107,37 @@ enum LiveMarkdownStructureSyncSupport {
         )
     }
 
+    nonisolated static func computeRichBlockDuplicateSync(
+        in currentText: String,
+        block: LeafspanLiveRichBlock,
+        previousBlocks: [LeafspanLiveRichBlock],
+        editingBlockIDs: Set<String>
+    ) -> StructureSyncResult? {
+        guard let duplicate = LeafspanLiveRichBlockActions.duplicatingBlock(block, in: currentText) else {
+            return nil
+        }
+        let updatedText = duplicate.updatedText
+        let updatedBlocks = LiveMarkdownTextEditor.mightContainRichBlock(updatedText)
+            ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks
+            : []
+        let replacementLength = NSMaxRange(duplicate.insertedRange) - block.range.location
+        let nextEditingIDs: Set<String> = updatedBlocks.isEmpty
+            ? []
+            : LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+                editingBlockIDs,
+                previousBlocks: previousBlocks,
+                editedBlock: block,
+                updatedBlocks: updatedBlocks,
+                replacementUTF16Length: replacementLength
+            )
+        return buildStructureSyncResult(
+            currentText: currentText,
+            updatedText: updatedText,
+            updatedBlocks: updatedBlocks,
+            nextEditingIDs: nextEditingIDs
+        )
+    }
+
     nonisolated static func computeSpliceSegmentSync(
         in currentText: String,
         range: NSRange,

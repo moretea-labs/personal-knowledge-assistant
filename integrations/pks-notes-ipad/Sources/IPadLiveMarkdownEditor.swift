@@ -318,6 +318,23 @@ struct IPadLiveMarkdownEditor: View {
                                         commitExternalTextEdit(before: currentText, after: updatedText)
                                     },
                                     onEditTable: { editingTable = $0 },
+                                    onDuplicateBlock: {
+                                        let currentText = text
+                                        guard let duplicate = LeafspanLiveRichBlockActions.duplicatingBlock(block, in: currentText) else { return }
+                                        let previousBlocks = cachedRichBlocks
+                                        let updatedText = duplicate.updatedText
+                                        let updatedBlocks = Self.mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
+                                        let replacementLen = NSMaxRange(duplicate.insertedRange) - block.range.location
+                                        let nextEditingIDs: Set<String> = updatedBlocks.isEmpty ? [] : LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(editingBlockIDs, previousBlocks: previousBlocks, editedBlock: block, updatedBlocks: updatedBlocks, replacementUTF16Length: replacementLen)
+                                        structureRefreshToken = UUID()
+                                        cachedRichBlocks = updatedBlocks
+                                        cachedSegments = updatedBlocks.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
+                                        editingBlockIDs = nextEditingIDs
+                                        lastSplicedText = updatedText
+                                        lastSplicedTextHash = updatedText.hashValue
+                                        lastSplicedTextLength = (updatedText as NSString).length
+                                        commitExternalTextEdit(before: currentText, after: updatedText)
+                                    },
                                     onOpenLeafnote: onOpenLeafnote,
                                     onSplitLeafnote: onSplitLeafnote
                                 )

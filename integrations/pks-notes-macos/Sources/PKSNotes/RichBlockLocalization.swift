@@ -166,6 +166,26 @@ enum MacLiveRichBlockCopy {
     static func apply(_ language: AppLanguage) -> String {
         language.localized(en: "Apply", zh: "应用到文档", ja: "適用")
     }
+
+    static func copySource(_ language: AppLanguage) -> String {
+        language.localized(en: "Copy source", zh: "复制源码", ja: "ソースをコピー")
+    }
+
+    static func copied(_ language: AppLanguage) -> String {
+        language.localized(en: "Copied", zh: "已复制", ja: "コピーしました")
+    }
+
+    static func duplicateBlock(_ language: AppLanguage) -> String {
+        language.localized(en: "Duplicate block", zh: "克隆块", ja: "ブロックを複製")
+    }
+
+    static func collapseBlock(_ language: AppLanguage) -> String {
+        language.localized(en: "Collapse block", zh: "折叠块", ja: "折りたたむ")
+    }
+
+    static func expandBlock(_ language: AppLanguage) -> String {
+        language.localized(en: "Expand block", zh: "展开块", ja: "展開する")
+    }
 }
 
 enum MarkdownExportCopy {

@@ -309,4 +309,35 @@ final class MarkdownRichBlockTests: XCTestCase {
         inlineCoordinator.textDidEndEditing(Notification(name: NSText.didEndEditingNotification, object: inlineTV))
         XCTAssertEqual(inlineText, "Segment 完了")
     }
+
+    func testLiveRichBlockDuplicateSyncInsertsDuplicateAndLocalizedCopyExists() throws {
+        let initial = """
+        # Notes
+
+        ```mermaid
+        flowchart LR
+            A --> B
+        ```
+
+        Tail
+        """
+        let blocks = LeafspanLiveMarkdownEngine.parse(initial).richBlocks
+        let mermaid = try XCTUnwrap(blocks.first)
+        let sync = try XCTUnwrap(
+            LiveMarkdownStructureSyncSupport.computeRichBlockDuplicateSync(
+                in: initial,
+                block: mermaid,
+                previousBlocks: blocks,
+                editingBlockIDs: []
+            )
+        )
+        XCTAssertEqual(sync.richBlocks.count, 2)
+        XCTAssertTrue(sync.updatedText.contains("Tail"))
+        for lang in AppLanguage.allCases {
+            XCTAssertFalse(MacLiveRichBlockCopy.copySource(lang).isEmpty)
+            XCTAssertFalse(MacLiveRichBlockCopy.duplicateBlock(lang).isEmpty)
+            XCTAssertFalse(MacLiveRichBlockCopy.collapseBlock(lang).isEmpty)
+            XCTAssertFalse(MacLiveRichBlockCopy.expandBlock(lang).isEmpty)
+        }
+    }
 }

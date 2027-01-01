@@ -32,6 +32,7 @@ struct LiveMarkdownSegmentedEditorView: View {
     let onSpliceSegment: (NSRange, String) -> Void
     let onToggleEditSource: (String) -> Void
     let onUpdateBlockSource: (LeafspanLiveRichBlock, String) -> Void
+    var onDuplicateBlock: ((LeafspanLiveRichBlock) -> Void)? = nil
     let onEditTable: (LeafspanLiveMarkdownTable) -> Void
     let onApplyJumpRequest: (LiveMarkdownJumpRequest, [MacLiveDocumentSegment], ScrollViewProxy) -> Void
     let onApplyFindJumpRequest: (LiveMarkdownJumpRequest?, [MacLiveDocumentSegment], ScrollViewProxy) -> Void
@@ -194,7 +195,8 @@ struct LiveMarkdownSegmentedEditorView: View {
                         workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL,
                         onToggleEditSource: { onToggleEditSource(block.id) },
                         onUpdateSource: { updatedBlockSource in onUpdateBlockSource(block, updatedBlockSource) },
-                        onEditTable: onEditTable
+                        onEditTable: onEditTable,
+                        onDuplicateBlock: onDuplicateBlock.map { handler in { handler(block) } }
                     )
                 }
             }

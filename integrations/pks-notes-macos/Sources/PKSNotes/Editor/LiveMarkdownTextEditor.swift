@@ -586,6 +586,16 @@ struct LiveMarkdownTextEditor: View {
                         applyStructureSyncResult(result)
                         if result.updatedText != text { text = result.updatedText }
                     },
+                    onDuplicateBlock: { block in
+                        guard let result = LiveMarkdownStructureSyncSupport.computeRichBlockDuplicateSync(
+                            in: text,
+                            block: block,
+                            previousBlocks: cachedRichBlocks,
+                            editingBlockIDs: editingBlockIDs
+                        ) else { return }
+                        applyStructureSyncResult(result)
+                        if result.updatedText != text { text = result.updatedText }
+                    },
                     onEditTable: { editingTable = $0 },
                     onApplyJumpRequest: applyJumpRequestToSegmented,
                     onApplyFindJumpRequest: applyFindJumpRequestToSegmented,

@@ -123,9 +123,11 @@ struct MacLiveInlineRichBlockCard: View {
     let onToggleEditSource: () -> Void
     let onUpdateSource: (String) -> Void
     let onEditTable: (LeafspanLiveMarkdownTable) -> Void
+    var onDuplicateBlock: (() -> Void)? = nil
 
     @Environment(\.notesLanguage) private var language
     @State private var draftSource: String = ""
+    @State private var isCollapsed: Bool = false
     @FocusState private var isSourceEditorFocused: Bool
 
     var body: some View {
@@ -136,7 +138,24 @@ struct MacLiveInlineRichBlockCard: View {
                     .foregroundStyle(theme.ink.opacity(0.65))
                     .lineLimit(1)
 
+                if isCollapsed && !isEditingSource {
+                    Text(LeafspanLiveRichBlockActions.collapsedSummary(for: block.kind, rawSource: rawSource))
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.ink.opacity(0.50))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
                 Spacer(minLength: 8)
+
+                MacLiveRichBlockActionButtons(
+                    rawSource: rawSource,
+                    isEditingSource: isEditingSource,
+                    isCollapsed: $isCollapsed,
+                    theme: theme,
+                    language: language,
+                    onDuplicate: onDuplicateBlock
+                )
 
                 if !isEditingSource {
                     LiveRichBlockExpandButton(kind: block.kind, rawSource: rawSource, currentNoteURL: currentNoteURL, workspaceRoot: workspaceRoot, theme: theme, isChinese: isChinese)
@@ -222,7 +241,7 @@ struct MacLiveInlineRichBlockCard: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(theme.linkColor.opacity(0.38), lineWidth: 1)
                 )
-            } else {
+            } else if !isCollapsed {
                 renderedContent
             }
         }
