@@ -3742,7 +3742,7 @@ struct NotesWindow: View {
                     .frame(width: NotesGeometry.treeIconWidth)
                     .foregroundStyle(.secondary)
                 TextField(
-                    language.text(markdownOnly ? "Search Markdown notes…" : "Search files…"),
+                    language.text(markdownOnly ? "Search notes…" : "Search files…"),
                     text: $quickOpenQuery
                 )
                     .textFieldStyle(.plain)
@@ -3798,13 +3798,13 @@ struct NotesWindow: View {
                             linkingMindMapNode
                                 ? (quickOpenQuery.isEmpty
                                    ? (mindMapLinkSectionMode
-                                      ? "Choose a Markdown note to link a section."
-                                      : "Choose a Markdown note to link this node.")
-                                   : "No Markdown notes match your search.")
+                                      ? "Choose a note to link a section."
+                                      : "Choose a note to link this node.")
+                                   : "No notes match your search.")
                                 : (pdfCaptureRequest != nil
                                    ? (quickOpenQuery.isEmpty
-                                      ? "Choose a Markdown note for this PDF page."
-                                      : "No Markdown notes match your search.")
+                                      ? "Choose a note for this PDF page."
+                                      : "No notes match your search.")
                                    : (linkRepairRequest != nil
                                       ? (quickOpenQuery.isEmpty
                                          ? "Choose a replacement Markdown or PDF file."
