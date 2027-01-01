@@ -745,17 +745,33 @@ enum IPadPDFStudyNoteActionSupport {
     static func performWithUnlockedNote(
         at noteURL: URL?,
         appLock: IPadAppLockController,
+        sourcePDFURL: URL? = nil,
         onDenied: (@MainActor () -> Void)? = nil,
         action: @escaping () -> Void
     ) {
+        let isSourceAllowed: @MainActor () -> Bool = {
+            !appLock.isLocked && (sourcePDFURL.map { !appLock.isNoteContentProtected($0) } ?? true)
+        }
+        guard isSourceAllowed() else { return }
         guard let noteURL, appLock.isNoteContentProtected(noteURL) else {
             action()
             return
         }
+        let expectedEpoch = appLock.protectionEpoch
         appLock.performAfterUnlock(
             for: studyNoteDocument(for: noteURL),
-            onDenied: { _ in onDenied?() },
-            action: action
+            onDenied: { _ in
+                guard isSourceAllowed() else { return }
+                onDenied?()
+            },
+            action: {
+                guard isSourceAllowed(),
+                      appLock.protectionEpoch == expectedEpoch,
+                      !appLock.isNoteContentProtected(noteURL) else {
+                    return
+                }
+                action()
+            }
         )
     }
 
@@ -944,14 +960,19 @@ enum IPadPDFStudyNoteActionSupport {
     @MainActor
     static func performCreatedStudyNoteInsertion(
         appLock: IPadAppLockController,
+        sourcePDFURL: URL? = nil,
         isSameWorkspace: @escaping @MainActor () -> Bool,
         ensureStudyNote: @escaping @MainActor () async -> URL?,
         onInsert: @escaping @MainActor (URL) -> Void,
         onFallbackCopy: @escaping @MainActor () -> Void
     ) {
+        let canProceedWithSource: @MainActor () -> Bool = {
+            !appLock.isLocked && (sourcePDFURL.map { !appLock.isNoteContentProtected($0) } ?? true)
+        }
+        guard isSameWorkspace(), canProceedWithSource() else { return }
         Task { @MainActor in
-            guard let noteURL = await ensureStudyNote(), isSameWorkspace() else {
-                if isSameWorkspace() {
+            guard let noteURL = await ensureStudyNote(), isSameWorkspace(), canProceedWithSource() else {
+                if isSameWorkspace(), canProceedWithSource() {
                     onFallbackCopy()
                 }
                 return
@@ -959,13 +980,14 @@ enum IPadPDFStudyNoteActionSupport {
             performWithUnlockedNote(
                 at: noteURL,
                 appLock: appLock,
+                sourcePDFURL: sourcePDFURL,
                 onDenied: {
-                    guard isSameWorkspace() else { return }
+                    guard isSameWorkspace(), canProceedWithSource() else { return }
                     onFallbackCopy()
                 }
             ) {
-                guard isSameWorkspace(), !appLock.isNoteContentProtected(noteURL) else {
-                    if isSameWorkspace() {
+                guard isSameWorkspace(), canProceedWithSource(), !appLock.isNoteContentProtected(noteURL) else {
+                    if isSameWorkspace(), canProceedWithSource() {
                         onFallbackCopy()
                     }
                     return
@@ -988,13 +1010,17 @@ enum IPadPDFStudyNoteActionSupport {
         onInserted: @escaping (String, URL) -> Void,
         onError: @escaping (String) -> Void
     ) {
+        let canProceedWithPDF: @MainActor () -> Bool = {
+            !appLock.isLocked && !appLock.isNoteContentProtected(pdfURL)
+        }
+        guard isSameWorkspace(), canProceedWithPDF() else { return }
         let lockedExisting = studyNoteURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-        performWithUnlockedNote(at: lockedExisting, appLock: appLock) {
-            guard isSameWorkspace() else { return }
+        performWithUnlockedNote(at: lockedExisting, appLock: appLock, sourcePDFURL: pdfURL) {
+            guard isSameWorkspace(), canProceedWithPDF() else { return }
             Task { @MainActor in
-                guard let noteURL = await ensureStudyNote(), isSameWorkspace() else { return }
-                performWithUnlockedNote(at: noteURL, appLock: appLock) {
-                    guard isSameWorkspace(), !appLock.isNoteContentProtected(noteURL) else { return }
+                guard let noteURL = await ensureStudyNote(), isSameWorkspace(), canProceedWithPDF() else { return }
+                performWithUnlockedNote(at: noteURL, appLock: appLock, sourcePDFURL: pdfURL) {
+                    guard isSameWorkspace(), canProceedWithPDF(), !appLock.isNoteContentProtected(noteURL) else { return }
                     Task { @MainActor in
                         do {
                             if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(
@@ -1004,11 +1030,11 @@ enum IPadPDFStudyNoteActionSupport {
                                 targetDirectory: noteURL.deletingLastPathComponent(),
                                 root: workspaceRoot
                             ) {
-                                guard isSameWorkspace(), !appLock.isNoteContentProtected(noteURL) else { return }
+                                guard isSameWorkspace(), canProceedWithPDF(), !appLock.isNoteContentProtected(noteURL) else { return }
                                 onInserted(md, noteURL)
                             }
                         } catch {
-                            if !Task.isCancelled, isSameWorkspace(), !appLock.isNoteContentProtected(noteURL) {
+                            if !Task.isCancelled, isSameWorkspace(), canProceedWithPDF(), !appLock.isNoteContentProtected(noteURL) {
                                 onError(error.localizedDescription)
                             }
                         }

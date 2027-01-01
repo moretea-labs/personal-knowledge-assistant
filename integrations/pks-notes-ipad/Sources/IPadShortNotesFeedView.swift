@@ -477,20 +477,26 @@ struct IPadShortNotesFeedView: View {
     }
 
     private func performTogglePin(for doc: LeafspanDocument) {
+        let wasProtected = appLock.isNoteContentProtected(doc.url)
         performGuardedItemUnlock(for: doc) { expectedRoot in
+            let authorizedEpoch = appLock.protectionEpoch
             Task {
                 defer { mutationGate.endItemMutation(doc.url) }
                 do {
                     let pinned = try await IPadShortNoteService.togglePinSerialized(at: doc.url)
                     guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
-                          !appLock.isNoteContentProtected(doc.url) else { return }
+                          !appLock.isLocked,
+                          appLock.protectionEpoch == authorizedEpoch,
+                          (wasProtected || !appLock.isNoteContentProtected(doc.url)) else { return }
                     workspace.refreshShortNotes()
                     onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
                 } catch is CancellationError {
                     return
                 } catch {
                     guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
-                          !appLock.isNoteContentProtected(doc.url) else { return }
+                          !appLock.isLocked,
+                          appLock.protectionEpoch == authorizedEpoch,
+                          (wasProtected || !appLock.isNoteContentProtected(doc.url)) else { return }
                     workspace.errorMessage = error.localizedDescription
                 }
             }

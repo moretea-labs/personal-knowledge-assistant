@@ -560,24 +560,19 @@ struct PDFFilePreview: View {
     }
 
     private func insertCurrentPageReference() {
+        guard !isPDFProtectionActive else { return }
         guard let noteURL = studyNoteURL, let pageReference else { copyPageReference(); return }
         let expectedRoot = workspace.root?.standardizedFileURL
-        IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
-            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
-                  !appLock.isNoteContentProtected(noteURL) else { return }
-            setStudyNoteVisible(true)
-            studyPane = .companion
-            enqueueStudyNoteInsertion(pageReference)
+        IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock, sourcePDFURL: url) {
+            guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot), !isPDFProtectionActive, !appLock.isNoteContentProtected(noteURL) else { return }
+            setStudyNoteVisible(true); studyPane = .companion; enqueueStudyNoteInsertion(pageReference)
             if !isMarkdownStudyNote { platform.copyText(pageReference) }
         }
     }
 
     private func insertDictationSummary(_ formattedSummary: String) {
         let summary = pageReference.map { "\(formattedSummary)\n\($0)" } ?? formattedSummary
-        insertOrCopyToStudyNote(
-            summary,
-            copiedStatus: String(localized: "Copied dictation summary with page link")
-        )
+        insertOrCopyToStudyNote(summary, copiedStatus: String(localized: "Copied dictation summary with page link"))
     }
 
     private func handleCapturedRegionExcerpt(image: UIImage, pageNumber: Int) {
@@ -600,52 +595,34 @@ struct PDFFilePreview: View {
     private func insertTaskExcerptToStudyNote() {
         guard let workspaceRoot,
               let entry = LeafspanPDFStudyHelper.formatTaskExcerptMarkdown(excerptText: annotations.selectedAnnotation?.excerpt, pdfURL: url, page: currentPage, root: workspaceRoot) else { return }
-        insertOrCopyToStudyNote(
-            entry,
-            existingStatus: String(localized: "Added as task with page backlink"),
-            createdStatus: String(localized: "Added as task with page backlink"),
-            copiedStatus: String(localized: "Copied task with page backlink")
-        )
+        let addedStatus = String(localized: "Added as task with page backlink")
+        insertOrCopyToStudyNote(entry, existingStatus: addedStatus, createdStatus: addedStatus, copiedStatus: String(localized: "Copied task with page backlink"))
     }
 
-    private func insertOrCopyToStudyNote(
-        _ content: String,
-        existingStatus: String? = nil,
-        createdStatus: String? = nil,
-        copiedStatus: String
-    ) {
+    private func insertOrCopyToStudyNote(_ content: String, existingStatus: String? = nil, createdStatus: String? = nil, copiedStatus: String) {
+        guard !isPDFProtectionActive else { return }
         let expectedRoot = workspace.root?.standardizedFileURL
         let target = IPadPDFStudyNoteTarget.resolve(currentURL: studyNoteURL)
         switch target {
         case .handwritten(let noteURL), .markdown(let noteURL):
-            IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
-                guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot),
-                      !appLock.isNoteContentProtected(noteURL) else { return }
-                if !showsStudyNote {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) }
-                }
-                studyPane = .companion
-                enqueueStudyNoteInsertion(content)
-                if case .handwritten = target {
-                    platform.copyText(content)
-                    annotations.showStatus(existingStatus ?? copiedStatus)
-                } else if let existingStatus {
-                    annotations.showStatus(existingStatus)
-                }
+            IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock, sourcePDFURL: url) {
+                guard LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot), !isPDFProtectionActive, !appLock.isNoteContentProtected(noteURL) else { return }
+                if !showsStudyNote { withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) } }
+                studyPane = .companion; enqueueStudyNoteInsertion(content)
+                if case .handwritten = target { platform.copyText(content); annotations.showStatus(existingStatus ?? copiedStatus) } else if let existingStatus { annotations.showStatus(existingStatus) }
             }
         case .needsCreate:
             studyNoteURL = nil
             IPadPDFStudyNoteActionSupport.performCreatedStudyNoteInsertion(
-                appLock: appLock,
+                appLock: appLock, sourcePDFURL: url,
                 isSameWorkspace: { LeafspanWorkspacePathUtilities.isSamePath(workspace.root, expectedRoot) },
                 ensureStudyNote: { await ensureStudyNoteAsync() },
                 onInsert: { noteURL in
+                    guard !isPDFProtectionActive else { return }
                     setStudyNoteVisible(true); studyPane = .companion; enqueueStudyNoteInsertion(content)
-                    if case .handwritten = IPadPDFStudyNoteTarget.resolve(currentURL: noteURL) {
-                        platform.copyText(content); annotations.showStatus(existingStatus ?? copiedStatus)
-                    } else if let createdStatus { annotations.showStatus(createdStatus) }
+                    if case .handwritten = IPadPDFStudyNoteTarget.resolve(currentURL: noteURL) { platform.copyText(content); annotations.showStatus(existingStatus ?? copiedStatus) } else if let createdStatus { annotations.showStatus(createdStatus) }
                 },
-                onFallbackCopy: { platform.copyText(content); annotations.showStatus(copiedStatus) }
+                onFallbackCopy: { guard !isPDFProtectionActive else { return }; platform.copyText(content); annotations.showStatus(copiedStatus) }
             )
         }
     }
@@ -693,7 +670,7 @@ struct PDFFilePreview: View {
     }
 
     private func copyPageReference() {
-        guard let pageReference else { return }
+        guard !isPDFProtectionActive, let pageReference else { return }
         platform.copyText(pageReference)
         copiedReference = true
         Task {

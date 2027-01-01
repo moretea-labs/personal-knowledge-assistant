@@ -1560,4 +1560,130 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         appLock.lockAllNotesNow()
         XCTAssertTrue(appLock.isNoteContentProtected(digestURL))
     }
+
+    func testPerformCreatedStudyNoteInsertionDoesNotLeakFallbackCopyWhenSourcePDFOrAppLocksMidFlight() async throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Secret.pdf").standardizedFileURL
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        let noteURL = dir.appendingPathComponent("Secret - Notes.md").standardizedFileURL
+        try "# Secret\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let suiteName = "leafspan.tests.pdfstudy.sourceguard.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let evaluator = StubStudyNoteLockEvaluator()
+        let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
+        let lockedPDF = await appLock.setNoteLocked(true, for: pdfURL, title: "Secret")
+        XCTAssertTrue(lockedPDF)
+
+        var insertedCount = 0
+        var fallbackCopyCount = 0
+        var ensureCount = 0
+
+        // 1. Protected source PDF must abort before ensureStudyNote and never invoke fallback copy.
+        IPadPDFStudyNoteActionSupport.performCreatedStudyNoteInsertion(
+            appLock: appLock,
+            sourcePDFURL: pdfURL,
+            isSameWorkspace: { true },
+            ensureStudyNote: {
+                ensureCount += 1
+                return noteURL
+            },
+            onInsert: { _ in insertedCount += 1 },
+            onFallbackCopy: { fallbackCopyCount += 1 }
+        )
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(ensureCount, 0)
+        XCTAssertEqual(insertedCount, 0)
+        XCTAssertEqual(fallbackCopyCount, 0)
+
+        // 2. Source PDF re-locking mid-flight during ensureStudyNote must neither insert nor copy.
+        let unlockedPDF = await appLock.unlockNote(at: pdfURL, title: "Secret")
+        XCTAssertTrue(unlockedPDF)
+        let midFlightDone = expectation(description: "mid-flight lock ensure complete")
+        IPadPDFStudyNoteActionSupport.performCreatedStudyNoteInsertion(
+            appLock: appLock,
+            sourcePDFURL: pdfURL,
+            isSameWorkspace: { true },
+            ensureStudyNote: {
+                appLock.lockNoteNow(pdfURL)
+                midFlightDone.fulfill()
+                return nil
+            },
+            onInsert: { _ in insertedCount += 1 },
+            onFallbackCopy: { fallbackCopyCount += 1 }
+        )
+        await fulfillment(of: [midFlightDone], timeout: 2.0)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(insertedCount, 0)
+        XCTAssertEqual(fallbackCopyCount, 0)
+    }
+
+    func testPerformRegionExcerptCaptureAbortsWhenSourcePDFProtectedOrLocksMidFlight() async throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Private.pdf").standardizedFileURL
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        let noteURL = dir.appendingPathComponent("Private - Notes.md").standardizedFileURL
+        try "# Private\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let suiteName = "leafspan.tests.pdfexcerpt.sourceguard.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let evaluator = StubStudyNoteLockEvaluator()
+        let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
+        let lockedPDF = await appLock.setNoteLocked(true, for: pdfURL, title: "Private")
+        XCTAssertTrue(lockedPDF)
+
+        let attachmentsDir = dir.appendingPathComponent("Attachments", isDirectory: true)
+        var insertedCount = 0
+        var ensureCount = 0
+
+        // 1. Protected source PDF aborts immediately without writing attachments.
+        IPadPDFStudyNoteActionSupport.performRegionExcerptCapture(
+            image: makeTestImage(),
+            pageNumber: 1,
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            studyNoteURL: noteURL,
+            appLock: appLock,
+            isSameWorkspace: { true },
+            ensureStudyNote: {
+                ensureCount += 1
+                return noteURL
+            },
+            onInserted: { _, _ in insertedCount += 1 },
+            onError: { XCTFail("Unexpected error: \($0)") }
+        )
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(ensureCount, 0)
+        XCTAssertEqual(insertedCount, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: attachmentsDir.path))
+
+        // 2. Source PDF locking mid-flight during ensureStudyNote prevents attachment creation.
+        let unlockedPDF = await appLock.unlockNote(at: pdfURL, title: "Private")
+        XCTAssertTrue(unlockedPDF)
+        let midFlightEnsure = expectation(description: "mid-flight region ensure")
+        IPadPDFStudyNoteActionSupport.performRegionExcerptCapture(
+            image: makeTestImage(),
+            pageNumber: 1,
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            studyNoteURL: nil,
+            appLock: appLock,
+            isSameWorkspace: { true },
+            ensureStudyNote: {
+                appLock.lockNoteNow(pdfURL)
+                midFlightEnsure.fulfill()
+                return noteURL
+            },
+            onInserted: { _, _ in insertedCount += 1 },
+            onError: { XCTFail("Unexpected error: \($0)") }
+        )
+        await fulfillment(of: [midFlightEnsure], timeout: 2.0)
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(insertedCount, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: attachmentsDir.path))
+    }
 }

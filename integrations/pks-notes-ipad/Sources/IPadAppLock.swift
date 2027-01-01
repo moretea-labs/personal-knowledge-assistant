@@ -373,14 +373,20 @@ final class IPadAppLockController: ObservableObject {
 
     @discardableResult
     func unlockNote(at url: URL, title: String) async -> Bool {
+        guard !isLocked else { return false }
         guard let path = resolvedLockedPath(for: url) else { return true }
         guard !unlockedNotePaths.contains(path) else { return true }
         guard !isAuthenticating else { return false }
+        let expectedEpoch = protectionEpoch
         let result = await authenticateInternal(
             reason: String(format: String(localized: "Unlock “%@” to view its contents."), title)
         )
         switch result {
         case .authenticated:
+            guard !isLocked, protectionEpoch == expectedEpoch else {
+                lastErrorMessage = nil
+                return false
+            }
             unlockedNotePaths.insert(path)
             lastErrorMessage = nil
             return true
@@ -401,6 +407,7 @@ final class IPadAppLockController: ObservableObject {
         _ urls: [URL],
         reason: String
     ) async -> Bool {
+        guard !isLocked else { return false }
         var seen = Set<String>()
         var protectedPaths: [String] = []
         for url in urls {
@@ -412,9 +419,14 @@ final class IPadAppLockController: ObservableObject {
         }
         guard !protectedPaths.isEmpty else { return true }
         guard !isAuthenticating else { return false }
+        let expectedEpoch = protectionEpoch
         let result = await authenticateInternal(reason: reason)
         switch result {
         case .authenticated:
+            guard !isLocked, protectionEpoch == expectedEpoch else {
+                lastErrorMessage = nil
+                return false
+            }
             lastErrorMessage = nil
             return true
         case .cancelled:
@@ -439,12 +451,18 @@ final class IPadAppLockController: ObservableObject {
         onDenied: (@MainActor (String?) -> Void)? = nil,
         action: @escaping @MainActor () -> Void
     ) {
+        guard !isLocked else {
+            onDenied?(nil)
+            return
+        }
         guard isNoteContentProtected(document.url) else {
             action()
             return
         }
         Task { @MainActor in
-            if await unlockNote(at: document.url, title: document.name) {
+            if await unlockNote(at: document.url, title: document.name),
+               !isLocked,
+               !isNoteContentProtected(document.url) {
                 action()
             } else {
                 onDenied?(lastErrorMessage)
@@ -458,6 +476,10 @@ final class IPadAppLockController: ObservableObject {
         onDenied: (@MainActor (String?) -> Void)? = nil,
         action: @escaping @MainActor () -> Void
     ) {
+        guard !isLocked else {
+            onDenied?(nil)
+            return
+        }
         let protected = protectedDocumentURLs(in: documents)
         guard !protected.isEmpty else {
             action()
@@ -471,7 +493,7 @@ final class IPadAppLockController: ObservableObject {
             return batchReason
         }()
         Task { @MainActor in
-            if await unlockNotesForProtectedAction(protected, reason: reason) {
+            if await unlockNotesForProtectedAction(protected, reason: reason), !isLocked {
                 action()
             } else {
                 onDenied?(lastErrorMessage)
