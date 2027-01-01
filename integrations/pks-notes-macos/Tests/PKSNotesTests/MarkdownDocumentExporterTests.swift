@@ -447,4 +447,31 @@ final class MarkdownDocumentExporterTests: XCTestCase {
             XCTFail("Expected superseded PNG export to fail with CancellationError")
         }
     }
+
+    func testRasterizePDFToLongPNGClampsUltraTallDocumentBelowMaxPixelHeight() throws {
+        // 4 pages x 2500pt = 10,000pt tall (> 4x maxPixelHeight of 500px).
+        let pdfData = makeSyntheticPDFData(pageSizes: Array(repeating: CGSize(width: 240, height: 2500), count: 4))
+        let maxHeight: CGFloat = 500
+        let pngData = try MarkdownDocumentExporter.rasterizePDFToLongPNG(
+            pdfData: pdfData,
+            scale: 2.0,
+            maxPixelHeight: maxHeight
+        )
+        guard let source = CGImageSourceCreateWithData(pngData as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return XCTFail("Failed to decode ultra-tall clamped PNG")
+        }
+        XCTAssertLessThanOrEqual(image.height, Int(maxHeight.rounded()))
+        XCTAssertGreaterThan(image.width, 0)
+    }
+
+    func testPNGRasterizeErrorAndFormatSymbolsAndCommandPaletteEntry() {
+        for lang in [AppLanguage.english, .simplifiedChinese, .japanese] {
+            XCTAssertFalse(MarkdownExportCopy.pngRasterizeFailed(lang).isEmpty)
+        }
+        XCTAssertEqual(MacMarkdownExportFormat.pdf.symbol, "doc.richtext")
+        XCTAssertEqual(MacMarkdownExportFormat.html.symbol, "globe")
+        XCTAssertEqual(MacMarkdownExportFormat.png.symbol, "photo.on.rectangle")
+        XCTAssertEqual(LeafspanCommandPaletteID.exportCenter.id, "exportCenter")
+    }
 }

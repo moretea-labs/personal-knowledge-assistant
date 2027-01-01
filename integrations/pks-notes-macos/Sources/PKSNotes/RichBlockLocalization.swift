@@ -352,4 +352,12 @@ enum MarkdownExportCopy {
     static func cancelActionTitle(_ language: AppLanguage) -> String {
         language.localized(en: "Cancel", zh: "取消", ja: "キャンセル")
     }
+
+    static func pngRasterizeFailed(_ language: AppLanguage) -> String {
+        language.localized(
+            en: "Unable to rasterize document into a PNG image.",
+            zh: "无法将文档渲染为 PNG 长图。",
+            ja: "ドキュメントを PNG 画像として描画できませんでした。"
+        )
+    }
 }

@@ -18,7 +18,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         var errorDescription: String? {
             switch self {
             case .emptyPNGOutput:
-                return "Unable to rasterize document into a PNG image."
+                return MarkdownExportCopy.pngRasterizeFailed(.current)
             }
         }
     }
@@ -269,6 +269,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 794, height: 1123), configuration: config)
+        view.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         view.navigationDelegate = self
         self.renderWebView = view
 
@@ -701,11 +702,14 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             : defaultLongImageMaxPixelHeight
         var effectiveScale = safeScale
         if totalHeight * effectiveScale > safeMaxPixelHeight {
-            effectiveScale = max(0.25, safeMaxPixelHeight / totalHeight)
+            effectiveScale = safeMaxPixelHeight / totalHeight
         }
 
         let pixelWidth = max(1, Int((totalWidth * effectiveScale).rounded()))
-        let pixelHeight = max(1, Int((totalHeight * effectiveScale).rounded()))
+        let pixelHeight = min(
+            max(1, Int(safeMaxPixelHeight.rounded())),
+            max(1, Int((totalHeight * effectiveScale).rounded()))
+        )
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                 data: nil,

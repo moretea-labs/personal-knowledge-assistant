@@ -23,6 +23,22 @@ enum MacMarkdownExportFormat: String, CaseIterable, Identifiable {
         case .png: MarkdownExportCopy.pngFormatSubtitle(language)
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .pdf: "doc.richtext"
+        case .html: "globe"
+        case .png: "photo.on.rectangle"
+        }
+    }
+
+    func action(isDark: Bool) -> MacMarkdownExportAction {
+        switch self {
+        case .pdf: .pdf(isDark: isDark)
+        case .html: .html(isDark: isDark)
+        case .png: .png(isDark: isDark)
+        }
+    }
 }
 
 enum MacMarkdownExportAction {
@@ -34,6 +50,16 @@ enum MacMarkdownExportAction {
 
 @MainActor
 enum MacMarkdownExportDispatcher {
+    static func commandPaletteItem(_ language: AppLanguage) -> LeafspanCommandPaletteItem {
+        .init(
+            id: .exportCenter,
+            title: MarkdownExportCopy.exportCenterMenuTitle(language),
+            symbol: "square.and.arrow.up",
+            shortcut: "⇧⌘E",
+            keywords: ["export", "print", "pdf", "html", "png", "long image", "导出", "打印", "长图", "書き出し", "印刷"]
+        )
+    }
+
     static func dispatch(
         action: MacMarkdownExportAction,
         markdown: String,
@@ -162,7 +188,7 @@ struct MarkdownExportSheet: View {
                     .font(.subheadline.weight(.medium))
                 Picker(MarkdownExportCopy.formatLabel(language), selection: $format) {
                     ForEach(MacMarkdownExportFormat.allCases) { item in
-                        Text(item.title(language)).tag(item)
+                        Label(item.title(language), systemImage: item.symbol).tag(item)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -215,6 +241,7 @@ struct MarkdownExportSheet: View {
                     onCancel()
                 }
                 .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("pks-markdown-export-cancel")
 
                 Button(MarkdownExportCopy.exportActionTitle(language)) {
                     onExport(format, useDarkAppearance)

@@ -931,12 +931,15 @@ struct NotesWindow: View {
             exportActiveMarkdown(action: .print(isDark: false))
         }
         .onChange(of: activePane) { _, _ in
+            if showingMarkdownExportCenter { showingMarkdownExportCenter = false }
             syncDualPaneCommandState()
         }
         .onChange(of: secondaryPane?.fileURL?.standardizedFileURL.path) { _, _ in
+            if showingMarkdownExportCenter { showingMarkdownExportCenter = false }
             syncDualPaneCommandState()
         }
         .onChange(of: secondaryPane == nil) { _, _ in
+            if showingMarkdownExportCenter { showingMarkdownExportCenter = false }
             syncDualPaneCommandState()
         }
         .onAppear {
@@ -1233,12 +1236,7 @@ struct NotesWindow: View {
                     language: language,
                     onExport: { format, isDark in
                         showingMarkdownExportCenter = false
-                        let action: MacMarkdownExportAction = switch format {
-                        case .pdf: .pdf(isDark: isDark)
-                        case .html: .html(isDark: isDark)
-                        case .png: .png(isDark: isDark)
-                        }
-                        exportActiveMarkdown(action: action)
+                        exportActiveMarkdown(action: format.action(isDark: isDark))
                     },
                     onPrint: { isDark in
                         showingMarkdownExportCenter = false
@@ -1323,7 +1321,7 @@ struct NotesWindow: View {
             Text(language.text("The folder and all of its contents will move to the macOS Trash, where they can be restored."))
         }
         .modifier(NotesReviewPromptModifier(editorFocused: editorFocused) { launched, active, typing in
-            let busy = showingCommandPalette || showingQuickOpen || showingHelpCenter || showingVersionHistory || showingProUpsell || showingNewFolder || showingRename || showingVaultManager || confirmingFolderTrash || draftToDiscard != nil || pdfCaptureRequest != nil || linkRepairRequest != nil || NSApp.keyWindow?.attachedSheet != nil || NSApp.modalWindow != nil
+            let busy = showingCommandPalette || showingQuickOpen || showingHelpCenter || showingVersionHistory || showingMarkdownExportCenter || showingProUpsell || showingNewFolder || showingRename || showingVaultManager || confirmingFolderTrash || draftToDiscard != nil || pdfCaptureRequest != nil || linkRepairRequest != nil || NSApp.keyWindow?.attachedSheet != nil || NSApp.modalWindow != nil
             return AppReviewPromptPolicy.PresentationReadiness(hasCompletedInitialLaunch: launched, isActiveScene: active, hasLoadedWorkspace: model.root != nil, isLoading: model.loadingNote || model.fileOperationInProgress != nil || loadedPDFIsDownloading, hasError: model.message != nil, isEditingOrTyping: editorFocused || documentTitleFocused || typing, hasPendingMutations: model.isDirty || model.autoSavePending || pdfCaptureTask != nil || mindMapImportTask != nil, isPresentingAnotherFlow: busy)
         })
     }
@@ -2623,6 +2621,10 @@ struct NotesWindow: View {
             ))
         }
 
+        if activeMarkdownExportPayload() != nil {
+            items.append(MacMarkdownExportDispatcher.commandPaletteItem(language))
+        }
+
         if model.transientExternalURL != nil
             || model.selected != nil
             || model.previewPDF != nil
@@ -2695,6 +2697,10 @@ struct NotesWindow: View {
             case .versionHistory:
                 if model.selected != nil && model.root != nil {
                     showingVersionHistory = true
+                }
+            case .exportCenter:
+                if activeMarkdownExportPayload() != nil {
+                    showingMarkdownExportCenter = true
                 }
             }
         }
