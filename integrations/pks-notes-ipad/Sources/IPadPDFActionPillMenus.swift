@@ -76,6 +76,7 @@ struct IPadPDFHighlightPreset: Identifiable {
 
 /// Shared Study Note and PDF export menu items reused by both compact and regular action pills.
 struct IPadPDFStudyNoteMenuItems: View {
+    @EnvironmentObject private var purchases: LeafspanProPurchases
     let hasStudyNote: Bool
     let showsStudyNote: Bool
     let hasPageReference: Bool
@@ -110,7 +111,7 @@ struct IPadPDFStudyNoteMenuItems: View {
             Label(String(localized: "New Handwritten Study Note"), systemImage: "pencil.and.scribble")
         }
         Button(action: onCreateMindMapFromPDF) {
-            Label(String(localized: "Project to Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+            Label(LeafspanProAccess.menuTitle(String(localized: "Project to Mind Map"), for: .pdfStudyExport, unlocked: purchases.allows(.pdfStudyExport)), systemImage: "point.3.connected.trianglepath.dotted")
         }
         .accessibilityIdentifier("leafspan.pdf.projectMindMap")
         Button(action: onInsertTaskExcerpt) {
@@ -134,6 +135,7 @@ struct IPadPDFStudyNoteMenuItems: View {
 
 /// Compact-width overflow menu for PDF reading, markup, layout, and study-note actions.
 struct IPadPDFCompactMoreMenu: View {
+    @EnvironmentObject private var purchases: LeafspanProPurchases
     let hasPageReference: Bool
     let copiedReference: Bool
     let hasOutlineItems: Bool
@@ -225,7 +227,7 @@ struct IPadPDFCompactMoreMenu: View {
                 Label(String(localized: "Add Note"), systemImage: "note.text.badge.plus")
             }
             Button(action: onToggleRegionExcerpt) {
-                Label(String(localized: "Box Excerpt"), systemImage: isRegionExcerptMode ? "crop.rotate" : "crop")
+                Label(LeafspanProAccess.menuTitle(String(localized: "Box Excerpt"), for: .pdfStudyExport, unlocked: purchases.allows(.pdfStudyExport)), systemImage: isRegionExcerptMode ? "crop.rotate" : "crop")
             }
             Button(action: onToggleInkMode) {
                 Label(

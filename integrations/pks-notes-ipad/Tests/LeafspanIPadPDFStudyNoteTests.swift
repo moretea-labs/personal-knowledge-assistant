@@ -1686,4 +1686,17 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertEqual(insertedCount, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: attachmentsDir.path))
     }
+
+    func testPDFStudyProGatePolicyEnforcesProParityAndAllowsExitingExcerptMode() {
+        XCTAssertFalse(IPadPDFStudyProGatePolicy.allows(.toggleRegionExcerpt(currentlyActive: false), unlocked: false))
+        XCTAssertTrue(IPadPDFStudyProGatePolicy.allows(.toggleRegionExcerpt(currentlyActive: true), unlocked: false))
+        XCTAssertFalse(IPadPDFStudyProGatePolicy.allows(.exportHighlightsDigest, unlocked: false))
+        XCTAssertFalse(IPadPDFStudyProGatePolicy.allows(.projectToMindMap, unlocked: false))
+        XCTAssertFalse(IPadPDFStudyProGatePolicy.allows(.startHighlightReview, unlocked: false))
+
+        XCTAssertTrue(IPadPDFStudyProGatePolicy.allows(.toggleRegionExcerpt(currentlyActive: false), unlocked: true))
+        XCTAssertTrue(IPadPDFStudyProGatePolicy.allows(.exportHighlightsDigest, unlocked: true))
+        XCTAssertTrue(IPadPDFStudyProGatePolicy.allows(.projectToMindMap, unlocked: true))
+        XCTAssertTrue(IPadPDFStudyProGatePolicy.allows(.startHighlightReview, unlocked: true))
+    }
 }

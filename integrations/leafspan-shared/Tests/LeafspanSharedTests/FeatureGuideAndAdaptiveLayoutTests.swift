@@ -106,6 +106,15 @@ final class FeatureGuideAndAdaptiveLayoutTests: XCTestCase {
             return XCTFail("Expected mindMap card")
         }
         XCTAssertTrue(mindMap.isPro)
+
+        guard let handwriting = byID["handwritingNotebooks"] else {
+            return XCTFail("Expected handwritingNotebooks card")
+        }
+        XCTAssertFalse(handwriting.isPro)
+        XCTAssertFalse(handwriting.summaryEN.contains("Vision OCR"))
+        XCTAssertTrue(handwriting.summaryEN.contains("Pro"))
+        XCTAssertTrue(handwriting.summaryZH.contains("Pro"))
+        XCTAssertTrue(handwriting.summaryJA.contains("Pro"))
     }
 
     // MARK: - LeafspanAdaptiveLayout

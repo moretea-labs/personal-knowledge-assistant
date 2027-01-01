@@ -20,6 +20,7 @@ struct PDFFilePreview: View {
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var appLock: IPadAppLockController
+    @EnvironmentObject private var purchases: LeafspanProPurchases
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var document: PDFDocument?
@@ -43,6 +44,7 @@ struct PDFFilePreview: View {
     @State private var showsExportSheet = false
     @State private var showsMindMapProjectionSheet = false
     @State private var showsHighlightReview = false
+    @State private var showingProPaywall = false
     @State private var highlightReviewSession: LeafspanPDFHighlightReviewSession?
     @State private var pendingDigestConflict: IPadPendingDigestConflict?
     @StateObject private var annotations = IPadPDFAnnotationSession()
@@ -317,6 +319,7 @@ struct PDFFilePreview: View {
         .modifier(
             IPadPDFModalsModifier(
                 isChoosingStudyNote: $isChoosingStudyNote,
+                showingProPaywall: $showingProPaywall,
                 availableNotes: availableNotes,
                 onChooseStudyNote: chooseStudyNote,
                 editingPDFNoteTarget: $editingPDFNoteTarget,
@@ -355,6 +358,7 @@ struct PDFFilePreview: View {
         setOverlayMode(ink: !isPDFInkMode, excerpt: false, toggledInk: true)
     }
     private func toggleRegionExcerptMode() {
+        guard IPadPDFStudyProGatePolicy.allows(.toggleRegionExcerpt(currentlyActive: isRegionExcerptMode), unlocked: purchases.allows(.pdfStudyExport)) else { showingProPaywall = true; return }
         setOverlayMode(ink: false, excerpt: !isRegionExcerptMode, toggledInk: false)
     }
 
@@ -462,7 +466,7 @@ struct PDFFilePreview: View {
             onChooseStudyNote: { guard !isPDFProtectionActive else { return }; isChoosingStudyNote = true },
             onCreateStudyNote: createStudyNote,
             onCreateHandwrittenStudyNote: createHandwrittenStudyNote,
-            onCreateMindMapFromPDF: { guard !isPDFProtectionActive else { return }; showsMindMapProjectionSheet = true },
+            onCreateMindMapFromPDF: { guard !isPDFProtectionActive else { return }; guard IPadPDFStudyProGatePolicy.allows(.projectToMindMap, unlocked: purchases.allows(.pdfStudyExport)) else { showingProPaywall = true; return }; showsMindMapProjectionSheet = true },
             onInsertPageReference: insertCurrentPageReference,
             onDictateSummary: { summary in
                 dictationFollowUp.request(
@@ -726,11 +730,9 @@ struct PDFFilePreview: View {
             onCopyAll: copyAllHighlightsAsMarkdown,
             onExportDigest: exportHighlightsDigestNote,
             onStartReview: {
+                guard IPadPDFStudyProGatePolicy.allows(.startHighlightReview, unlocked: purchases.allows(.pdfStudyExport)) else { showingProPaywall = true; return }
                 showsPDFHighlights = false
-                highlightReviewSession = IPadPDFDocumentHelpers.reconciledReviewSession(
-                    highlightReviewSession,
-                    entries: highlightDigestEntries()
-                )
+                highlightReviewSession = IPadPDFDocumentHelpers.reconciledReviewSession(highlightReviewSession, entries: highlightDigestEntries())
                 showsHighlightReview = true
             },
             onSelectCitedRegion: { region in
@@ -756,14 +758,8 @@ struct PDFFilePreview: View {
     }
 
     private func exportHighlightsDigestNote() {
-        IPadPDFStudyNoteActionSupport.requestDigestExport(
-            pdfURL: url,
-            workspaceRoot: workspaceRoot,
-            annotations: annotations,
-            appLock: appLock,
-            workspace: workspace,
-            onConflict: { pendingDigestConflict = $0 }
-        )
+        guard IPadPDFStudyProGatePolicy.allows(.exportHighlightsDigest, unlocked: purchases.allows(.pdfStudyExport)) else { showingProPaywall = true; return }
+        IPadPDFStudyNoteActionSupport.requestDigestExport(pdfURL: url, workspaceRoot: workspaceRoot, annotations: annotations, appLock: appLock, workspace: workspace, onConflict: { pendingDigestConflict = $0 })
     }
 
     private func writeDigestMarkdown(to digestURL: URL, markdown: String) {

@@ -178,9 +178,26 @@ struct IPadPDFSearchSheet: View {
     }
 }
 
+enum IPadPDFStudyProAction: Equatable {
+    case toggleRegionExcerpt(currentlyActive: Bool)
+    case exportHighlightsDigest
+    case projectToMindMap
+    case startHighlightReview
+}
+
+enum IPadPDFStudyProGatePolicy {
+    static func allows(_ action: IPadPDFStudyProAction, unlocked: Bool) -> Bool {
+        if case .toggleRegionExcerpt(let currentlyActive) = action, currentlyActive {
+            return true
+        }
+        return LeafspanProAccess.allows(.pdfStudyExport, unlocked: unlocked)
+    }
+}
+
 struct IPadPDFHighlightsSheet: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var purchases: LeafspanProPurchases
 
     let highlights: [IPadPDFHighlightItem]
     var citedRegions: [LeafspanPDFCitedRegion] = []
@@ -254,13 +271,13 @@ struct IPadPDFHighlightsSheet: View {
                         Menu {
                             if let onStartReview {
                                 Button(action: onStartReview) {
-                                    Label(String(localized: "Study Review"), systemImage: "rectangle.stack")
+                                    Label(LeafspanProAccess.menuTitle(String(localized: "Study Review"), for: .pdfStudyExport, unlocked: purchases.allows(.pdfStudyExport)), systemImage: "rectangle.stack")
                                 }
                                 .accessibilityIdentifier("leafspan.pdf.highlights.review")
                             }
                             if let onExportDigest {
                                 Button(action: onExportDigest) {
-                                    Label(String(localized: "Export Study Digest"), systemImage: "doc.badge.plus")
+                                    Label(LeafspanProAccess.menuTitle(String(localized: "Export Study Digest"), for: .pdfStudyExport, unlocked: purchases.allows(.pdfStudyExport)), systemImage: "doc.badge.plus")
                                 }
                                 .accessibilityIdentifier("leafspan.pdf.highlights.exportDigest")
                             }
@@ -536,7 +553,9 @@ struct IPadPendingDigestConflict: Equatable {
 }
 
 struct IPadPDFModalsModifier: ViewModifier {
+    @EnvironmentObject private var purchases: LeafspanProPurchases
     @Binding var isChoosingStudyNote: Bool
+    @Binding var showingProPaywall: Bool
     let availableNotes: [LeafspanDocument]
     let onChooseStudyNote: (URL) -> Void
     @Binding var editingPDFNoteTarget: IPadPDFNoteDraft?
@@ -621,35 +640,30 @@ struct IPadPDFModalsModifier: ViewModifier {
                 ),
                 titleVisibility: .visible
             ) {
-                if let conflict = pendingDigestConflict {
-                    if !conflict.isCloudPlaceholder {
-                        Button(String(localized: "Replace Existing")) {
-                            let target = conflict.existingURL
-                            let content = conflict.markdown
-                            pendingDigestConflict = nil
-                            onWriteDigestToURL(target, content)
-                        }
-                    }
-                    Button(String(localized: "Save as New Copy")) {
-                        let target = conflict.newCopyURL
-                        let content = conflict.markdown
-                        pendingDigestConflict = nil
-                        onWriteDigestToURL(target, content)
-                    }
-                    Button(String(localized: "Cancel"), role: .cancel) {
-                        pendingDigestConflict = nil
-                    }
-                }
+                if let conflict = pendingDigestConflict { digestConflictButtons(conflict) }
             } message: {
                 if let conflict = pendingDigestConflict {
-                    Text(
-                        String(
-                            format: String(localized: "%@ already exists. Replace it with the latest highlights or save a new copy?"),
-                            conflict.existingURL.lastPathComponent
-                        )
-                    )
+                    Text(String(format: String(localized: "%@ already exists. Replace it with the latest highlights or save a new copy?"), conflict.existingURL.lastPathComponent))
                 }
             }
+            .sheet(isPresented: $showingProPaywall) {
+                IPadProPaywallView(highlightedFeature: .pdfStudyExport).environmentObject(purchases)
+            }
+    }
+
+    @ViewBuilder
+    private func digestConflictButtons(_ conflict: IPadPendingDigestConflict) -> some View {
+        if !conflict.isCloudPlaceholder {
+            Button(String(localized: "Replace Existing")) {
+                let target = conflict.existingURL, content = conflict.markdown
+                pendingDigestConflict = nil; onWriteDigestToURL(target, content)
+            }
+        }
+        Button(String(localized: "Save as New Copy")) {
+            let target = conflict.newCopyURL, content = conflict.markdown
+            pendingDigestConflict = nil; onWriteDigestToURL(target, content)
+        }
+        Button(String(localized: "Cancel"), role: .cancel) { pendingDigestConflict = nil }
     }
 }
 
