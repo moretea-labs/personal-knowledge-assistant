@@ -192,14 +192,29 @@ struct IPadHandwrittenTopToolDock: View {
             Button { onAddFlowchartNode(.diamond, String(localized: "Decision")) } label: {
                 Label(String(localized: "Decision"), systemImage: "diamond")
             }
+            Button { onAddFlowchartNode(.parallelogram, String(localized: "Input / Output")) } label: {
+                Label(String(localized: "Input / Output"), systemImage: "trapezoid.and.line.horizontal")
+            }
+            Button { onAddFlowchartNode(.database, String(localized: "Database")) } label: {
+                Label(String(localized: "Database"), systemImage: "cylinder")
+            }
+            Button { onAddFlowchartNode(.document, String(localized: "Document")) } label: {
+                Label(String(localized: "Document"), systemImage: "doc.text")
+            }
+            Button { onAddFlowchartNode(.subprocess, String(localized: "Subprocess")) } label: {
+                Label(String(localized: "Subprocess"), systemImage: "rectangle.split.3x1")
+            }
+            Button { onAddFlowchartNode(.hexagon, String(localized: "Preparation")) } label: {
+                Label(String(localized: "Preparation"), systemImage: "hexagon")
+            }
             Button { onAddFlowchartNode(.ellipse, String(localized: "Ellipse")) } label: {
                 Label(String(localized: "Ellipse"), systemImage: "oval")
             }
-            Button { onAddFlowchartNode(.text, String(localized: "Text Box")) } label: {
-                Label(String(localized: "Text Box"), systemImage: "textformat")
-            }
             Button { onAddFlowchartNode(.sticky, String(localized: "Sticky Note")) } label: {
                 Label(String(localized: "Sticky Note"), systemImage: "note.text")
+            }
+            Button { onAddFlowchartNode(.text, String(localized: "Text Box")) } label: {
+                Label(String(localized: "Text Box"), systemImage: "textformat")
             }
             if activePageNodeCount >= 2 {
                 Divider()

@@ -1185,3 +1185,7 @@
 "Edit Marker" = "マーカーを編集";
 "Delete Marker" = "マーカーを削除";
 "Marker Label" = "マーカーラベル";
+"Input / Output" = "入力 / 出力";
+"Database" = "データベース";
+"Subprocess" = "サブプロセス";
+"Preparation" = "準備";

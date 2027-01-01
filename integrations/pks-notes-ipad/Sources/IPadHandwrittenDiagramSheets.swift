@@ -19,9 +19,14 @@ struct IPadHandwrittenEditNodeSheet: View {
                         shapeChoicePill(.rectangle, symbol: "rectangle", label: String(localized: "Process"))
                         shapeChoicePill(.rounded, symbol: "capsule", label: String(localized: "Start / End"))
                         shapeChoicePill(.diamond, symbol: "diamond", label: String(localized: "Decision"))
+                        shapeChoicePill(.parallelogram, symbol: "trapezoid.and.line.horizontal", label: String(localized: "Input / Output"))
+                        shapeChoicePill(.database, symbol: "cylinder", label: String(localized: "Database"))
+                        shapeChoicePill(.document, symbol: "doc.text", label: String(localized: "Document"))
+                        shapeChoicePill(.subprocess, symbol: "rectangle.split.3x1", label: String(localized: "Subprocess"))
+                        shapeChoicePill(.hexagon, symbol: "hexagon", label: String(localized: "Preparation"))
                         shapeChoicePill(.ellipse, symbol: "oval", label: String(localized: "Ellipse"))
-                        shapeChoicePill(.text, symbol: "textformat", label: String(localized: "Text Box"))
                         shapeChoicePill(.sticky, symbol: "note.text", label: String(localized: "Sticky Note"))
+                        shapeChoicePill(.text, symbol: "textformat", label: String(localized: "Text Box"))
                     }
                 }
 

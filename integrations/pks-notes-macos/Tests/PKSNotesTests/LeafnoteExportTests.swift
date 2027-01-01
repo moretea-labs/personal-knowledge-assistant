@@ -595,4 +595,69 @@ final class LeafnoteExportTests: XCTestCase {
         controller.flashStatus(LeafspanDiagramCopy.copiedImage(.english))
         XCTAssertEqual(controller.statusMessage, "Copied image")
     }
+
+    @MainActor
+    func testLeafnoteCanvasExporterRendersConnectorLabelsInPNGAndPDF() {
+        let page = LeafspanInkPageDescriptor(
+            id: LeafspanInkPageID(rawValue: "label-page"),
+            coordinateSpace: LeafspanInkCoordinateSpace(
+                canvasSize: LeafspanInkCanvasSize(width: 800, height: 600)
+            )
+        )
+        let nodes = [
+            LeafspanCanvasNode(id: "start", pageID: page.id, shape: .diamond, title: "Valid?", x: 200, y: 260, width: 150, height: 80),
+            LeafspanCanvasNode(id: "end", pageID: page.id, shape: .rectangle, title: "Approve", x: 560, y: 260, width: 150, height: 70),
+        ]
+        let unlabeled = [
+            LeafspanCanvasConnector(id: "edge-1", pageID: page.id, fromNodeID: "start", toNodeID: "end", label: nil, style: .straight)
+        ]
+        let labeled = [
+            LeafspanCanvasConnector(id: "edge-1", pageID: page.id, fromNodeID: "start", toNodeID: "end", label: "Yes", style: .straight)
+        ]
+        let pngUnlabeled = LeafnoteCanvasExporter.pngData(page: page, inkImage: nil, nodes: nodes, connectors: unlabeled)
+        let pngLabeled = LeafnoteCanvasExporter.pngData(page: page, inkImage: nil, nodes: nodes, connectors: labeled)
+        XCTAssertNotNil(pngUnlabeled)
+        XCTAssertNotNil(pngLabeled)
+        XCTAssertNotEqual(pngUnlabeled, pngLabeled, "Connector label pill must change rendered PNG output")
+
+        let pdfLabeled = LeafnoteCanvasExporter.pdfData(pages: [(page: page, inkImage: nil, nodes: nodes, connectors: labeled)])
+        XCTAssertNotNil(pdfLabeled)
+        XCTAssertEqual(String(data: (pdfLabeled ?? Data()).prefix(4), encoding: .ascii), "%PDF")
+    }
+
+    @MainActor
+    func testLeafnoteCanvasExporterTightCropsInfiniteCanvasWithInkAndNodes() {
+        let page = LeafspanInkPageDescriptor(
+            id: LeafspanInkPageID(rawValue: "infinite-page"),
+            coordinateSpace: LeafspanInkCoordinateSpace(
+                canvasSize: LeafspanInkCanvasSize(width: 3600, height: 3600)
+            )
+        )
+        // Create a 360x360 transparent NSImage (1:10 scale to 3600x3600 canvas) with a small opaque stroke at (180..200, 120..140)
+        // which maps to roughly (1800..2000, 1200..1400) in canvas coordinates.
+        let inkSize = NSSize(width: 360, height: 360)
+        let inkImage = NSImage(size: inkSize)
+        inkImage.lockFocus()
+        NSColor.clear.setFill()
+        NSRect(origin: .zero, size: inkSize).fill()
+        NSColor.black.setFill()
+        // In NSImage lockFocus (bottom-left origin), y=220..240 is top-down y=120..140.
+        NSRect(x: 180, y: 220, width: 20, height: 20).fill()
+        inkImage.unlockFocus()
+
+        let node = LeafspanCanvasNode(id: "n1", pageID: page.id, shape: .rectangle, title: "Step", x: 1500, y: 1200, width: 160, height: 70)
+        let combinedBounds = LeafnoteCanvasExporter.exportBounds(page: page, inkImage: inkImage, nodes: [node])
+        XCTAssertLessThan(combinedBounds.width, 1000, "Infinite canvas with ink + node must still tight-crop instead of exporting full 3600px width")
+        XCTAssertLessThan(combinedBounds.height, 800, "Infinite canvas with ink + node must still tight-crop instead of exporting full 3600px height")
+        XCTAssertLessThanOrEqual(combinedBounds.minX, 1420)
+        XCTAssertGreaterThanOrEqual(combinedBounds.maxX, 1980)
+
+        let inkOnlyBounds = LeafnoteCanvasExporter.exportBounds(page: page, inkImage: inkImage, nodes: [])
+        XCTAssertLessThan(inkOnlyBounds.width, 600, "Infinite canvas with ink-only strokes must tight-crop around ink")
+        XCTAssertLessThan(inkOnlyBounds.height, 600)
+
+        let png = LeafnoteCanvasExporter.pngData(page: page, inkImage: inkImage, nodes: [node], connectors: [])
+        XCTAssertNotNil(png)
+        XCTAssertEqual(Array((png ?? Data()).prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+    }
 }

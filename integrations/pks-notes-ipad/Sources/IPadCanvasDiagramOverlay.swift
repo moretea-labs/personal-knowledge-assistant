@@ -394,33 +394,32 @@ struct IPadCanvasDiagramOverlay: View {
 
                 // Excalidraw hachure / cross-hatch fill layer
                 if fillStyle == .hachure || fillStyle == .crossHatch {
-                    LeafspanSketchHachureShape(
-                        shape: node.shape,
-                        seed: node.id,
-                        crossHatch: fillStyle == .crossHatch,
-                        roughness: roughness
-                    )
-                    .stroke(
-                        (customFill ?? defaultAccentWash(for: node.shape)).opacity(0.68),
-                        style: StrokeStyle(lineWidth: max(1.0, 1.35 * zoomScale), lineCap: .round)
-                    )
+                    hachureOverlayLayer(node: node, fillStyle: fillStyle, customFill: customFill, roughness: roughness)
                 }
 
-                // Dual-pass RoughJS-style Bezier outline strokes
-                LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
-                    .stroke(
-                        node.shape == .sticky && customStroke == nil && !isSelected && !isConnectSource
-                            ? Color.orange.opacity(0.6)
-                            : baseStroke,
-                        style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round)
-                    )
-                LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
-                    .stroke(
-                        (node.shape == .sticky && customStroke == nil && !isSelected && !isConnectSource
-                            ? Color.orange.opacity(0.42)
-                            : baseStroke.opacity(0.62)),
-                        style: StrokeStyle(lineWidth: max(1.0, borderWidth * 0.78), lineCap: .round, lineJoin: .round)
-                    )
+                // Outline strokes (including specialized cylinder/document/subprocess geometry)
+                outlineOverlayLayer(
+                    node: node,
+                    size: size,
+                    fillStyle: fillStyle,
+                    customFill: customFill,
+                    customStroke: customStroke,
+                    baseStroke: baseStroke,
+                    borderWidth: borderWidth,
+                    isSelected: isSelected,
+                    isConnectSource: isConnectSource,
+                    roughness: roughness
+                )
+                if node.shape == .subprocess {
+                    HStack {
+                        Rectangle().fill(baseStroke.opacity(0.75)).frame(width: max(1.1, borderWidth * 0.8))
+                        Spacer()
+                        Rectangle().fill(baseStroke.opacity(0.75)).frame(width: max(1.1, borderWidth * 0.8))
+                    }
+                    .padding(.horizontal, max(10, 12 * zoomScale))
+                    .padding(.vertical, 1)
+                    .allowsHitTesting(false)
+                }
             }
 
             Text(node.title)
@@ -439,8 +438,9 @@ struct IPadCanvasDiagramOverlay: View {
                 .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
                 .lineLimit(nil)
                 .minimumScaleFactor(0.72)
-                .padding(.horizontal, (node.shape == .diamond ? 26 : 14) * zoomScale)
-                .padding(.vertical, (node.shape == .diamond ? 14 : 10) * zoomScale)
+                .padding(.horizontal, horizontalTextPadding(for: node.shape) * zoomScale)
+                .padding(.top, (node.shape == .database ? 16 : (node.shape == .diamond ? 14 : 10)) * zoomScale)
+                .padding(.bottom, (node.shape == .diamond ? 14 : 10) * zoomScale)
                 .padding(.horizontal, 3)
                 .padding(.vertical, 1)
                 .background(
@@ -458,6 +458,109 @@ struct IPadCanvasDiagramOverlay: View {
             radius: isSelected ? 10 : 4,
             y: 2
         )
+    }
+
+    private func horizontalTextPadding(for shape: LeafspanCanvasNodeShape) -> CGFloat {
+        switch shape {
+        case .diamond: return 26
+        case .parallelogram, .hexagon, .subprocess: return 20
+        default: return 14
+        }
+    }
+
+    @ViewBuilder
+    private func hachureOverlayLayer(
+        node: LeafspanCanvasNode,
+        fillStyle: LeafspanCanvasFillStyle,
+        customFill: Color?,
+        roughness: CGFloat
+    ) -> some View {
+        let hachure = LeafspanSketchHachureShape(
+            shape: node.shape,
+            seed: node.id,
+            crossHatch: fillStyle == .crossHatch,
+            roughness: roughness
+        )
+        .stroke(
+            (customFill ?? defaultAccentWash(for: node.shape)).opacity(0.68),
+            style: StrokeStyle(lineWidth: max(1.0, 1.35 * zoomScale), lineCap: .round)
+        )
+        if node.shape == .database {
+            hachure.clipShape(LeafspanDatabaseShape())
+        } else if node.shape == .document {
+            hachure.clipShape(LeafspanDocumentShape())
+        } else {
+            hachure
+        }
+    }
+
+    @ViewBuilder
+    private func outlineOverlayLayer(
+        node: LeafspanCanvasNode,
+        size: CGSize,
+        fillStyle: LeafspanCanvasFillStyle,
+        customFill: Color?,
+        customStroke: Color?,
+        baseStroke: Color,
+        borderWidth: CGFloat,
+        isSelected: Bool,
+        isConnectSource: Bool,
+        roughness: CGFloat
+    ) -> some View {
+        let resolvedStroke: Color = (node.shape == .sticky && customStroke == nil && !isSelected && !isConnectSource)
+            ? Color.orange.opacity(0.6)
+            : baseStroke
+        if node.shape == .database {
+            let w = size.width
+            let h = size.height
+            let ry = min(11 * zoomScale, h * 0.16)
+            let capFill = (customFill ?? defaultAccentWash(for: .database)).opacity(fillStyle == .solid ? 0.9 : 0.45)
+            Ellipse()
+                .fill(capFill)
+                .frame(width: max(4, w - 1), height: max(4, ry * 2.1))
+                .position(x: w * 0.5, y: ry)
+                .allowsHitTesting(false)
+            LeafspanDatabaseShape()
+                .stroke(resolvedStroke, style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round))
+                .allowsHitTesting(false)
+            if roughness > 0.05 {
+                LeafspanDatabaseShape()
+                    .stroke(resolvedStroke.opacity(0.55), style: StrokeStyle(lineWidth: max(1.0, borderWidth * 0.78), lineCap: .round, lineJoin: .round))
+                    .offset(x: 0.7, y: 0.5)
+                    .allowsHitTesting(false)
+            }
+            Path { p in
+                p.move(to: CGPoint(x: 0.5, y: ry))
+                p.addCurve(
+                    to: CGPoint(x: max(1, w - 0.5), y: ry),
+                    control1: CGPoint(x: 0.5, y: ry * 2.15),
+                    control2: CGPoint(x: max(1, w - 0.5), y: ry * 2.15)
+                )
+            }
+            .stroke(resolvedStroke.opacity(0.8), style: StrokeStyle(lineWidth: max(1.0, borderWidth * 0.85), lineCap: .round))
+            .frame(width: w, height: h)
+            .allowsHitTesting(false)
+        } else if node.shape == .document {
+            LeafspanDocumentShape()
+                .stroke(resolvedStroke, style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round))
+                .allowsHitTesting(false)
+            if roughness > 0.05 {
+                LeafspanDocumentShape()
+                    .stroke(resolvedStroke.opacity(0.55), style: StrokeStyle(lineWidth: max(1.0, borderWidth * 0.78), lineCap: .round, lineJoin: .round))
+                    .offset(x: 0.7, y: 0.5)
+                    .allowsHitTesting(false)
+            }
+        } else {
+            LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
+                .stroke(resolvedStroke, style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round))
+            LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
+                .stroke(
+                    (node.shape == .sticky && customStroke == nil && !isSelected && !isConnectSource
+                        ? Color.orange.opacity(0.42)
+                        : baseStroke.opacity(0.62)),
+                    style: StrokeStyle(lineWidth: max(1.0, borderWidth * 0.78), lineCap: .round, lineJoin: .round)
+                )
+        }
     }
 
     private func defaultAccentWash(for shape: LeafspanCanvasNodeShape) -> Color {
@@ -501,7 +604,15 @@ struct IPadCanvasDiagramOverlay: View {
             LeafspanDiamondShape().fill(color)
         case .sticky:
             RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous).fill(color)
-        case .parallelogram, .hexagon, .database, .document, .subprocess:
+        case .parallelogram:
+            LeafspanParallelogramShape().fill(color)
+        case .hexagon:
+            LeafspanHexagonShape().fill(color)
+        case .database:
+            LeafspanDatabaseShape().fill(color)
+        case .document:
+            LeafspanDocumentShape().fill(color)
+        case .subprocess:
             RoundedRectangle(cornerRadius: 8 * zoomScale, style: .continuous).fill(color)
         case .text:
             Color.clear

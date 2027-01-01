@@ -1185,3 +1185,7 @@
 "Edit Marker" = "编辑书签";
 "Delete Marker" = "删除书签";
 "Marker Label" = "书签标签";
+"Input / Output" = "输入 / 输出";
+"Database" = "数据库";
+"Subprocess" = "子流程";
+"Preparation" = "准备";
