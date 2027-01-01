@@ -245,6 +245,8 @@ enum NotesMenuEvent {
     static let exportMarkdownPDF = Notification.Name("PKSNotesMenuExportMarkdownPDF")
     static let exportMarkdownPNG = Notification.Name("PKSNotesMenuExportMarkdownPNG")
     static let printMarkdown = Notification.Name("PKSNotesMenuPrintMarkdown")
+    static let showPDFExportCenter = Notification.Name("PKSNotesMenuShowPDFExportCenter")
+    static let printPDF = Notification.Name("PKSNotesMenuPrintPDF")
     static let voiceQuickCapture = Notification.Name("PKSNotesMenuVoiceQuickCapture")
     static let textQuickCapture = Notification.Name("PKSNotesMenuTextQuickCapture")
     static let clipboardQuickCapture = Notification.Name("PKSNotesMenuClipboardQuickCapture")

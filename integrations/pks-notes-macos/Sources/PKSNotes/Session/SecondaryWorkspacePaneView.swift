@@ -393,6 +393,7 @@ struct SecondaryWorkspacePaneView: View {
                 requestedPage: pdfRequestedPage,
                 requestedAnchor: pdfRequestedAnchor,
                 navigationSequence: pdfNavigationSequence,
+                isActive: isActive,
                 onActivate: onActivate
             )
             .id(url.standardizedFileURL)

@@ -64,10 +64,13 @@ struct SecondaryPDFPaneView: View {
     var requestedPage: Int? = nil
     var requestedAnchor: PDFSourceAnchor? = nil
     var navigationSequence: Int = 0
+    var isActive: Bool = false
     var onActivate: (() -> Void)? = nil
 
     @State private var phase: SecondaryPDFLoadPhase = .loading(isDownloading: false)
     @State private var reloadToken: UInt64 = 0
+    @State private var showingPDFExportCenter = false
+    @State private var pdfExportToast: String?
 
     var body: some View {
         let standardized = url.standardizedFileURL
@@ -95,6 +98,19 @@ struct SecondaryPDFPaneView: View {
                         language: language
                     )
                 )
+                .modifier(MacPDFExportPresenter(
+                    url: standardized,
+                    document: document,
+                    currentPageIndex: controller?.currentPageIndex ?? 0,
+                    isActive: isActive,
+                    isInKeyWindow: controller?.isInKeyWindow ?? true,
+                    language: language,
+                    isPresented: $showingPDFExportCenter,
+                    statusToast: $pdfExportToast
+                ))
+                .overlay(alignment: .bottom) {
+                    if let toast = pdfExportToast { MacPDFRegionExcerptToast(message: toast) }
+                }
             case .failed(_, let failure):
                 MacPDFUnavailableView(
                     url: standardized,

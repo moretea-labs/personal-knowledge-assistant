@@ -73,55 +73,35 @@ enum IPadPDFExportError: LocalizedError, Equatable {
 }
 
 enum IPadPDFExportService {
+    private static func sharedMode(_ mode: IPadPDFExportMode) -> LeafspanPDFExportMode {
+        mode == .flattened ? .flattened : .editable
+    }
+
+    private static func sharedScope(_ scope: IPadPDFExportPageScope) -> LeafspanPDFExportPageScope {
+        switch scope {
+        case .allPages: return .allPages
+        case .currentPage: return .currentPage
+        case .customRange: return .customRange
+        }
+    }
+
+    private static func mapSharedError(_ error: Error) -> Error {
+        guard let shared = error as? LeafspanPDFExportError else { return error }
+        switch shared {
+        case .invalidDocument: return IPadPDFExportError.invalidDocument
+        case .emptyPageSelection: return IPadPDFExportError.emptyPageSelection
+        case .invalidPageRange: return IPadPDFExportError.invalidPageRange
+        case .cloudUnavailable: return IPadPDFExportError.cloudUnavailable
+        case .writeFailed: return IPadPDFExportError.writeFailed
+        }
+    }
+
     static func parsePageRange(_ raw: String, pageCount: Int) -> ClosedRange<Int>? {
-        guard pageCount > 0 else { return nil }
-        let normalized = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "–", with: "-")
-            .replacingOccurrences(of: "—", with: "-")
-        guard !normalized.isEmpty else { return nil }
-
-        let parts = normalized
-            .split(separator: "-", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-
-        if parts.count == 1, let single = Int(parts[0]) {
-            guard (1...pageCount).contains(single) else { return nil }
-            return single...single
-        }
-
-        if parts.count == 2, let start = Int(parts[0]), let end = Int(parts[1]) {
-            guard (1...pageCount).contains(start), (1...pageCount).contains(end), start <= end else {
-                return nil
-            }
-            return start...end
-        }
-
-        return nil
+        LeafspanPDFExportEngine.parsePageRange(raw, pageCount: pageCount)
     }
 
     static func parsePageIndices(_ raw: String, pageCount: Int) -> [Int]? {
-        guard pageCount > 0 else { return nil }
-        let normalized = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "，", with: ",")
-        guard !normalized.isEmpty else { return nil }
-
-        let segments = normalized.split(separator: ",", omittingEmptySubsequences: false)
-        var selected = Set<Int>()
-        for segment in segments {
-            let trimmedSegment = segment.trimmingCharacters(in: .whitespaces)
-            guard !trimmedSegment.isEmpty,
-                  let range = parsePageRange(trimmedSegment, pageCount: pageCount)
-            else {
-                return nil
-            }
-            for page in range {
-                selected.insert(page - 1)
-            }
-        }
-        guard !selected.isEmpty else { return nil }
-        return selected.sorted()
+        LeafspanPDFExportEngine.parsePageIndices(raw, pageCount: pageCount)
     }
 
     static func resolvePageIndices(
@@ -130,45 +110,24 @@ enum IPadPDFExportService {
         customRangeText: String,
         pageCount: Int
     ) throws -> [Int] {
-        guard pageCount > 0 else { throw IPadPDFExportError.emptyPageSelection }
-        switch scope {
-        case .allPages:
-            return Array(0..<pageCount)
-        case .currentPage:
-            let clamped = min(max(1, currentPage), pageCount)
-            return [clamped - 1]
-        case .customRange:
-            guard let indices = parsePageIndices(customRangeText, pageCount: pageCount) else {
-                throw IPadPDFExportError.invalidPageRange
-            }
-            return indices
+        do {
+            return try LeafspanPDFExportEngine.resolvePageIndices(
+                scope: sharedScope(scope),
+                currentPage: currentPage,
+                customRangeText: customRangeText,
+                pageCount: pageCount
+            )
+        } catch {
+            throw mapSharedError(error)
         }
     }
 
     static func flattenedPageBox(mediaBox: CGRect, rotation: Int) -> CGRect {
-        let validMediaBox = (mediaBox.width > 0 && mediaBox.height > 0)
-            ? mediaBox
-            : CGRect(x: 0, y: 0, width: 612, height: 792)
-        let normalizedRotation = ((rotation % 360) + 360) % 360
-        let swapsDimensions = normalizedRotation == 90 || normalizedRotation == 270
-        return CGRect(
-            origin: .zero,
-            size: swapsDimensions
-                ? CGSize(width: validMediaBox.height, height: validMediaBox.width)
-                : validMediaBox.size
-        )
+        LeafspanPDFExportEngine.flattenedPageBox(cropBox: mediaBox, rotation: rotation)
     }
 
     static func sanitizedFileName(baseName: String, mode: IPadPDFExportMode) -> String {
-        let candidate = baseName
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-        let stem = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
-            candidate,
-            fallback: "Document"
-        )
-        let suffix = mode == .flattened ? "-flattened" : "-export"
-        return "\(stem)\(suffix).pdf"
+        LeafspanPDFExportEngine.sanitizedFileName(baseName: baseName, mode: sharedMode(mode))
     }
 
     static func exportPDF(
@@ -181,226 +140,31 @@ enum IPadPDFExportService {
         includeAnnotations: Bool = true,
         outputDirectory: URL? = nil
     ) throws -> URL {
-        let pageIndices = try resolvePageIndices(
-            scope: scope,
-            currentPage: currentPage,
-            customRangeText: customRangeText,
-            pageCount: document.pageCount
-        )
-        guard !pageIndices.isEmpty else {
-            throw IPadPDFExportError.emptyPageSelection
-        }
-
-        let directory = outputDirectory ?? FileManager.default.temporaryDirectory
-        let outputURL = directory.appendingPathComponent(
-            sanitizedFileName(baseName: baseName, mode: mode)
-        )
-        let stagingURL = makeStagingURL(in: directory)
-        defer { try? FileManager.default.removeItem(at: stagingURL) }
-
-        switch mode {
-        case .editable:
-            return try exportEditablePDF(
-                document: document,
-                pageIndices: pageIndices,
-                includeAnnotations: includeAnnotations,
-                stagingURL: stagingURL,
-                outputURL: outputURL
-            )
-
-        case .flattened:
-            return try exportFlattenedPDF(
+        do {
+            return try LeafspanPDFExportEngine.exportPDF(
                 document: document,
                 baseName: baseName,
-                pageIndices: pageIndices,
+                mode: sharedMode(mode),
+                scope: sharedScope(scope),
+                currentPage: currentPage,
+                customRangeText: customRangeText,
                 includeAnnotations: includeAnnotations,
-                stagingURL: stagingURL,
-                outputURL: outputURL
+                outputDirectory: outputDirectory
             )
+        } catch {
+            throw mapSharedError(error)
         }
-    }
-
-    private static func exportEditablePDF(
-        document: PDFDocument,
-        pageIndices: [Int],
-        includeAnnotations: Bool,
-        stagingURL: URL,
-        outputURL: URL
-    ) throws -> URL {
-        let outputDocument = PDFDocument()
-        for sourceIndex in pageIndices {
-            guard let sourcePage = document.page(at: sourceIndex),
-                  let pageCopy = sourcePage.copy() as? PDFPage
-            else {
-                throw IPadPDFExportError.invalidDocument
-            }
-            if !includeAnnotations {
-                stripAnnotations(from: pageCopy)
-            }
-            outputDocument.insert(pageCopy, at: outputDocument.pageCount)
-        }
-        guard outputDocument.pageCount == pageIndices.count, outputDocument.write(to: stagingURL) else {
-            throw IPadPDFExportError.writeFailed
-        }
-        return try commitStagedExport(from: stagingURL, to: outputURL)
-    }
-
-    private static func exportFlattenedPDF(
-        document: PDFDocument,
-        baseName: String,
-        pageIndices: [Int],
-        includeAnnotations: Bool,
-        stagingURL: URL,
-        outputURL: URL
-    ) throws -> URL {
-        let auxiliaryInfo: [CFString: Any] = [
-            kCGPDFContextTitle: baseName.isEmpty ? "Document" : baseName
-        ]
-        guard let context = CGContext(stagingURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary) else {
-            throw IPadPDFExportError.writeFailed
-        }
-
-        var pdfClosed = false
-        defer {
-            if !pdfClosed {
-                context.closePDF()
-            }
-        }
-
-        var renderedCount = 0
-        for sourceIndex in pageIndices {
-            guard let sourcePage = document.page(at: sourceIndex) else {
-                throw IPadPDFExportError.invalidDocument
-            }
-            let pageToDraw: PDFPage
-            if includeAnnotations {
-                pageToDraw = sourcePage
-            } else {
-                guard let copy = sourcePage.copy() as? PDFPage else {
-                    throw IPadPDFExportError.invalidDocument
-                }
-                stripAnnotations(from: copy)
-                pageToDraw = copy
-            }
-
-            var outputMediaBox = flattenedPageBox(
-                mediaBox: pageToDraw.bounds(for: .mediaBox),
-                rotation: pageToDraw.rotation
-            )
-            let pageInfo: [CFString: Any] = [
-                kCGPDFContextMediaBox: Data(bytes: &outputMediaBox, count: MemoryLayout<CGRect>.size)
-            ]
-            context.beginPDFPage(pageInfo as CFDictionary)
-            context.saveGState()
-            context.setFillColor(UIColor.white.cgColor)
-            context.fill(outputMediaBox)
-            pageToDraw.draw(with: .mediaBox, to: context)
-            context.restoreGState()
-            context.endPDFPage()
-            renderedCount += 1
-        }
-
-        context.closePDF()
-        pdfClosed = true
-        guard renderedCount == pageIndices.count, FileManager.default.fileExists(atPath: stagingURL.path) else {
-            throw IPadPDFExportError.writeFailed
-        }
-        return try commitStagedExport(from: stagingURL, to: outputURL)
     }
 
     private static func makeStagingURL(in directory: URL) -> URL {
-        directory.appendingPathComponent(".leafspan-export-\(UUID().uuidString).pdf")
+        LeafspanPDFExportEngine.makeStagingURL(in: directory)
     }
 
     private static func commitStagedExport(from stagingURL: URL, to outputURL: URL) throws -> URL {
-        let fm = FileManager.default
-        let normalizedStaging = stagingURL.standardizedFileURL
-        let normalizedOutput = outputURL.standardizedFileURL
-        let fileSize = (try? fm.attributesOfItem(atPath: normalizedStaging.path)[.size] as? NSNumber)?.int64Value ?? 0
-        guard fileSize > 0 else {
-            throw IPadPDFExportError.writeFailed
-        }
-        if LeafspanPathSecurity.isSymbolicLink(at: normalizedOutput, fileManager: fm) {
-            throw IPadPDFExportError.writeFailed
-        }
-        if !fm.fileExists(atPath: normalizedOutput.path),
-           LeafspanCloudFileInspector.hasEvictedPlaceholder(at: normalizedOutput, fileManager: fm) {
-            throw IPadPDFExportError.cloudUnavailable
-        }
-        let parent = normalizedOutput.deletingLastPathComponent()
-        if !fm.fileExists(atPath: parent.path) {
-            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
-                at: parent,
-                withIntermediateDirectories: true,
-                fileManager: fm
-            )
-        }
         do {
-            try replaceOrMoveStagedFile(from: normalizedStaging, to: normalizedOutput, fileManager: fm)
-            return outputURL
-        } catch let exportError as IPadPDFExportError {
-            throw exportError
+            return try LeafspanPDFExportEngine.commitStagedExport(from: stagingURL, to: outputURL)
         } catch {
-            throw IPadPDFExportError.writeFailed
-        }
-    }
-
-    private static func replaceOrMoveStagedFile(
-        from stagingURL: URL,
-        to outputURL: URL,
-        fileManager: FileManager
-    ) throws {
-        let performCommit: (URL) throws -> Void = { destination in
-            if LeafspanPathSecurity.isSymbolicLink(at: destination, fileManager: fileManager) {
-                throw IPadPDFExportError.writeFailed
-            }
-            if fileManager.fileExists(atPath: destination.path) {
-                _ = try fileManager.replaceItemAt(
-                    destination,
-                    withItemAt: stagingURL,
-                    backupItemName: nil,
-                    options: .usingNewMetadataOnly
-                )
-            } else {
-                if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destination, fileManager: fileManager) {
-                    throw IPadPDFExportError.cloudUnavailable
-                }
-                try fileManager.moveItem(at: stagingURL, to: destination)
-            }
-        }
-
-        let needsCoordination = LeafspanCloudFileInspector.isCloudBackedURL(outputURL, fileManager: fileManager)
-        guard needsCoordination else {
-            try performCommit(outputURL)
-            return
-        }
-
-        var coordinationError: NSError?
-        var commitError: Error?
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(
-            writingItemAt: outputURL,
-            options: [.forReplacing],
-            error: &coordinationError
-        ) { coordinatedURL in
-            do {
-                try performCommit(coordinatedURL)
-            } catch {
-                commitError = error
-            }
-        }
-        if let commitError {
-            throw commitError
-        }
-        if let coordinationError {
-            throw coordinationError
-        }
-    }
-
-    private static func stripAnnotations(from page: PDFPage) {
-        let existing = page.annotations
-        for annotation in existing {
-            page.removeAnnotation(annotation)
+            throw mapSharedError(error)
         }
     }
 

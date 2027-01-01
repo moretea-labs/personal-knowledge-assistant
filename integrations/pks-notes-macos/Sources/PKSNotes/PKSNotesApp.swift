@@ -197,11 +197,12 @@ struct PKSNotesApp: App {
                 Divider()
                 let canExportMarkdown = (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
                     || model.hasActiveMarkdownDocument
+                let canExportPDF = model.previewPDF != nil || (model.activePaneIsSecondary && model.secondaryPaneHasPDF)
                 Button(MarkdownExportCopy.exportCenterMenuTitle(language)) {
                     NotificationCenter.default.post(name: NotesMenuEvent.showMarkdownExportCenter, object: nil)
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(!canExportMarkdown)
+                .disabled(!(canExportMarkdown || canExportPDF))
                 Button(language.text("Export as PDF…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.exportMarkdownPDF, object: nil)
                 }
@@ -218,7 +219,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.printMarkdown, object: nil)
                 }
                 .keyboardShortcut("p", modifiers: [.command, .option])
-                .disabled(!canExportMarkdown)
+                .disabled(!(canExportMarkdown || canExportPDF))
             }
             // PKS Notes edits plain Markdown. Remove AppKit rich-text formatting
             // equivalents (notably Cmd+B/Cmd+I) so one shortcut has one authority.
@@ -914,8 +915,9 @@ struct NotesWindow: View {
             activePane = (activePane == .primary) ? .secondary : .primary
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.showMarkdownExportCenter)) { _ in
-            guard controlActiveState == .key, activeMarkdownExportPayload() != nil else { return }
-            showingMarkdownExportCenter = true
+            guard controlActiveState == .key else { return }
+            if activeMarkdownExportPayload() != nil { showingMarkdownExportCenter = true }
+            else if model.previewPDF != nil || (activePane == .secondary && model.secondaryPaneHasPDF) { NotificationCenter.default.post(name: NotesMenuEvent.showPDFExportCenter, object: nil) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.exportMarkdownHTML)) { _ in
             guard controlActiveState == .key else { return }
@@ -931,7 +933,8 @@ struct NotesWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.printMarkdown)) { _ in
             guard controlActiveState == .key else { return }
-            exportActiveMarkdown(action: .print(isDark: false))
+            if activeMarkdownExportPayload() != nil { exportActiveMarkdown(action: .print(isDark: false)) }
+            else if model.previewPDF != nil || (activePane == .secondary && model.secondaryPaneHasPDF) { NotificationCenter.default.post(name: NotesMenuEvent.printPDF, object: nil) }
         }
         .onChange(of: activePane) { _, _ in
             if showingMarkdownExportCenter { showingMarkdownExportCenter = false }
@@ -2621,7 +2624,7 @@ struct NotesWindow: View {
             ))
         }
 
-        if activeMarkdownExportPayload() != nil {
+        if activeMarkdownExportPayload() != nil || model.previewPDF != nil || (activePane == .secondary && model.secondaryPaneHasPDF) {
             items.append(MacMarkdownExportDispatcher.commandPaletteItem(language))
         }
 
@@ -2701,10 +2704,16 @@ struct NotesWindow: View {
             case .recentlyDeleted:
                 if model.root != nil { showingRecentlyDeleted = true }
             case .exportCenter:
-                if activeMarkdownExportPayload() != nil {
-                    showingMarkdownExportCenter = true
-                }
+                openActiveExportCenter()
             }
+        }
+    }
+
+    private func openActiveExportCenter() {
+        if activeMarkdownExportPayload() != nil {
+            showingMarkdownExportCenter = true
+        } else if model.previewPDF != nil || (activePane == .secondary && model.secondaryPaneHasPDF) {
+            NotificationCenter.default.post(name: NotesMenuEvent.showPDFExportCenter, object: nil)
         }
     }
 

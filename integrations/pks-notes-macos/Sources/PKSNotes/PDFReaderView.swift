@@ -1240,21 +1240,6 @@ final class PDFReaderController: ObservableObject {
 }
 
 /// Native PDFKit reader. The PDF stays immutable source material; this view owns only reading UI state.
-private struct PDFToolbarIconLabel: View {
-    @State private var isHovered = false
-    let systemName: String
-
-    var body: some View {
-        Image(systemName: systemName)
-            .modifier(LeafspanChromeIconLabel(
-                hovered: isHovered,
-                target: LeafspanRawTokens.Control.smallTarget,
-                cornerRadius: LeafspanRawTokens.Radius.smallControl
-            ))
-            .onHover { isHovered = $0 }
-    }
-}
-
 struct NativePDFPreview: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
@@ -1290,6 +1275,8 @@ struct NativePDFPreview: View {
     @State private var showingQuickNotePopover = false
     @State private var showingCompactSearch = false
     @State private var readerToolbarWidth: CGFloat = 860
+    @State private var showingPDFExportCenter = false
+    @State private var pdfExportToast: String?
 
     var body: some View {
         Group {
@@ -1372,7 +1359,7 @@ struct NativePDFPreview: View {
                     .accessibilityIdentifier("pks-pdf-canvas")
                     .modifier(MacPDFJumpFeedbackModifier(url: url, navigationSequence: navigationSequence, requestedPage: requestedPage, requestedAnchor: requestedAnchor, invalidRequestedSelection: controller.invalidRequestedSelection, invalidRequestedPage: controller.invalidRequestedPage, citedPageCounts: controller.citedPageCounts, language: language))
                     .overlay(alignment: .bottom) {
-                        if let toast = regionExcerptToast { MacPDFRegionExcerptToast(message: toast) }
+                        if let toast = pdfExportToast ?? regionExcerptToast { MacPDFRegionExcerptToast(message: toast) }
                         else if (controller.hasSelectedText || showingQuickNotePopover), let root {
                             PDFSelectionFloatingBarView(
                                 language: language,
@@ -1422,7 +1409,9 @@ struct NativePDFPreview: View {
             showingCompactSearch = false
             showingQuickNotePopover = false
             isRegionExcerptMode = false
+            showingPDFExportCenter = false
         }
+        .modifier(MacPDFExportPresenter(url: url, document: document, currentPageIndex: controller.currentPageIndex, isActive: isActive, isInKeyWindow: controller.isInKeyWindow, language: language, isPresented: $showingPDFExportCenter, statusToast: $pdfExportToast))
         .onChange(of: controller.currentPageIndex) { _, page in
             pageText = String(page + 1)
             if copiedPage != page { copiedPage = nil }
@@ -1437,6 +1426,7 @@ struct NativePDFPreview: View {
                 HStack(spacing: 8) {
                     pdfOutlineControls
                     pdfReloadControl
+                    MacPDFExportToolbarButton(language: language) { showingPDFExportCenter = true }
                     Divider().frame(height: 18)
                     pdfNavigationControls
                     pdfCaptureControls(compact: false)
@@ -1561,6 +1551,7 @@ struct NativePDFPreview: View {
                 }
             }
 
+            Button(MacPDFExportCopy.menuTitle(language), systemImage: "square.and.arrow.up") { showingPDFExportCenter = true }
             Button(language.text("Reload PDF"), systemImage: "arrow.clockwise") {
                 onReload()
             }
