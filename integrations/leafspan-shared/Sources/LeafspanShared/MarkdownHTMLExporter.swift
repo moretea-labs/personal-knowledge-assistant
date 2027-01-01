@@ -320,10 +320,94 @@ public enum LeafspanMarkdownHTMLExporter {
             quoteLines.append(content)
             i += 1
         }
+        if let first = quoteLines.first,
+           let callout = parseCalloutHeader(first) {
+            let titleText = callout.customTitle.isEmpty ? callout.displayTitle : callout.customTitle
+            let titleRendered = renderInline(titleText, references: references, baseURL: baseURL, assetInliner: assetInliner)
+            if titleRendered.hasMath { hasMath = true }
+
+            let bodySource = quoteLines.dropFirst().joined(separator: "\n")
+            let bodyRendered = renderBlocks(bodySource, references: references, baseURL: baseURL, assetInliner: assetInliner)
+            if bodyRendered.hasMath { hasMath = true }
+            if bodyRendered.hasMermaid { hasMermaid = true }
+
+            let classes = "leafspan-callout leafspan-callout-\(callout.kind.rawValue)"
+            let dataAttr = "data-callout-kind=\"\(escapeAttribute(callout.rawType))\""
+            let bodyHTML = bodyRendered.html.isEmpty
+                ? ""
+                : "<div class=\"leafspan-callout-body\">\(bodyRendered.html)</div>"
+
+            if let isOpen = callout.isOpen {
+                let openAttr = isOpen ? " open" : ""
+                return "<details class=\"\(classes)\" \(dataAttr)\(openAttr)><summary class=\"leafspan-callout-title\">\(titleRendered.html)</summary>\(bodyHTML)</details>"
+            }
+            return "<aside class=\"\(classes)\" \(dataAttr) role=\"note\"><div class=\"leafspan-callout-title\">\(titleRendered.html)</div>\(bodyHTML)</aside>"
+        }
         let inner = renderBlocks(quoteLines.joined(separator: "\n"), references: references, baseURL: baseURL, assetInliner: assetInliner)
         if inner.hasMath { hasMath = true }
         if inner.hasMermaid { hasMermaid = true }
         return "<blockquote>\(inner.html)</blockquote>"
+    }
+
+    private struct ParsedCalloutHeader {
+        let kind: LeafspanCalloutKind
+        let rawType: String
+        let displayTitle: String
+        let customTitle: String
+        let isOpen: Bool?
+    }
+
+    private static let calloutHeaderRegex = try? NSRegularExpression(
+        pattern: #"^\[!([A-Za-z0-9_-]+)\]([+-])?(?:[ \t]+(.*))?$"#
+    )
+
+    private static func parseCalloutHeader(_ line: String) -> ParsedCalloutHeader? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard let regex = calloutHeaderRegex else { return nil }
+        let ns = trimmed as NSString
+        guard let match = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        let rawType = ns.substring(with: match.range(at: 1)).lowercased()
+        guard let kind = mapCalloutKind(rawType) else { return nil }
+        let foldRange = match.range(at: 2)
+        let isOpen: Bool?
+        if foldRange.location != NSNotFound {
+            let token = ns.substring(with: foldRange)
+            isOpen = token == "+"
+        } else {
+            isOpen = nil
+        }
+        let titleRange = match.range(at: 3)
+        let customTitle = titleRange.location != NSNotFound
+            ? ns.substring(with: titleRange).trimmingCharacters(in: .whitespaces)
+            : ""
+        let displayTitle = rawType.prefix(1).uppercased() + rawType.dropFirst()
+        return ParsedCalloutHeader(
+            kind: kind,
+            rawType: rawType,
+            displayTitle: displayTitle,
+            customTitle: customTitle,
+            isOpen: isOpen
+        )
+    }
+
+    private static func mapCalloutKind(_ rawType: String) -> LeafspanCalloutKind? {
+        if let direct = LeafspanCalloutKind(rawValue: rawType) {
+            return direct
+        }
+        switch rawType {
+        case "info", "abstract", "summary", "tldr":
+            return .note
+        case "hint", "success", "check", "done":
+            return .tip
+        case "attention":
+            return .warning
+        case "danger", "error", "bug", "failure", "fail", "missing":
+            return .caution
+        default:
+            return nil
+        }
     }
 
     private static func consumeGFMTable(

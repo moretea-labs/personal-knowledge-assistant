@@ -114,8 +114,14 @@ enum LeafspanMarkdownHTMLInlineRenderer {
             return stash("<img src=\"\(escapeAttribute(resolved))\" alt=\"\(escapeAttribute(alt))\">")
         }
 
-        // 4. Embedded wikilinks ![[Target]] or ![[Target|Alias]] (e.g. .leafnote embeds)
-        working = replaceWikilinks(in: working, embedsOnly: true, stash: stash)
+        // 4. Embedded wikilinks ![[Target]] or ![[Target|Alias]] (raster images & .leafnote embeds)
+        working = replaceWikilinks(
+            in: working,
+            embedsOnly: true,
+            baseURL: baseURL,
+            assetInliner: assetInliner,
+            stash: stash
+        )
 
         // 5. Reference-style images ![alt][ref] and links [label][ref] (including [p.1][pdf-1])
         working = replaceReferenceLinksAndImages(
@@ -139,7 +145,13 @@ enum LeafspanMarkdownHTMLInlineRenderer {
         }
 
         // 7. Wikilinks [[Target]] or [[Target|Alias]]
-        working = replaceWikilinks(in: working, embedsOnly: false, stash: stash)
+        working = replaceWikilinks(
+            in: working,
+            embedsOnly: false,
+            baseURL: nil,
+            assetInliner: nil,
+            stash: stash
+        )
 
         // Escape remaining raw HTML
         working = applyInlineEmphasis(escapeHTML(working))
@@ -349,9 +361,21 @@ enum LeafspanMarkdownHTMLInlineRenderer {
         return nil
     }
 
+    private static func isRasterImageExtension(_ path: String) -> Bool {
+        let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+        switch ext {
+        case "png", "jpg", "jpeg", "gif", "webp":
+            return true
+        default:
+            return false
+        }
+    }
+
     private static func replaceWikilinks(
         in input: String,
         embedsOnly: Bool,
+        baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?,
         stash: (String) -> String
     ) -> String {
         guard input.contains("[[") else { return input }
@@ -379,15 +403,39 @@ enum LeafspanMarkdownHTMLInlineRenderer {
                 }
                 if let closeIdx = closedAt, closeIdx > bodyStart {
                     let inner = String(chars[bodyStart..<closeIdx])
+                    let rawTarget: String
+                    let explicitAlias: String?
                     let label: String
                     if let pipe = inner.firstIndex(of: "|") {
-                        let target = String(inner[..<pipe])
-                        let alias = String(inner[inner.index(after: pipe)...])
+                        let target = String(inner[..<pipe]).trimmingCharacters(in: .whitespaces)
+                        let alias = String(inner[inner.index(after: pipe)...]).trimmingCharacters(in: .whitespaces)
+                        rawTarget = target
+                        explicitAlias = alias.isEmpty ? nil : alias
                         label = (!target.isEmpty && !alias.isEmpty) ? alias : inner
                     } else {
+                        rawTarget = inner.trimmingCharacters(in: .whitespaces)
+                        explicitAlias = nil
                         label = inner
                     }
                     if !label.isEmpty && !inner.hasPrefix("|") {
+                        if embedsOnly {
+                            let (pathPart, _) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(rawTarget)
+                            if !pathPart.isEmpty && isRasterImageExtension(pathPart) {
+                                let fallbackAlt = LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(
+                                    pathPart,
+                                    strippingExtension: true
+                                )
+                                let alt = explicitAlias ?? (fallbackAlt.isEmpty ? label : fallbackAlt)
+                                if isSafeExportURL(pathPart, allowDataImage: false) {
+                                    let resolved = resolveResourceURL(pathPart, baseURL: baseURL, assetInliner: assetInliner)
+                                    out += stash("<img src=\"\(escapeAttribute(resolved))\" alt=\"\(escapeAttribute(alt))\">")
+                                } else {
+                                    out += stash(escapeHTML(alt))
+                                }
+                                i = closeIdx + 2
+                                continue
+                            }
+                        }
                         out += stash("<span class=\"wikilink\">\(escapeHTML(label))</span>")
                         i = closeIdx + 2
                         continue

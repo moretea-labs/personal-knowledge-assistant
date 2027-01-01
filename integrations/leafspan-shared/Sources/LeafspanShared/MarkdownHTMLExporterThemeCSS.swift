@@ -155,6 +155,44 @@ enum LeafspanMarkdownHTMLThemeCSS {
           color: \(m.quoteColorCSS);\(m.quoteItalicCSS)
         }
         blockquote p { margin: 0.35em 0; }
+        .leafspan-callout {
+          --callout-accent: var(--accent);
+          margin: 1em 0;
+          padding: 0.7em 1em;
+          border-left: 3.5px solid var(--callout-accent);
+          background: color-mix(in srgb, var(--callout-accent) \(isDark ? "14%" : "7%"), var(--surface));
+          border-radius: 0 8px 8px 0;
+          break-inside: avoid;
+        }
+        .leafspan-callout-tip { --callout-accent: \(isDark ? "#70CCA3" : "#248A63"); }
+        .leafspan-callout-important { --callout-accent: \(isDark ? "#B894F0" : "#7047BD"); }
+        .leafspan-callout-warning { --callout-accent: \(isDark ? "#EBB357" : "#B8781A"); }
+        .leafspan-callout-caution { --callout-accent: \(isDark ? "#ED7A75" : "#C23D38"); }
+        .leafspan-callout-title {
+          font-weight: 600;
+          font-size: 0.94em;
+          color: var(--callout-accent);
+          margin: 0;
+          line-height: 1.4;
+        }
+        details.leafspan-callout > summary.leafspan-callout-title {
+          cursor: pointer;
+          list-style: none;
+        }
+        details.leafspan-callout > summary.leafspan-callout-title::-webkit-details-marker { display: none; }
+        details.leafspan-callout > summary.leafspan-callout-title::before {
+          content: "▸";
+          display: inline-block;
+          margin-right: 0.45em;
+          font-size: 0.85em;
+          transition: transform 0.15s ease;
+        }
+        details.leafspan-callout[open] > summary.leafspan-callout-title::before {
+          transform: rotate(90deg);
+        }
+        .leafspan-callout-body { margin-top: 0.45em; }
+        .leafspan-callout-body > :first-child { margin-top: 0; }
+        .leafspan-callout-body > :last-child { margin-bottom: 0; }
         code {
           font-family: \(m.codeFont);
           font-size: \(formatNumber(m.inlineCodeScale))em;

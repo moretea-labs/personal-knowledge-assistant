@@ -704,4 +704,100 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(unthemedHTML.contains("h5 { font-size: 1.02em; }"))
         XCTAssertTrue(unthemedHTML.contains("h6 { font-size: 1em; }"))
     }
+
+    func testCalloutsSupportCanonicalKindsAliasesCustomTitlesFoldingNestingAndEscaping() {
+        let md = """
+        > [!NOTE]
+        > Basic note body.
+
+        > [!TIP] **Pro** Tip with $x^2$
+        > Use offline export.
+
+        > [!WARNING]- Collapsed warning
+        > Hidden until expanded.
+
+        > [!INFO]+ Expanded info
+        > Always visible initially.
+        >
+        > > [!DANGER] Nested alert
+        > > Check <script>alert(1)</script>
+
+        > [!IMPORTANT]
+        > Key detail.
+
+        > [!CAUTION]
+        > Destructive action.
+        """
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(title: "Callouts", inlineRichAssets: false)
+        )
+
+        XCTAssertTrue(html.contains("<aside class=\"leafspan-callout leafspan-callout-note\" data-callout-kind=\"note\" role=\"note\"><div class=\"leafspan-callout-title\">Note</div><div class=\"leafspan-callout-body\"><p>Basic note body.</p></div></aside>"))
+        XCTAssertTrue(html.contains("<aside class=\"leafspan-callout leafspan-callout-tip\" data-callout-kind=\"tip\" role=\"note\"><div class=\"leafspan-callout-title\"><strong>Pro</strong> Tip with <span class=\"leafspan-math-inline\""))
+        XCTAssertTrue(html.contains("<details class=\"leafspan-callout leafspan-callout-warning\" data-callout-kind=\"warning\"><summary class=\"leafspan-callout-title\">Collapsed warning</summary><div class=\"leafspan-callout-body\"><p>Hidden until expanded.</p></div></details>"))
+        XCTAssertTrue(html.contains("<details class=\"leafspan-callout leafspan-callout-note\" data-callout-kind=\"info\" open><summary class=\"leafspan-callout-title\">Expanded info</summary>"))
+        XCTAssertTrue(html.contains("<aside class=\"leafspan-callout leafspan-callout-caution\" data-callout-kind=\"danger\" role=\"note\"><div class=\"leafspan-callout-title\">Nested alert</div>"))
+        XCTAssertTrue(html.contains("leafspan-callout-important"))
+        XCTAssertTrue(html.contains("leafspan-callout-caution"))
+        XCTAssertTrue(html.contains(".leafspan-callout-tip"))
+        XCTAssertFalse(html.contains("<script>alert(1)</script>"))
+        XCTAssertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
+    }
+
+    func testWikiEmbedImagesResolveInlineAndEnforceSecurityGuards() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-html-wiki-embed-\(UUID().uuidString)", isDirectory: true)
+        let noteDir = rootDir.appendingPathComponent("Vault/Notes", isDirectory: true)
+        let attachDir = noteDir.appendingPathComponent("attachments", isDirectory: true)
+        let outsideDir = rootDir.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: attachDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let webpBytes = Data("RIFF\u{00}\u{00}\u{00}\u{00}WEBP".utf8)
+        let outsideFile = outsideDir.appendingPathComponent("secret.png")
+        try pngBytes.write(to: attachDir.appendingPathComponent("Screen Shot.png"))
+        try webpBytes.write(to: attachDir.appendingPathComponent("banner.webp"))
+        try pngBytes.write(to: outsideFile)
+        try FileManager.default.createSymbolicLink(
+            at: attachDir.appendingPathComponent("escape.png"),
+            withDestinationURL: outsideFile
+        )
+
+        let noteURL = noteDir.appendingPathComponent("Embeds.md")
+        let md = """
+        Image default alt: ![[attachments/Screen Shot.png]]
+        Image custom alt: ![[attachments/banner.webp|Hero Banner]]
+        Traversal blocked: ![[../../Outside/secret.png]]
+        Symlink blocked: ![[attachments/escape.png]]
+        Unsafe scheme: ![[javascript:alert(1).png]]
+        Leafnote preserved: ![[Diagram.leafnote|Flow]]
+        Regular wiki preserved: [[attachments/Screen Shot.png]]
+        """
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Wiki Embeds",
+                documentBaseURL: noteURL,
+                richAssetsDirectory: nil,
+                inlineRichAssets: false,
+                inlineLocalImages: true
+            )
+        )
+
+        let pngURI = "data:image/png;base64,\(pngBytes.base64EncodedString())"
+        let webpURI = "data:image/webp;base64,\(webpBytes.base64EncodedString())"
+        XCTAssertTrue(html.contains("<img src=\"\(pngURI)\" alt=\"Screen Shot\">"))
+        XCTAssertTrue(html.contains("<img src=\"\(webpURI)\" alt=\"Hero Banner\">"))
+        XCTAssertFalse(html.contains("data:image/png;base64,\(pngBytes.base64EncodedString())\" alt=\"secret\""))
+        XCTAssertFalse(html.contains("data:image/png;base64,\(pngBytes.base64EncodedString())\" alt=\"escape\""))
+        XCTAssertFalse(html.contains("src=\"javascript:"))
+        XCTAssertFalse(html.contains("href=\"javascript:"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">Flow</span>"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">attachments/Screen Shot.png</span>"))
+    }
 }
