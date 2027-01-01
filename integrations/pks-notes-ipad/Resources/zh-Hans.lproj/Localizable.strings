@@ -625,6 +625,10 @@
 "Add Column" = "加一列";
 "Add Row" = "加一行";
 "Column" = "列";
+"Column %d" = "第 %d 列";
+"Discard Edits?" = "放弃编辑？";
+"Keep Editing" = "继续编辑";
+"You have unsaved table edits." = "表格有尚未应用的修改。";
 "Pause" = "暂停";
 "Play" = "播放";
 "Paused" = "已暂停";

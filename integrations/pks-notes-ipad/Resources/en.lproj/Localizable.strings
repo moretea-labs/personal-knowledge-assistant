@@ -625,6 +625,10 @@
 "Add Column" = "Add Column";
 "Add Row" = "Add Row";
 "Column" = "Column";
+"Column %d" = "Column %d";
+"Discard Edits?" = "Discard Edits?";
+"Keep Editing" = "Keep Editing";
+"You have unsaved table edits." = "You have unsaved table edits.";
 "Pause" = "Pause";
 "Play" = "Play";
 "Paused" = "Paused";

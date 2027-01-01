@@ -625,6 +625,10 @@
 "Add Column" = "列を追加";
 "Add Row" = "行を追加";
 "Column" = "列";
+"Column %d" = "列 %d";
+"Discard Edits?" = "編集を破棄しますか？";
+"Keep Editing" = "編集を続ける";
+"You have unsaved table edits." = "未適用の表の編集内容があります。";
 "Pause" = "一時停止";
 "Play" = "再生";
 "Paused" = "一時停止中";

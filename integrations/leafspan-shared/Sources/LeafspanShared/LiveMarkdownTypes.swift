@@ -270,6 +270,132 @@ public struct LeafspanLiveMarkdownTable: Equatable, Sendable {
     }
 }
 
+/// Stateful wrapper for visual Markdown table editors on macOS and iPadOS.
+/// Tracks stable column/row UUID identities across deletions so SwiftUI TextField
+/// focus never jumps to adjacent rows or columns, and provides bounded undo/redo
+/// plus unsaved-change detection for structural edits.
+public struct LeafspanTableEditorState: Equatable, Sendable {
+    public struct Snapshot: Equatable, Sendable {
+        public let table: LeafspanLiveMarkdownTable
+        public let columnIDs: [UUID]
+        public let rowIDs: [UUID]
+
+        public init(table: LeafspanLiveMarkdownTable, columnIDs: [UUID], rowIDs: [UUID]) {
+            self.table = table
+            self.columnIDs = columnIDs
+            self.rowIDs = rowIDs
+        }
+    }
+
+    public static let maxUndoDepth = 50
+
+    public let initialTable: LeafspanLiveMarkdownTable
+    public private(set) var table: LeafspanLiveMarkdownTable
+    public private(set) var columnIDs: [UUID]
+    public private(set) var rowIDs: [UUID]
+    private var undoStack: [Snapshot] = []
+    private var redoStack: [Snapshot] = []
+
+    public init(initialTable: LeafspanLiveMarkdownTable) {
+        self.initialTable = initialTable
+        self.table = initialTable
+        self.columnIDs = (0..<initialTable.headers.count).map { _ in UUID() }
+        self.rowIDs = (0..<initialTable.rows.count).map { _ in UUID() }
+    }
+
+    public var hasUnsavedChanges: Bool { table != initialTable }
+    public var canUndo: Bool { !undoStack.isEmpty }
+    public var canRedo: Bool { !redoStack.isEmpty }
+
+    public func columnIndex(for id: UUID) -> Int? {
+        columnIDs.firstIndex(of: id)
+    }
+
+    public func rowIndex(for id: UUID) -> Int? {
+        rowIDs.firstIndex(of: id)
+    }
+
+    private func currentSnapshot() -> Snapshot {
+        Snapshot(table: table, columnIDs: columnIDs, rowIDs: rowIDs)
+    }
+
+    private mutating func recordUndoSnapshot() {
+        undoStack.append(currentSnapshot())
+        if undoStack.count > Self.maxUndoDepth {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoDepth)
+        }
+        redoStack.removeAll()
+    }
+
+    private mutating func apply(_ snapshot: Snapshot) {
+        table = snapshot.table
+        columnIDs = snapshot.columnIDs
+        rowIDs = snapshot.rowIDs
+    }
+
+    public mutating func updateHeader(at column: Int, to value: String) {
+        let updated = table.updatingHeader(at: column, to: value)
+        guard updated != table else { return }
+        table = updated
+    }
+
+    public mutating func updateCell(row: Int, column: Int, to value: String) {
+        let updated = table.updatingCell(row: row, column: column, to: value)
+        guard updated != table else { return }
+        table = updated
+    }
+
+    public mutating func addRow() {
+        recordUndoSnapshot()
+        table = table.addingRow()
+        rowIDs.append(UUID())
+    }
+
+    public mutating func removeRow(at row: Int) {
+        guard table.rows.indices.contains(row), rowIDs.indices.contains(row) else { return }
+        recordUndoSnapshot()
+        table = table.removingRow(at: row)
+        rowIDs.remove(at: row)
+    }
+
+    public mutating func addColumn(title: String = "Column") {
+        recordUndoSnapshot()
+        table = table.addingColumn(title: title)
+        columnIDs.append(UUID())
+    }
+
+    public mutating func removeColumn(at column: Int) {
+        guard table.headers.count > 1,
+              table.headers.indices.contains(column),
+              columnIDs.indices.contains(column) else { return }
+        recordUndoSnapshot()
+        table = table.removingColumn(at: column)
+        columnIDs.remove(at: column)
+    }
+
+    public mutating func cycleAlignment(at column: Int) {
+        guard table.headers.indices.contains(column) else { return }
+        recordUndoSnapshot()
+        table = table.cyclingAlignment(at: column)
+    }
+
+    @discardableResult
+    public mutating func undo() -> Bool {
+        guard let previous = undoStack.popLast() else { return false }
+        redoStack.append(currentSnapshot())
+        apply(previous)
+        return true
+    }
+
+    @discardableResult
+    public mutating func redo() -> Bool {
+        guard let next = redoStack.popLast() else { return false }
+        undoStack.append(currentSnapshot())
+        apply(next)
+        return true
+    }
+}
+
 public enum LeafspanLiveRichBlockKind: Equatable, Sendable {
     case image(alt: String, path: String)
     case leafnoteEmbed(path: String, pageIndex: Int, caption: String)

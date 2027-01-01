@@ -184,4 +184,61 @@ final class LiveMarkdownTypesTests: XCTestCase {
         XCTAssertTrue(line.isActive(selection: NSRange(location: 1, length: 4)))
         XCTAssertFalse(line.isActive(selection: NSRange(location: 14, length: 2)))
     }
+
+    func testTableEditorStateStableIDsAndUndoRedo() {
+        let base = LeafspanLiveMarkdownTable(
+            range: NSRange(location: 0, length: 30),
+            headers: ["A", "B", "C"],
+            alignments: [.none, .left, .right],
+            rows: [
+                ["r0c0", "r0c1", "r0c2"],
+                ["r1c0", "r1c1", "r1c2"],
+                ["r2c0", "r2c1", "r2c2"]
+            ]
+        )
+        var state = LeafspanTableEditorState(initialTable: base)
+        XCTAssertFalse(state.hasUnsavedChanges)
+        XCTAssertFalse(state.canUndo)
+        XCTAssertFalse(state.canRedo)
+
+        let originalRowIDs = state.rowIDs
+        let originalColIDs = state.columnIDs
+
+        // Remove middle row: survivors retain exact UUID identities.
+        state.removeRow(at: 1)
+        XCTAssertTrue(state.hasUnsavedChanges)
+        XCTAssertTrue(state.canUndo)
+        XCTAssertEqual(state.rowIDs, [originalRowIDs[0], originalRowIDs[2]])
+        XCTAssertEqual(state.table.rows, [["r0c0", "r0c1", "r0c2"], ["r2c0", "r2c1", "r2c2"]])
+
+        // Remove middle column: survivors retain exact UUID identities.
+        state.removeColumn(at: 1)
+        XCTAssertEqual(state.columnIDs, [originalColIDs[0], originalColIDs[2]])
+        XCTAssertEqual(state.table.headers, ["A", "C"])
+
+        // Undo column removal restores original column ID and content.
+        XCTAssertTrue(state.undo())
+        XCTAssertEqual(state.columnIDs, originalColIDs)
+        XCTAssertEqual(state.table.headers, ["A", "B", "C"])
+        XCTAssertTrue(state.canRedo)
+
+        // Undo row removal restores exact initial table and clears dirty flag.
+        XCTAssertTrue(state.undo())
+        XCTAssertEqual(state.rowIDs, originalRowIDs)
+        XCTAssertEqual(state.table, base)
+        XCTAssertFalse(state.hasUnsavedChanges)
+
+        // Redo re-applies row removal cleanly.
+        XCTAssertTrue(state.redo())
+        XCTAssertEqual(state.rowIDs, [originalRowIDs[0], originalRowIDs[2]])
+        XCTAssertTrue(state.hasUnsavedChanges)
+
+        // Removing the last remaining column is blocked.
+        state.removeColumn(at: 2)
+        state.removeColumn(at: 1)
+        XCTAssertEqual(state.table.headers.count, 1)
+        let beforeBlockedRemove = state
+        state.removeColumn(at: 0)
+        XCTAssertEqual(state, beforeBlockedRemove)
+    }
 }

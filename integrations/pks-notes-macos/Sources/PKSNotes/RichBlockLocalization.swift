@@ -186,6 +186,30 @@ enum MacLiveRichBlockCopy {
     static func expandBlock(_ language: AppLanguage) -> String {
         language.localized(en: "Expand block", zh: "展开块", ja: "展開する")
     }
+
+    static func undo(_ language: AppLanguage) -> String {
+        language.localized(en: "Undo", zh: "撤销", ja: "取り消す")
+    }
+
+    static func redo(_ language: AppLanguage) -> String {
+        language.localized(en: "Redo", zh: "重做", ja: "やり直す")
+    }
+
+    static func discardChangesTitle(_ language: AppLanguage) -> String {
+        language.localized(en: "Discard Edits?", zh: "放弃编辑？", ja: "編集を破棄しますか？")
+    }
+
+    static func discardChangesMessage(_ language: AppLanguage) -> String {
+        language.localized(en: "You have unsaved table edits.", zh: "表格有尚未应用的修改。", ja: "未適用の表の編集内容があります。")
+    }
+
+    static func discardChangesAction(_ language: AppLanguage) -> String {
+        language.localized(en: "Discard Edits", zh: "放弃修改", ja: "編集を破棄")
+    }
+
+    static func keepEditing(_ language: AppLanguage) -> String {
+        language.localized(en: "Keep Editing", zh: "继续编辑", ja: "編集を続ける")
+    }
 }
 
 enum MarkdownExportCopy {

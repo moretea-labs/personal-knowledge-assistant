@@ -722,11 +722,14 @@ private struct LiveImageThumbnailView: View {
 
 struct LiveMarkdownTableEditorSheet: View {
     @Environment(\.notesLanguage) private var language
-    @State private var table: LeafspanLiveMarkdownTable
+    @State private var editorState: LeafspanTableEditorState
+    @State private var isShowingDiscardAlert = false
     let theme: NotesTheme
     let isChinese: Bool
     let onSave: (LeafspanLiveMarkdownTable) -> Void
     let onCancel: () -> Void
+
+    private static let columnWidth: CGFloat = 156
 
     init(
         initialTable: LeafspanLiveMarkdownTable,
@@ -735,29 +738,52 @@ struct LiveMarkdownTableEditorSheet: View {
         onSave: @escaping (LeafspanLiveMarkdownTable) -> Void,
         onCancel: @escaping () -> Void
     ) {
-        _table = State(initialValue: initialTable)
+        _editorState = State(initialValue: LeafspanTableEditorState(initialTable: initialTable))
         self.theme = theme
         self.isChinese = isChinese
         self.onSave = onSave
         self.onCancel = onCancel
     }
 
+    private var table: LeafspanLiveMarkdownTable { editorState.table }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(MacLiveRichBlockCopy.visualTableEditor(language))
                     .font(.headline)
                 Spacer()
                 Button {
-                    table = table.addingColumn(
+                    _ = editorState.undo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                }
+                .disabled(!editorState.canUndo)
+                .help(MacLiveRichBlockCopy.undo(language))
+                .accessibilityLabel(MacLiveRichBlockCopy.undo(language))
+                .accessibilityIdentifier("leafspan.tableEditor.undo")
+
+                Button {
+                    _ = editorState.redo()
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                }
+                .disabled(!editorState.canRedo)
+                .help(MacLiveRichBlockCopy.redo(language))
+                .accessibilityLabel(MacLiveRichBlockCopy.redo(language))
+                .accessibilityIdentifier("leafspan.tableEditor.redo")
+
+                Button {
+                    editorState.addColumn(
                         title: MacLiveRichBlockCopy.defaultColumnTitle(index: table.headers.count + 1, language: language)
                     )
                 } label: {
                     Label(MacLiveRichBlockCopy.addColumn(language), systemImage: "plus.rectangle.on.rectangle")
                 }
                 .accessibilityIdentifier("leafspan.tableEditor.addColumn")
+
                 Button {
-                    table = table.addingRow()
+                    editorState.addRow()
                 } label: {
                     Label(MacLiveRichBlockCopy.addRow(language), systemImage: "plus")
                 }
@@ -766,68 +792,98 @@ struct LiveMarkdownTableEditorSheet: View {
 
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(table.headers.enumerated()), id: \.offset) { col, header in
-                            HStack(spacing: 4) {
+                    HStack(alignment: .bottom, spacing: 6) {
+                        ForEach(Array(editorState.columnIDs.enumerated()), id: \.element) { col, colID in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 4) {
+                                    Text(MacLiveRichBlockCopy.defaultColumnTitle(index: col + 1, language: language))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    Spacer(minLength: 2)
+                                    Button {
+                                        if let idx = editorState.columnIndex(for: colID) {
+                                            editorState.cycleAlignment(at: idx)
+                                        }
+                                    } label: {
+                                        Image(systemName: alignmentIcon(table.alignments.indices.contains(col) ? table.alignments[col] : .none))
+                                            .font(.system(size: 11))
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .help(MacLiveRichBlockCopy.cycleAlignment(language))
+                                    .accessibilityLabel(MacLiveRichBlockCopy.cycleAlignment(language))
+                                    .accessibilityIdentifier("leafspan.tableEditor.col.align.\(col)")
+
+                                    if table.headers.count > 1 {
+                                        Button {
+                                            if let idx = editorState.columnIndex(for: colID) {
+                                                editorState.removeColumn(at: idx)
+                                            }
+                                        } label: {
+                                            Image(systemName: "minus.circle")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .help(MacLiveRichBlockCopy.removeColumn(language))
+                                        .accessibilityLabel(MacLiveRichBlockCopy.removeColumn(language))
+                                        .accessibilityIdentifier("leafspan.tableEditor.col.remove.\(col)")
+                                    }
+                                }
+
                                 TextField(
                                     "",
                                     text: Binding(
-                                        get: { table.headers.indices.contains(col) ? table.headers[col] : "" },
-                                        set: { table = table.updatingHeader(at: col, to: $0) }
+                                        get: {
+                                            guard let idx = editorState.columnIndex(for: colID),
+                                                  editorState.table.headers.indices.contains(idx) else { return "" }
+                                            return editorState.table.headers[idx]
+                                        },
+                                        set: { newValue in
+                                            guard let idx = editorState.columnIndex(for: colID) else { return }
+                                            editorState.updateHeader(at: idx, to: newValue)
+                                        }
                                     )
                                 )
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12.5, weight: .semibold))
-
-                                Button {
-                                    table = table.cyclingAlignment(at: col)
-                                } label: {
-                                    Image(systemName: alignmentIcon(table.alignments.indices.contains(col) ? table.alignments[col] : .none))
-                                        .font(.system(size: 11))
-                                }
-                                .buttonStyle(.borderless)
-                                .help(MacLiveRichBlockCopy.cycleAlignment(language))
-                                .accessibilityLabel(MacLiveRichBlockCopy.cycleAlignment(language))
-                                .accessibilityIdentifier("leafspan.tableEditor.col.align.\(col)")
-
-                                if table.headers.count > 1 {
-                                    Button {
-                                        table = table.removingColumn(at: col)
-                                    } label: {
-                                        Image(systemName: "minus.circle")
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .help(MacLiveRichBlockCopy.removeColumn(language))
-                                    .accessibilityLabel(MacLiveRichBlockCopy.removeColumn(language))
-                                    .accessibilityIdentifier("leafspan.tableEditor.col.remove.\(col)")
-                                }
+                                .frame(width: Self.columnWidth)
+                                .accessibilityIdentifier("leafspan.tableEditor.header.\(col)")
                             }
-                            .frame(width: 150)
+                            .frame(width: Self.columnWidth)
                         }
                     }
 
                     Divider()
 
-                    ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
+                    ForEach(Array(editorState.rowIDs.enumerated()), id: \.element) { rowIdx, rowID in
                         HStack(spacing: 6) {
-                            ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in
+                            ForEach(Array(editorState.columnIDs.enumerated()), id: \.element) { colIdx, colID in
                                 TextField(
                                     "",
                                     text: Binding(
                                         get: {
-                                            row.indices.contains(colIdx) ? row[colIdx] : ""
+                                            guard let r = editorState.rowIndex(for: rowID),
+                                                  let c = editorState.columnIndex(for: colID),
+                                                  editorState.table.rows.indices.contains(r),
+                                                  editorState.table.rows[r].indices.contains(c) else { return "" }
+                                            return editorState.table.rows[r][c]
                                         },
-                                        set: { table = table.updatingCell(row: rowIdx, column: colIdx, to: $0) }
+                                        set: { newValue in
+                                            guard let r = editorState.rowIndex(for: rowID),
+                                                  let c = editorState.columnIndex(for: colID) else { return }
+                                            editorState.updateCell(row: r, column: c, to: newValue)
+                                        }
                                     )
                                 )
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12.5))
-                                .frame(width: 150)
+                                .frame(width: Self.columnWidth)
+                                .accessibilityIdentifier("leafspan.tableEditor.cell.\(rowIdx).\(colIdx)")
                             }
                             Button {
-                                table = table.removingRow(at: rowIdx)
+                                if let idx = editorState.rowIndex(for: rowID) {
+                                    editorState.removeRow(at: idx)
+                                }
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 11))
@@ -845,11 +901,18 @@ struct LiveMarkdownTableEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button(MacLiveRichBlockCopy.cancel(language), action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("leafspan.tableEditor.cancel")
+                Button(MacLiveRichBlockCopy.cancel(language)) {
+                    if editorState.hasUnsavedChanges {
+                        isShowingDiscardAlert = true
+                    } else {
+                        onCancel()
+                    }
+                }
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("leafspan.tableEditor.cancel")
+
                 Button(MacLiveRichBlockCopy.apply(language)) {
-                    onSave(table)
+                    onSave(editorState.table)
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
@@ -857,7 +920,13 @@ struct LiveMarkdownTableEditorSheet: View {
             }
         }
         .padding(18)
-        .frame(minWidth: 520, minHeight: 340)
+        .frame(minWidth: 540, minHeight: 340)
+        .alert(MacLiveRichBlockCopy.discardChangesTitle(language), isPresented: $isShowingDiscardAlert) {
+            Button(MacLiveRichBlockCopy.discardChangesAction(language), role: .destructive, action: onCancel)
+            Button(MacLiveRichBlockCopy.keepEditing(language), role: .cancel) {}
+        } message: {
+            Text(MacLiveRichBlockCopy.discardChangesMessage(language))
+        }
     }
 
     private func alignmentIcon(_ alignment: LeafspanTableAlignment) -> String {
