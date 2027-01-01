@@ -161,8 +161,8 @@ enum LeafspanMarkdownHTMLLeafnoteEmbedRenderer {
 
     private static func computeContentBounds(
         inkDrawing: Any?,
-        pageNodes: [LeafspanDiagramNodeRecord],
-        pageConnectors: [LeafspanDiagramConnectorRecord]
+        pageNodes: [LeafspanCanvasNode],
+        pageConnectors: [LeafspanCanvasConnector]
     ) -> CGRect? {
         var contentBounds = CGRect.null
         #if canImport(PencilKit)
