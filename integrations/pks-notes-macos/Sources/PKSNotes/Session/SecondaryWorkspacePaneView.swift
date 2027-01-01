@@ -231,6 +231,7 @@ struct SecondaryWorkspacePaneView: View {
     var pdfNavigationSequence: Int = 0
     var jumpRequest: SecondaryNoteJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
+    var navigationHistory: DocumentNavigationHistory? = nil
     let theme: NotesTheme
     let fontAdjustment: Double
     let lineAdjustment: Double
@@ -265,6 +266,7 @@ struct SecondaryWorkspacePaneView: View {
                     showsScrollOutlineRail: isActive || isPaneHovered,
                     jumpRequest: jumpRequest,
                     findRequestSequence: findRequestSequence,
+                    navigationHistory: navigationHistory,
                     onActivate: onActivate,
                     theme: theme,
                     fontAdjustment: fontAdjustment,

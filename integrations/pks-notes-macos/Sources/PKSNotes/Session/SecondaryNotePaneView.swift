@@ -2,6 +2,26 @@ import LeafspanShared
 import SwiftUI
 import MarkdownUI
 
+private struct OptionalReadingPositionRestoration: ViewModifier {
+    let identity: String
+    let history: DocumentNavigationHistory?
+    let ready: Bool
+    let hasExplicitTarget: Bool
+
+    func body(content: Content) -> some View {
+        if let history {
+            content.modifier(ReadingPositionRestoration(
+                identity: identity,
+                history: history,
+                ready: ready,
+                hasExplicitTarget: hasExplicitTarget
+            ))
+        } else {
+            content
+        }
+    }
+}
+
 struct SecondaryNoteJumpRequest: Equatable {
     let id: UUID
     let heading: MarkdownOutlineHeading?
@@ -33,6 +53,7 @@ struct SecondaryNotePaneView: View {
     var showsScrollOutlineRail: Bool = true
     var jumpRequest: SecondaryNoteJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
+    var navigationHistory: DocumentNavigationHistory? = nil
     var onActivate: (() -> Void)? = nil
     let theme: NotesTheme
     let fontAdjustment: Double
@@ -577,6 +598,12 @@ struct SecondaryNotePaneView: View {
                         session.readingMode = .edit
                     })
                 }
+                .modifier(OptionalReadingPositionRestoration(
+                    identity: effectiveDocumentIdentity,
+                    history: navigationHistory,
+                    ready: parsedContent != nil,
+                    hasExplicitTarget: jumpRequest != nil
+                ))
                 .coordinateSpace(.named("markdown-reading-viewport"))
                 .onPreferenceChange(MarkdownHeadingLocationsKey.self) { newLocations in
                     headingLocationStore.replace(with: newLocations)

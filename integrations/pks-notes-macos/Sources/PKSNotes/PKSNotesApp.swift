@@ -718,11 +718,11 @@ struct NotesWindow: View {
                 secondarySession: secondarySession
             ),
             onSwipeBack: {
-                guard !showingMindMap, model.previewLeafnote == nil, !editorFocused else { return }
+                guard activePane == .primary, !showingMindMap, model.previewLeafnote == nil, !editorFocused else { return }
                 model.navigateBack()
             },
             onSwipeForward: {
-                guard !showingMindMap, model.previewLeafnote == nil, !editorFocused else { return }
+                guard activePane == .primary, !showingMindMap, model.previewLeafnote == nil, !editorFocused else { return }
                 model.navigateForward()
             }
         ).frame(width: 0, height: 0))
@@ -7245,6 +7245,7 @@ struct NotesWindow: View {
                         pdfNavigationSequence: secondaryPDFNavigation?.url == trailingContent.fileURL?.standardizedFileURL ? (secondaryPDFNavigation?.sequence ?? 0) : 0,
                         jumpRequest: secondaryJumpRequest,
                         findRequestSequence: secondaryFindRequestSequence,
+                        navigationHistory: model.navigationHistory,
                         theme: theme,
                         fontAdjustment: fontAdjustment,
                         lineAdjustment: lineAdjustment,

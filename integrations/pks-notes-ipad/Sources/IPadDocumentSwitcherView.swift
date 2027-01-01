@@ -347,6 +347,11 @@ struct IPadOpenTabsStrip: View {
 
     private func openTabChip(for tab: LeafspanDocument) -> some View {
         let isActive = IPadDocumentSwitcherControlPolicy.isTabActive(tab.id, activeDocumentID: activeDocumentID)
+        let isCompanion = IPadDocumentSwitcherControlPolicy.isCompanionRow(
+            tab.id,
+            companionID: foundation.interaction.companionDocumentID,
+            isSplit: foundation.isSplit
+        )
         return HStack(spacing: 0) {
             Button {
                 if workspace.selectedDocument?.id != tab.id {
@@ -362,6 +367,12 @@ struct IPadOpenTabsStrip: View {
                         .foregroundStyle(isActive ? appearance.theme.ink : appearance.theme.secondaryInk)
                         .lineLimit(1)
                         .frame(maxWidth: 160, alignment: .leading)
+                    if isCompanion {
+                        Image(systemName: "rectangle.split.2x1")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(appearance.theme.accent)
+                            .accessibilityLabel(String(localized: "Split View"))
+                    }
                     if appLock.isNoteLocked(tab.url) {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -405,7 +416,7 @@ struct IPadOpenTabsStrip: View {
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(isActive ? appearance.theme.accent.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
+                .strokeBorder((isActive || isCompanion) ? appearance.theme.accent.opacity(isActive ? 0.35 : 0.25) : appearance.theme.hairline, lineWidth: 0.75)
                 .padding(.vertical, 5)
         )
         .hoverEffect(.highlight)
