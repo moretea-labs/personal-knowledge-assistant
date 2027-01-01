@@ -1442,18 +1442,20 @@ struct NotesWindow: View {
                 } else if hasActiveDocumentTitle {
                     HStack(spacing: 5) {
                         if !showingMindMap, let path = documentPathPresentation, let crumbMax = breadcrumbLimit,
-                           let folderName = activeDocumentFileURL?.deletingLastPathComponent().lastPathComponent,
+                           let fileURL = activeDocumentFileURL,
+                           let folderName = Optional(fileURL.deletingLastPathComponent().lastPathComponent),
                            !folderName.isEmpty, folderName != "/" {
-                            Text("\(folderName) /")
-                                .font(.system(size: 12.5, weight: .regular))
-                                .foregroundStyle(.secondary.opacity(0.66))
-                                .lineLimit(1)
-                                .truncationMode(.head)
-                                .frame(minWidth: 0, maxWidth: crumbMax, alignment: .leading)
-                                .layoutPriority(-1)
-                                .help(path.fullPath)
-                                .accessibilityLabel(path.breadcrumb)
-                                .accessibilityIdentifier("pks-document-path-toolbar")
+                            ToolbarFolderBreadcrumbMenu(
+                                folderName: folderName,
+                                fileURL: fileURL,
+                                ancestors: titlebarAncestorFolders(for: fileURL),
+                                fullPath: path.fullPath,
+                                breadcrumbAccessibilityLabel: path.breadcrumb,
+                                maxWidth: crumbMax,
+                                language: language,
+                                onRevealInFinder: { model.revealInFinder($0) },
+                                onCopyAbsolutePath: { copyCurrentAbsolutePath() }
+                            )
                         }
 
                         Text(toolbarDocumentFileName)
@@ -4049,45 +4051,16 @@ struct NotesWindow: View {
     }
 
     private var sidebarCategoryFilterStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(SidebarCategoryFilter.allCases) { category in
-                    let active = sidebarCategoryFilter == category
-                    Button {
-                        sidebarCategoryFilter = category
-                        sidebarCategoryVisibleLimit = 60
-                    } label: {
-                        Text(category.label(language))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(active ? Color.accentColor : Color.secondary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHandCursor()
-                }
+        SidebarCategoryFilterStripView(
+            categories: SidebarCategoryFilter.allCases,
+            selected: sidebarCategoryFilter,
+            colorScheme: colorScheme,
+            label: { $0.label(language) },
+            onSelect: { category in
+                sidebarCategoryFilter = category
+                sidebarCategoryVisibleLimit = 60
             }
-            .padding(.leading, LeafspanRawTokens.HorizontalRhythm.horizontalInset)
-            .padding(.trailing, 20)
-        }
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.88),
-                    .init(color: .clear, location: 1.0)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
         )
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func compactDraftTimestamp(_ date: Date) -> String {

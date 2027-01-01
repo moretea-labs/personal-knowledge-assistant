@@ -22,6 +22,13 @@ enum MacAudioTimelineFileState: Equatable {
     case error(String)
 }
 
+private final class UncheckedSendableBox<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) {
+        self.value = value
+    }
+}
+
 /// Manages read-only discovery, iCloud placeholder hydration, speed-adjusted playback,
 /// and marker page-jump for `.leafnote` package audio timelines (`audio/timeline.json` + `.m4a`).
 @MainActor
@@ -55,14 +62,29 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
     private var packageURL: URL?
     private var store: LeafspanAudioTimelineStore?
     private var loadGeneration: UInt64 = 0
+    private var selectionGeneration: UInt64 = 0
     private var loadTask: Task<Void, Never>?
+    private var availabilityTask: Task<Void, Never>?
+    private var preparePlaybackTask: Task<Void, Never>?
+    private var downloadMonitorTask: Task<Void, Never>?
     private var player: AVAudioPlayer?
     private var loadedPlayerURL: URL?
     private var progressTimer: Timer?
 
+    // Testability hooks for deterministic iCloud download polling & error coverage.
+    var downloadPollIntervalNanoseconds: UInt64 = 500_000_000
+    var downloadMaxPollAttempts: Int = 90
+    var startUbiquitousDownloadHandler: @Sendable (URL) throws -> Void = { url in
+        try FileManager.default.startDownloadingUbiquitousItem(at: url)
+    }
+
     deinit {
         loadTask?.cancel()
+        availabilityTask?.cancel()
+        preparePlaybackTask?.cancel()
+        downloadMonitorTask?.cancel()
         progressTimer?.invalidate()
+        player?.delegate = nil
         player?.stop()
     }
 
@@ -126,8 +148,8 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
             return
         }
         stop()
-        loadTask?.cancel()
         loadGeneration &+= 1
+        selectionGeneration &+= 1
         let generation = loadGeneration
 
         packageURL = standardized
@@ -224,27 +246,44 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
     func selectRecording(id: String) {
         guard selectedRecordingID != id else { return }
         stopPlaybackOnly()
+        availabilityTask?.cancel()
+        availabilityTask = nil
+        downloadMonitorTask?.cancel()
+        downloadMonitorTask = nil
+        selectionGeneration &+= 1
+
         selectedRecordingID = id
+        selectedFileState = .unknown
         currentTimeSeconds = 0
         durationSeconds = selectedRecording?.durationSeconds ?? 0
         errorMessage = nil
         statusMessage = nil
+        isDownloadingUbiquitousItem = false
         if let store {
-            refreshSelectedFileAvailability(using: store, generation: loadGeneration)
+            refreshSelectedFileAvailability(
+                using: store,
+                generation: loadGeneration,
+                selectionGeneration: selectionGeneration
+            )
         }
     }
 
     private func refreshSelectedFileAvailability(
         using activeStore: LeafspanAudioTimelineStore,
-        generation: UInt64
+        generation: UInt64,
+        selectionGeneration: UInt64? = nil
     ) {
+        availabilityTask?.cancel()
+        availabilityTask = nil
+
         guard let recording = selectedRecording else {
             selectedFileState = .unknown
             durationSeconds = 0
             return
         }
+        let targetSelectionGeneration = selectionGeneration ?? self.selectionGeneration
         durationSeconds = recording.durationSeconds
-        Task { @MainActor [weak self] in
+        availabilityTask = Task { @MainActor [weak self] in
             let fileState: MacAudioTimelineFileState = await Task.detached(priority: .userInitiated) {
                 do {
                     switch try activeStore.audioFileAvailability(for: recording) {
@@ -259,7 +298,10 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
                     return .error(error.localizedDescription)
                 }
             }.value
-            guard let self, !Task.isCancelled, self.loadGeneration == generation,
+            guard let self,
+                  !Task.isCancelled,
+                  self.loadGeneration == generation,
+                  self.selectionGeneration == targetSelectionGeneration,
                   self.selectedRecording?.id == recording.id else { return }
             self.selectedFileState = fileState
         }
@@ -277,85 +319,179 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
         errorMessage = nil
         statusMessage = nil
 
-        guard let recording = selectedRecording, let store else { return }
-        let fileURL: URL
-        switch selectedFileState {
-        case .available(let url):
-            fileURL = url
-        case .evictedPlaceholder(let target):
-            requestDownload(for: target, language: language)
+        guard let recording = selectedRecording, let activeStore = store else { return }
+
+        if resumeExistingPlayerIfReady(language: language) {
             return
-        case .missing:
-            errorMessage = language.localized(
-                en: "Audio file is missing from the note package.",
-                zh: "笔记包中缺少对应的音频文件。",
-                ja: "ノートパッケージ内に対応する音声ファイルが見つかりません。"
+        }
+        if handleNonPlayableFileState(selectedFileState, language: language) {
+            return
+        }
+
+        preparePlaybackTask?.cancel()
+        let generation = loadGeneration
+        let targetSelectionGeneration = selectionGeneration
+        let initialState = selectedFileState
+
+        preparePlaybackTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.prepareAndStartPlayback(
+                recording: recording,
+                store: activeStore,
+                initialState: initialState,
+                generation: generation,
+                selectionGeneration: targetSelectionGeneration,
+                language: language
             )
-            return
+        }
+    }
+
+    private func resumeExistingPlayerIfReady(language: AppLanguage) -> Bool {
+        guard case .available(let fileURL) = selectedFileState,
+              loadedPlayerURL == fileURL,
+              let existingPlayer = player else {
+            return false
+        }
+        existingPlayer.enableRate = true
+        existingPlayer.rate = Float(playbackRate)
+        if currentTimeSeconds > 0, existingPlayer.duration.isFinite, currentTimeSeconds < existingPlayer.duration {
+            existingPlayer.currentTime = currentTimeSeconds
+        }
+        startPreparedPlayer(existingPlayer, language: language)
+        return true
+    }
+
+    private func handleNonPlayableFileState(_ state: MacAudioTimelineFileState, language: AppLanguage) -> Bool {
+        switch state {
+        case .evictedPlaceholder(let target):
+            requestDownload(for: target, language: language, autoPlayWhenReady: true)
+            return true
+        case .missing:
+            errorMessage = missingAudioMessage(language: language)
+            return true
         case .error(let reason):
             errorMessage = reason
-            return
-        case .unknown:
-            do {
-                switch try store.audioFileAvailability(for: recording) {
-                case .available(let url):
-                    selectedFileState = .available(url)
-                    fileURL = url
-                case .evictedPlaceholder(let target):
-                    selectedFileState = .evictedPlaceholder(downloadTarget: target)
-                    requestDownload(for: target, language: language)
-                    return
-                case .missing:
-                    selectedFileState = .missing
-                    errorMessage = language.localized(
-                        en: "Audio file is missing from the note package.",
-                        zh: "笔记包中缺少对应的音频文件。",
-                        ja: "ノートパッケージ内に対応する音声ファイルが見つかりません。"
-                    )
-                    return
-                }
-            } catch {
-                selectedFileState = .error(error.localizedDescription)
-                errorMessage = error.localizedDescription
-                return
-            }
+            return true
+        case .available, .unknown:
+            return false
+        }
+    }
+
+    private func prepareAndStartPlayback(
+        recording: LeafspanAudioRecordingEntry,
+        store activeStore: LeafspanAudioTimelineStore,
+        initialState: MacAudioTimelineFileState,
+        generation: UInt64,
+        selectionGeneration targetSelectionGeneration: UInt64,
+        language: AppLanguage
+    ) async {
+        let resolvedState: MacAudioTimelineFileState
+        if case .available = initialState {
+            resolvedState = initialState
+        } else {
+            resolvedState = await Self.resolveFileAvailabilityOffMain(store: activeStore, recording: recording)
         }
 
-        do {
-            if loadedPlayerURL != fileURL || player == nil {
-                let nextPlayer = try AVAudioPlayer(contentsOf: fileURL)
-                nextPlayer.delegate = self
-                nextPlayer.enableRate = true
-                nextPlayer.rate = Float(playbackRate)
-                nextPlayer.prepareToPlay()
-                player = nextPlayer
-                loadedPlayerURL = fileURL
-                if nextPlayer.duration.isFinite, nextPlayer.duration > 0 {
-                    durationSeconds = nextPlayer.duration
-                }
-                if currentTimeSeconds > 0, currentTimeSeconds < nextPlayer.duration {
-                    nextPlayer.currentTime = currentTimeSeconds
-                }
-            } else if let player {
-                player.enableRate = true
-                player.rate = Float(playbackRate)
-            }
+        guard isCurrentSelection(generation: generation, selectionGeneration: targetSelectionGeneration, recordingID: recording.id) else {
+            return
+        }
+        selectedFileState = resolvedState
+        if handleNonPlayableFileState(resolvedState, language: language) { return }
+        guard case .available(let fileURL) = resolvedState else { return }
 
-            if player?.play() == true {
-                isPlaying = true
-                startProgressTimer()
-            } else {
-                isPlaying = false
-                errorMessage = language.localized(
-                    en: "Unable to start audio playback.",
-                    zh: "无法开始播放音频。",
-                    ja: "音声の再生を開始できませんでした。"
-                )
-            }
-        } catch {
+        let prepared = await Self.preparePlayerOffMain(fileURL: fileURL)
+        guard isCurrentSelection(generation: generation, selectionGeneration: targetSelectionGeneration, recordingID: recording.id) else {
+            return
+        }
+
+        switch prepared {
+        case .failure(let error):
             isPlaying = false
             errorMessage = error.localizedDescription
+        case .success(let boxedPlayer):
+            activateAndPlay(boxedPlayer.value, fileURL: fileURL, language: language)
         }
+    }
+
+    private func activateAndPlay(_ nextPlayer: AVAudioPlayer, fileURL: URL, language: AppLanguage) {
+        player?.delegate = nil
+        player?.stop()
+        nextPlayer.delegate = self
+        nextPlayer.enableRate = true
+        nextPlayer.rate = Float(playbackRate)
+        player = nextPlayer
+        loadedPlayerURL = fileURL
+        if nextPlayer.duration.isFinite, nextPlayer.duration > 0 {
+            durationSeconds = nextPlayer.duration
+        }
+        if currentTimeSeconds > 0, nextPlayer.duration.isFinite, currentTimeSeconds < nextPlayer.duration {
+            nextPlayer.currentTime = currentTimeSeconds
+        }
+        startPreparedPlayer(nextPlayer, language: language)
+    }
+
+    private func startPreparedPlayer(_ activePlayer: AVAudioPlayer, language: AppLanguage) {
+        if activePlayer.play() {
+            isPlaying = true
+            startProgressTimer()
+        } else {
+            isPlaying = false
+            errorMessage = language.localized(
+                en: "Unable to start audio playback.",
+                zh: "无法开始播放音频。",
+                ja: "音声の再生を開始できませんでした。"
+            )
+        }
+    }
+
+    private func isCurrentSelection(generation: UInt64, selectionGeneration targetSelectionGeneration: UInt64, recordingID: String) -> Bool {
+        !Task.isCancelled
+            && loadGeneration == generation
+            && selectionGeneration == targetSelectionGeneration
+            && selectedRecording?.id == recordingID
+    }
+
+    private func missingAudioMessage(language: AppLanguage) -> String {
+        language.localized(
+            en: "Audio file is missing from the note package.",
+            zh: "笔记包中缺少对应的音频文件。",
+            ja: "ノートパッケージ内に対応する音声ファイルが見つかりません。"
+        )
+    }
+
+    private nonisolated static func resolveFileAvailabilityOffMain(
+        store activeStore: LeafspanAudioTimelineStore,
+        recording: LeafspanAudioRecordingEntry
+    ) async -> MacAudioTimelineFileState {
+        await Task.detached(priority: .userInitiated) {
+            do {
+                switch try activeStore.audioFileAvailability(for: recording) {
+                case .available(let url):
+                    return .available(url)
+                case .evictedPlaceholder(let downloadTarget):
+                    return .evictedPlaceholder(downloadTarget: downloadTarget)
+                case .missing:
+                    return .missing
+                }
+            } catch {
+                return .error(error.localizedDescription)
+            }
+        }.value
+    }
+
+    private nonisolated static func preparePlayerOffMain(
+        fileURL: URL
+    ) async -> Result<UncheckedSendableBox<AVAudioPlayer>, Error> {
+        await Task.detached(priority: .userInitiated) {
+            do {
+                let nextPlayer = try AVAudioPlayer(contentsOf: fileURL)
+                nextPlayer.enableRate = true
+                nextPlayer.prepareToPlay()
+                return .success(UncheckedSendableBox(nextPlayer))
+            } catch {
+                return .failure(error)
+            }
+        }.value
     }
 
     func pause() {
@@ -395,19 +531,21 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
         playbackRate = Self.nextPlaybackRate(after: playbackRate)
     }
 
-    func requestDownload(for targetURL: URL? = nil, language: AppLanguage = .current) {
-        let urlToDownload: URL?
-        if let targetURL {
-            urlToDownload = targetURL
-        } else if case .evictedPlaceholder(let target) = selectedFileState {
-            urlToDownload = target
-        } else if manifestState == .evictedPlaceholder {
-            urlToDownload = store?.manifestURL
-        } else {
-            urlToDownload = nil
+    func requestDownload(
+        for targetURL: URL? = nil,
+        language: AppLanguage = .current,
+        autoPlayWhenReady: Bool = false
+    ) {
+        guard let target = resolveDownloadTarget(explicitURL: targetURL), let activeStore = store else {
+            return
         }
+        let generation = loadGeneration
+        let targetSelectionGeneration = selectionGeneration
+        let pollInterval = downloadPollIntervalNanoseconds
+        let maxAttempts = max(1, downloadMaxPollAttempts)
+        let downloadStarter = startUbiquitousDownloadHandler
 
-        guard let urlToDownload else { return }
+        downloadMonitorTask?.cancel()
         isDownloadingUbiquitousItem = true
         errorMessage = nil
         statusMessage = language.localized(
@@ -415,13 +553,150 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
             zh: "正在从 iCloud 下载…",
             ja: "iCloud からダウンロード中…"
         )
-        do {
-            try FileManager.default.startDownloadingUbiquitousItem(at: urlToDownload)
-        } catch {
+
+        downloadMonitorTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.runDownloadAndMonitor(
+                url: target.url,
+                isManifestDownload: target.isManifest,
+                targetRecording: target.recording,
+                store: activeStore,
+                generation: generation,
+                selectionGeneration: targetSelectionGeneration,
+                pollInterval: pollInterval,
+                maxAttempts: maxAttempts,
+                downloadStarter: downloadStarter,
+                language: language,
+                autoPlayWhenReady: autoPlayWhenReady
+            )
+        }
+    }
+
+    private func resolveDownloadTarget(explicitURL: URL?) -> (url: URL, isManifest: Bool, recording: LeafspanAudioRecordingEntry?)? {
+        if let explicitURL {
+            let isManifest = (manifestState == .evictedPlaceholder && explicitURL == store?.manifestURL)
+            return (explicitURL, isManifest, isManifest ? nil : selectedRecording)
+        }
+        if case .evictedPlaceholder(let target) = selectedFileState {
+            return (target, false, selectedRecording)
+        }
+        if manifestState == .evictedPlaceholder, let manifestURL = store?.manifestURL {
+            return (manifestURL, true, nil)
+        }
+        return nil
+    }
+
+    private func runDownloadAndMonitor(
+        url: URL,
+        isManifestDownload: Bool,
+        targetRecording: LeafspanAudioRecordingEntry?,
+        store activeStore: LeafspanAudioTimelineStore,
+        generation: UInt64,
+        selectionGeneration targetSelectionGeneration: UInt64,
+        pollInterval: UInt64,
+        maxAttempts: Int,
+        downloadStarter: @escaping @Sendable (URL) throws -> Void,
+        language: AppLanguage,
+        autoPlayWhenReady: Bool
+    ) async {
+        let startError: Error? = await Task.detached(priority: .userInitiated) {
+            do {
+                try downloadStarter(url)
+                return nil
+            } catch {
+                return error
+            }
+        }.value
+
+        guard isDownloadStillRelevant(isManifest: isManifestDownload, generation: generation, selectionGeneration: targetSelectionGeneration) else {
+            return
+        }
+        if let startError {
+            finishDownloadWithError(startError.localizedDescription)
+            return
+        }
+
+        for _ in 0..<maxAttempts {
+            if pollInterval > 0 { try? await Task.sleep(nanoseconds: pollInterval) }
+            guard isDownloadStillRelevant(isManifest: isManifestDownload, generation: generation, selectionGeneration: targetSelectionGeneration) else {
+                return
+            }
+            if isManifestDownload {
+                if await pollManifestDownloadOnce(store: activeStore, generation: generation) { return }
+            } else if let targetRecording {
+                if await pollRecordingDownloadOnce(
+                    recording: targetRecording,
+                    store: activeStore,
+                    generation: generation,
+                    selectionGeneration: targetSelectionGeneration,
+                    language: language,
+                    autoPlayWhenReady: autoPlayWhenReady
+                ) { return }
+            } else {
+                break
+            }
+        }
+
+        guard isDownloadStillRelevant(isManifest: isManifestDownload, generation: generation, selectionGeneration: targetSelectionGeneration) else {
+            return
+        }
+        finishDownloadWithError(language.localized(
+            en: "iCloud download timed out. Please try again.",
+            zh: "iCloud 下载超时，请重试。",
+            ja: "iCloud からのダウンロードがタイムアウトしました。再試行してください。"
+        ))
+    }
+
+    private func pollManifestDownloadOnce(store activeStore: LeafspanAudioTimelineStore, generation: UInt64) async -> Bool {
+        let status = await Task.detached(priority: .userInitiated) { activeStore.loadManifestStatus() }.value
+        guard !Task.isCancelled, loadGeneration == generation else { return true }
+        if case .evictedPlaceholder = status { return false }
+        isDownloadingUbiquitousItem = false
+        statusMessage = nil
+        applyManifestStatus(status, using: activeStore, generation: generation)
+        return true
+    }
+
+    private func pollRecordingDownloadOnce(
+        recording: LeafspanAudioRecordingEntry,
+        store activeStore: LeafspanAudioTimelineStore,
+        generation: UInt64,
+        selectionGeneration targetSelectionGeneration: UInt64,
+        language: AppLanguage,
+        autoPlayWhenReady: Bool
+    ) async -> Bool {
+        let fileState = await Self.resolveFileAvailabilityOffMain(store: activeStore, recording: recording)
+        guard isCurrentSelection(generation: generation, selectionGeneration: targetSelectionGeneration, recordingID: recording.id) else {
+            return true
+        }
+        switch fileState {
+        case .evictedPlaceholder, .unknown:
+            return false
+        case .available:
+            selectedFileState = fileState
             isDownloadingUbiquitousItem = false
             statusMessage = nil
-            errorMessage = error.localizedDescription
+            if autoPlayWhenReady { play(language: language) }
+            return true
+        case .missing:
+            selectedFileState = .missing
+            finishDownloadWithError(missingAudioMessage(language: language))
+            return true
+        case .error(let reason):
+            selectedFileState = .error(reason)
+            finishDownloadWithError(reason)
+            return true
         }
+    }
+
+    private func isDownloadStillRelevant(isManifest: Bool, generation: UInt64, selectionGeneration targetSelectionGeneration: UInt64) -> Bool {
+        !Task.isCancelled && loadGeneration == generation && (isManifest || selectionGeneration == targetSelectionGeneration)
+    }
+
+    private func finishDownloadWithError(_ message: String) {
+        isDownloadingUbiquitousItem = false
+        statusMessage = nil
+        errorMessage = message
     }
 
     func revealSelectedAudioInFinder() {
@@ -438,10 +713,18 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
         stopPlaybackOnly()
         loadTask?.cancel()
         loadTask = nil
+        availabilityTask?.cancel()
+        availabilityTask = nil
+        downloadMonitorTask?.cancel()
+        downloadMonitorTask = nil
+        isDownloadingUbiquitousItem = false
     }
 
     private func stopPlaybackOnly() {
+        preparePlaybackTask?.cancel()
+        preparePlaybackTask = nil
         stopProgressTimer()
+        player?.delegate = nil
         player?.stop()
         player = nil
         loadedPlayerURL = nil
@@ -473,8 +756,9 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
 
 extension MacAudioTimelineController: AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let finishedPlayer = UncheckedSendableBox(player)
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.player === finishedPlayer.value else { return }
             self.isPlaying = false
             self.stopProgressTimer()
             if flag {
@@ -484,11 +768,13 @@ extension MacAudioTimelineController: AVAudioPlayerDelegate {
     }
 
     nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        let failedPlayer = UncheckedSendableBox(player)
+        let message = error?.localizedDescription
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.player === failedPlayer.value else { return }
             self.isPlaying = false
             self.stopProgressTimer()
-            self.errorMessage = error?.localizedDescription
+            self.errorMessage = message
         }
     }
 }

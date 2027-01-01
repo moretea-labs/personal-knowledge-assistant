@@ -552,3 +552,110 @@ enum WorkspaceTitlebarHelper {
         return folders
     }
 }
+
+struct ToolbarFolderBreadcrumbMenu: View {
+    let folderName: String
+    let fileURL: URL
+    let ancestors: [URL]
+    let fullPath: String
+    let breadcrumbAccessibilityLabel: String
+    let maxWidth: CGFloat
+    let language: AppLanguage
+    let onRevealInFinder: (URL) -> Void
+    let onCopyAbsolutePath: () -> Void
+
+    var body: some View {
+        Menu {
+            if !ancestors.isEmpty {
+                Section {
+                    ForEach(ancestors, id: \.path) { folder in
+                        Button(folder.lastPathComponent, systemImage: "folder") {
+                            onRevealInFinder(folder)
+                        }
+                    }
+                }
+                Divider()
+            }
+            Button(language.text("Show in Finder"), systemImage: "folder") {
+                onRevealInFinder(fileURL)
+            }
+            Button(language.text("Copy Absolute Path"), systemImage: "doc.on.doc") {
+                onCopyAbsolutePath()
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(folderName)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("/")
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .pointingHandCursor()
+        .frame(minWidth: 0, maxWidth: maxWidth, alignment: .leading)
+        .layoutPriority(-1)
+        .help(fullPath)
+        .accessibilityLabel(breadcrumbAccessibilityLabel)
+        .accessibilityIdentifier("pks-document-path-toolbar")
+    }
+}
+
+struct SidebarCategoryFilterStripView<Category: Hashable & Identifiable & RawRepresentable>: View where Category.RawValue == String {
+    let categories: [Category]
+    let selected: Category
+    let colorScheme: ColorScheme
+    let label: (Category) -> String
+    let onSelect: (Category) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(categories) { category in
+                        let active = selected == category
+                        Button {
+                            onSelect(category)
+                        } label: {
+                            Text(label(category))
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(active ? Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.13) : Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045))
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(
+                                            active ? Color.accentColor.opacity(colorScheme == .dark ? 0.35 : 0.24) : Color.clear,
+                                            lineWidth: 0.5
+                                        )
+                                )
+                        }
+                        .id(category)
+                        .buttonStyle(.plain)
+                        .pointingHandCursor()
+                        .accessibilityIdentifier("pks-sidebar-category-\(category.rawValue)")
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, LeafspanRawTokens.HorizontalRhythm.horizontalInset)
+            }
+            .onChange(of: selected) { _, next in
+                withAnimation(.easeOut(duration: 0.18)) {
+                    proxy.scrollTo(next, anchor: .center)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
