@@ -54,6 +54,11 @@ final class IPadImageAnnotationSessionState: ObservableObject {
     private(set) var generation: Int = 0
     private(set) var saveGeneration: Int = 0
     private(set) var isMounted: Bool = true
+    weak var activeCoordinator: IPadImageInkCanvas.Coordinator?
+
+    func flushPendingDrawing() {
+        activeCoordinator?.flushPendingWriteback()
+    }
 
     @discardableResult
     func beginLoadGeneration() -> Int {
@@ -93,12 +98,16 @@ final class IPadImageAnnotationSessionState: ObservableObject {
 
 struct IPadImageInkCanvas: UIViewRepresentable {
     @Binding var drawing: PKDrawing
+    var externalSyncRevision: Int = 0
     let tool: PKTool
     var drawingPolicy: PKCanvasViewDrawingPolicy = .anyInput
+    weak var session: IPadImageAnnotationSessionState? = nil
     let onStrokeCommitted: (PKDrawing, PKDrawing) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(drawing: $drawing, onStrokeCommitted: onStrokeCommitted)
+        let coordinator = Coordinator(drawing: $drawing, onStrokeCommitted: onStrokeCommitted)
+        session?.activeCoordinator = coordinator
+        return coordinator
     }
 
     func makeUIView(context: Context) -> PKCanvasView {
@@ -108,7 +117,13 @@ struct IPadImageInkCanvas: UIViewRepresentable {
         canvas.isScrollEnabled = false
         canvas.drawingPolicy = drawingPolicy
         canvas.tool = tool
-        Self.syncCanvas(canvas, drawing: drawing, coordinator: context.coordinator)
+        session?.activeCoordinator = context.coordinator
+        Self.syncCanvas(
+            canvas,
+            drawing: drawing,
+            externalRevision: externalSyncRevision,
+            coordinator: context.coordinator
+        )
         canvas.delegate = context.coordinator
         return canvas
     }
@@ -116,47 +131,117 @@ struct IPadImageInkCanvas: UIViewRepresentable {
     func updateUIView(_ canvas: PKCanvasView, context: Context) {
         context.coordinator.drawing = $drawing
         context.coordinator.onStrokeCommitted = onStrokeCommitted
+        session?.activeCoordinator = context.coordinator
         if canvas.drawingPolicy != drawingPolicy {
             canvas.drawingPolicy = drawingPolicy
         }
         canvas.tool = tool
-        Self.syncCanvas(canvas, drawing: drawing, coordinator: context.coordinator)
+        Self.syncCanvas(
+            canvas,
+            drawing: drawing,
+            externalRevision: externalSyncRevision,
+            coordinator: context.coordinator
+        )
+    }
+
+    static func syncCanvas(
+        _ canvas: PKCanvasView,
+        drawing: PKDrawing,
+        externalRevision: Int,
+        coordinator: Coordinator
+    ) {
+        guard coordinator.appliedExternalRevision != externalRevision else { return }
+        coordinator.cancelPendingWriteback()
+        coordinator.isSyncing = true
+        canvas.drawing = drawing
+        canvas.undoManager?.removeAllActions()
+        coordinator.lastKnownDrawing = drawing
+        coordinator.appliedExternalRevision = externalRevision
+        coordinator.isSyncing = false
     }
 
     static func syncCanvas(_ canvas: PKCanvasView, drawing: PKDrawing, coordinator: Coordinator) {
-        if canvas.drawing != drawing {
-            coordinator.isSyncing = true
-            canvas.drawing = drawing
-            canvas.undoManager?.removeAllActions()
-            coordinator.lastKnownDrawing = drawing
-            coordinator.isSyncing = false
-        } else if coordinator.lastKnownDrawing != drawing {
-            coordinator.lastKnownDrawing = drawing
-        }
+        syncCanvas(
+            canvas,
+            drawing: drawing,
+            externalRevision: coordinator.appliedExternalRevision &+ 1,
+            coordinator: coordinator
+        )
     }
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
+        static let defaultWritebackDebounceInterval: TimeInterval = 0.08
+
         var drawing: Binding<PKDrawing>
         var onStrokeCommitted: (PKDrawing, PKDrawing) -> Void
+        var writebackDebounceInterval: TimeInterval
         var isSyncing = false
         var lastKnownDrawing: PKDrawing
+        var appliedExternalRevision: Int = -1
+        private(set) var drawingRevision: Int = 0
+        private var pendingWritebackWorkItem: DispatchWorkItem?
+        private var pendingPreviousDrawing: PKDrawing?
+        private var pendingUpdatedDrawing: PKDrawing?
 
-        init(drawing: Binding<PKDrawing>, onStrokeCommitted: @escaping (PKDrawing, PKDrawing) -> Void) {
+        var hasPendingWriteback: Bool {
+            pendingUpdatedDrawing != nil
+        }
+
+        init(
+            drawing: Binding<PKDrawing>,
+            writebackDebounceInterval: TimeInterval = Coordinator.defaultWritebackDebounceInterval,
+            onStrokeCommitted: @escaping (PKDrawing, PKDrawing) -> Void
+        ) {
             self.drawing = drawing
+            self.writebackDebounceInterval = max(0, writebackDebounceInterval)
             self.onStrokeCommitted = onStrokeCommitted
             self.lastKnownDrawing = drawing.wrappedValue
         }
 
+        deinit {
+            pendingWritebackWorkItem?.cancel()
+        }
+
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             guard !isSyncing else { return }
-            let previous = lastKnownDrawing
+            let previous = pendingPreviousDrawing ?? lastKnownDrawing
             let updated = canvasView.drawing
-            guard updated != previous else { return }
             lastKnownDrawing = updated
-            DispatchQueue.main.async {
-                self.onStrokeCommitted(previous, updated)
-                self.drawing.wrappedValue = updated
+            drawingRevision &+= 1
+            pendingPreviousDrawing = previous
+            pendingUpdatedDrawing = updated
+            scheduleDebouncedWriteback()
+        }
+
+        private func scheduleDebouncedWriteback() {
+            pendingWritebackWorkItem?.cancel()
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.flushPendingWriteback()
             }
+            pendingWritebackWorkItem = workItem
+            if writebackDebounceInterval <= 0 {
+                DispatchQueue.main.async(execute: workItem)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + writebackDebounceInterval, execute: workItem)
+            }
+        }
+
+        func flushPendingWriteback() {
+            pendingWritebackWorkItem?.cancel()
+            pendingWritebackWorkItem = nil
+            guard let previous = pendingPreviousDrawing,
+                  let updated = pendingUpdatedDrawing else { return }
+            pendingPreviousDrawing = nil
+            pendingUpdatedDrawing = nil
+            onStrokeCommitted(previous, updated)
+            drawing.wrappedValue = updated
+        }
+
+        func cancelPendingWriteback() {
+            pendingWritebackWorkItem?.cancel()
+            pendingWritebackWorkItem = nil
+            pendingPreviousDrawing = nil
+            pendingUpdatedDrawing = nil
         }
     }
 }

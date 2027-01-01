@@ -39,6 +39,7 @@ final class LeafspanIPadImagePreviewTests: XCTestCase {
         let binding = Binding(get: { drawing }, set: { drawing = $0 })
         let coordinator = IPadImageInkCanvas.Coordinator(
             drawing: binding,
+            writebackDebounceInterval: 0,
             onStrokeCommitted: { previous, updated in
                 history.recordPrevious(previous, current: updated)
             }
@@ -227,5 +228,62 @@ final class LeafspanIPadImagePreviewTests: XCTestCase {
             IPadPencilKitInkCanvas.effectiveImageAnnotationDrawingPolicy(isPhone: false, fingerDraws: true),
             .anyInput
         )
+    }
+
+    func testImageInkCanvasRevisionGateSkipsNoOpSyncAndDebouncesRapidStrokes() async throws {
+        var drawing = PKDrawing()
+        var commitCount = 0
+        var lastPreviousCount = -1
+        var lastUpdatedCount = -1
+        let binding = Binding(get: { drawing }, set: { drawing = $0 })
+        let coordinator = IPadImageInkCanvas.Coordinator(
+            drawing: binding,
+            writebackDebounceInterval: 0.25,
+            onStrokeCommitted: { previous, updated in
+                commitCount += 1
+                lastPreviousCount = previous.strokes.count
+                lastUpdatedCount = updated.strokes.count
+            }
+        )
+        let canvas = LeafspanPKCanvasView()
+        canvas.delegate = coordinator
+        let stroke1 = makeStroke(yOffset: 0)
+        let stroke2 = makeStroke(yOffset: 24)
+
+        // Initial external sync runs once for revision 0.
+        IPadImageInkCanvas.syncCanvas(canvas, drawing: drawing, externalRevision: 0, coordinator: coordinator)
+        XCTAssertEqual(coordinator.appliedExternalRevision, 0)
+
+        // User draws two rapid strokes; binding writeback is debounced instead of firing per stroke.
+        canvas.drawing = PKDrawing(strokes: [stroke1])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        let revAfterFirst = coordinator.drawingRevision
+        canvas.drawing = PKDrawing(strokes: [stroke1, stroke2])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        XCTAssertGreaterThan(coordinator.drawingRevision, revAfterFirst)
+        XCTAssertTrue(coordinator.hasPendingWriteback)
+        XCTAssertEqual(commitCount, 0)
+
+        // Re-running syncCanvas with unchanged externalRevision MUST be a no-op and preserve user ink.
+        IPadImageInkCanvas.syncCanvas(canvas, drawing: drawing, externalRevision: 0, coordinator: coordinator)
+        XCTAssertEqual(canvas.drawing.strokes.count, 2)
+
+        // Explicit flush (used by Save / Undo / Cancel) coalesces both strokes into one commit.
+        coordinator.flushPendingWriteback()
+        XCTAssertFalse(coordinator.hasPendingWriteback)
+        XCTAssertEqual(commitCount, 1)
+        XCTAssertEqual(lastPreviousCount, 0)
+        XCTAssertEqual(lastUpdatedCount, 2)
+        XCTAssertEqual(drawing.strokes.count, 2)
+
+        // Advancing externalRevision forces sync and cancels any pending writeback.
+        canvas.drawing = PKDrawing(strokes: [stroke1])
+        coordinator.canvasViewDrawingDidChange(canvas)
+        XCTAssertTrue(coordinator.hasPendingWriteback)
+        let cleared = PKDrawing()
+        IPadImageInkCanvas.syncCanvas(canvas, drawing: cleared, externalRevision: 1, coordinator: coordinator)
+        XCTAssertFalse(coordinator.hasPendingWriteback)
+        XCTAssertEqual(coordinator.appliedExternalRevision, 1)
+        XCTAssertTrue(canvas.drawing.strokes.isEmpty)
     }
 }

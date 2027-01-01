@@ -26,6 +26,7 @@ struct LocalImagePreview: View {
 
     @State private var isAnnotating = false
     @State private var drawing = PKDrawing()
+    @State private var drawingSyncRevision = 0
     @State private var drawingHistory = LeafspanSnapshotUndoHistory<PKDrawing>(maxEntries: 25)
     @State private var inkToolKind = 0 // 0: pen, 1: marker, 2: eraser
     @State private var inkColorIndex = 0
@@ -76,11 +77,13 @@ struct LocalImagePreview: View {
                             GeometryReader { geo in
                                 IPadImageInkCanvas(
                                     drawing: $drawing,
+                                    externalSyncRevision: drawingSyncRevision,
                                     tool: activeTool,
                                     drawingPolicy: IPadPencilKitInkCanvas.effectiveImageAnnotationDrawingPolicy(
                                         isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                                         fingerDraws: fingerDrawsPreference
                                     ),
+                                    session: annotationSession,
                                     onStrokeCommitted: { previous, updated in
                                         drawingHistory.recordPrevious(previous, current: updated)
                                     }
@@ -203,7 +206,7 @@ struct LocalImagePreview: View {
                                     withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                                         scale = 1
                                         offset = .zero
-                                        drawing = PKDrawing()
+                                        setExternalDrawing(PKDrawing())
                                         drawingHistory.reset()
                                         isAnnotating = true
                                     }
@@ -296,7 +299,7 @@ struct LocalImagePreview: View {
         ) {
             Button(String(localized: "Discard"), role: .destructive) {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                    drawing = PKDrawing()
+                    setExternalDrawing(PKDrawing())
                     drawingHistory.reset()
                     isAnnotating = false
                 }
@@ -441,8 +444,9 @@ struct LocalImagePreview: View {
                     }
 
                     Button {
+                        annotationSession.flushPendingDrawing()
                         if let prev = drawingHistory.popUndo(from: drawing, emptyFallback: PKDrawing()) {
-                            drawing = prev
+                            setExternalDrawing(prev)
                         }
                     } label: {
                         Image(systemName: "arrow.uturn.backward")
@@ -462,6 +466,7 @@ struct LocalImagePreview: View {
                     .accessibilityIdentifier("leafspan.imagePreview.ink.undo")
 
                     Button {
+                        annotationSession.flushPendingDrawing()
                         if drawing.strokes.isEmpty {
                             withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
                                 drawingHistory.reset()
@@ -575,7 +580,8 @@ struct LocalImagePreview: View {
         annotationSession.cancelActiveSave()
         isSavingAnnotation = false
         confirmsDiscardAnnotation = false
-        drawing = PKDrawing()
+        annotationSession.activeCoordinator?.cancelPendingWriteback()
+        setExternalDrawing(PKDrawing())
         drawingHistory.reset()
         isAnnotating = false
         if clearLoadedImage {
@@ -583,7 +589,13 @@ struct LocalImagePreview: View {
         }
     }
 
+    private func setExternalDrawing(_ next: PKDrawing) {
+        drawing = next
+        drawingSyncRevision &+= 1
+    }
+
     private func saveAnnotatedImage() {
+        annotationSession.flushPendingDrawing()
         let overlaySize = canvasSize
         let currentDrawing = drawing
         guard LeafspanImageAnnotationSavePolicy.canStartSave(
@@ -663,7 +675,7 @@ struct LocalImagePreview: View {
                 } else {
                     workspace.registerCreatedDocument(at: destinationURL, kind: .image, selectImmediately: false)
                 }
-                drawing = PKDrawing()
+                setExternalDrawing(PKDrawing())
                 drawingHistory.reset()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                     isAnnotating = false
