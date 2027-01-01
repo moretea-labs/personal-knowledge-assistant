@@ -3387,6 +3387,17 @@ final class NotesModel: ObservableObject {
         )
     }
 
+    func knowledgeLinkHealth(
+        _ target: String,
+        relativeTo linkSource: URL? = nil
+    ) -> MindMapLinkHealth {
+        relationshipCoordinator.knowledgeLinkHealth(
+            target,
+            relativeTo: linkSource,
+            host: makeRelationshipHost()
+        )
+    }
+
     func openKnowledgeLink(
         _ target: String,
         relativeTo linkSource: URL? = nil,

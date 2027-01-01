@@ -10,6 +10,8 @@ struct MacMindMapInspectorDetailsView: View {
     let isAnonymousDraft: Bool
     let theme: NotesTheme
     let onOpenKnowledgeLink: (String) -> Void
+    var linkHealth: (String) -> MindMapLinkHealth = { _ in .valid }
+    var onRepairKnowledgeLink: ((String) -> Void)? = nil
     let onBeginMindMapLink: (Int, Bool) -> Void
     let onRevealMarkdownLine: (Int) -> Void
     let onShowAnonymousDraftMessage: () -> Void
@@ -81,32 +83,59 @@ struct MacMindMapInspectorDetailsView: View {
                 .padding(.horizontal, 4)
                 .padding(.bottom, 2)
             ForEach(Array(links.enumerated()), id: \.offset) { _, link in
+                let isBroken = linkHealth(link.target) == .broken
                 LeafspanHoverContainer { isHovered in
-                    Button {
-                        onOpenKnowledgeLink(link.target)
-                    } label: {
-                        HStack(spacing: 7) {
-                            LeafspanIcon(systemName: "link", size: 14)
-                                .foregroundStyle(isHovered ? theme.brandAccent : .secondary)
+                    HStack(spacing: 6) {
+                        Button {
+                            if isBroken {
+                                (onRepairKnowledgeLink ?? onOpenKnowledgeLink)(link.target)
+                            } else {
+                                onOpenKnowledgeLink(link.target)
+                            }
+                        } label: {
+                            HStack(spacing: 7) {
+                                LeafspanIcon(
+                                    systemName: isBroken ? "exclamationmark.triangle.fill" : link.symbolName,
+                                    size: 14
+                                )
+                                .foregroundStyle(
+                                    isBroken ? Color.orange : (isHovered ? theme.brandAccent : .secondary)
+                                )
                                 .frame(width: 16, height: 16)
-                            Text(link.label)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(isHovered ? theme.brandAccent : .primary)
-                                .lineLimit(2)
-                            Spacer(minLength: 0)
+                                Text(link.label)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(
+                                        isBroken ? Color.orange : (isHovered ? theme.brandAccent : .primary)
+                                    )
+                                    .lineLimit(2)
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(
-                            isHovered
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
-                                : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .buttonStyle(.plain)
+                        .help(link.target)
+
+                        if isBroken {
+                            Button(language.localized(en: "Repair", zh: "修复", ja: "修復")) {
+                                (onRepairKnowledgeLink ?? onOpenKnowledgeLink)(link.target)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .tint(.orange)
+                            .accessibilityIdentifier("pks-mind-map-inspector-repair-link")
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .help(link.target)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        isBroken
+                            ? Color.orange.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                            : (isHovered
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
+                                : Color.clear),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
             }
         }

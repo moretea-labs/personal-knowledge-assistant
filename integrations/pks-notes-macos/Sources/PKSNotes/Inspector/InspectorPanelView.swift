@@ -868,6 +868,12 @@ struct InspectorPanelView: View {
             onOpenKnowledgeLink: { target in
                 _ = model.openKnowledgeLink(target, onUnresolved: { onBeginLinkRepair(target) })
             },
+            linkHealth: { target in
+                model.knowledgeLinkHealth(target)
+            },
+            onRepairKnowledgeLink: { target in
+                onBeginLinkRepair(target)
+            },
             onBeginMindMapLink: onBeginMindMapLink,
             onRevealMarkdownLine: onRevealMarkdownLine,
             onShowAnonymousDraftMessage: {

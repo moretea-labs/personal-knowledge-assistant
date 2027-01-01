@@ -32,6 +32,8 @@ struct MindMapCanvas: View {
     let pathFullPath: String?
     let activeMarkdownTextView: () -> NSTextView?
     let openLink: (String) -> Void
+    var linkHealth: (String) -> MindMapLinkHealth = { _ in .valid }
+    var repairLink: ((String) -> Void)? = nil
     let linkForDroppedFile: (URL) -> String?
     let connectNote: (Int) -> Void
     let connectSection: (Int) -> Void
@@ -1805,15 +1807,35 @@ struct MindMapCanvas: View {
                         Text(language.text("Linked Sources"))
                             .font(.subheadline.weight(.semibold))
                         ForEach(Array(presentation.links.enumerated()), id: \.offset) { _, link in
-                            Button {
-                                openLink(link.target)
-                            } label: {
-                                Label(link.label, systemImage: "link")
+                            let isBroken = linkHealth(link.target) == .broken
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Button {
+                                    if isBroken {
+                                        (repairLink ?? openLink)(link.target)
+                                    } else {
+                                        openLink(link.target)
+                                    }
+                                } label: {
+                                    Label(
+                                        link.label,
+                                        systemImage: isBroken ? "exclamationmark.triangle.fill" : link.symbolName
+                                    )
+                                    .foregroundStyle(isBroken ? Color.orange : Color.accentColor)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .lineLimit(2)
+                                }
+                                .buttonStyle(.link)
+                                .help(link.target)
+
+                                if isBroken {
+                                    Button(language.localized(en: "Repair", zh: "修复", ja: "修復")) {
+                                        (repairLink ?? openLink)(link.target)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                    .tint(.orange)
+                                }
                             }
-                            .buttonStyle(.link)
-                            .help(link.target)
                         }
                     }
                     if notes.isEmpty && presentation.links.isEmpty {
@@ -2463,6 +2485,8 @@ struct MindMapCanvas: View {
             onSelectNode: { selectNode(node.id) },
             onDoubleTapRename: { handleNodeDoubleTap(nodeID: node.id) },
             onOpenLink: openLink,
+            linkHealth: linkHealth,
+            onRepairLink: repairLink,
             onNodeDrop: { items, location in
                 handleNodeCardDrop(items, location: location, targetNodeID: node.id, dropHeight: dropHeight)
             },

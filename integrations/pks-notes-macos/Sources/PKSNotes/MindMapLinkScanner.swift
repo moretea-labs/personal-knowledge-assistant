@@ -1,10 +1,59 @@
 import Foundation
 import LeafspanShared
 
+/// Semantic target kind for a mind map link, derived directly from existing Markdown syntax.
+enum MindMapLinkKind: Equatable, Sendable {
+    case note
+    case handwritten
+    case pdf
+    case web
+
+    var symbolName: String {
+        switch self {
+        case .note: return "link"
+        case .handwritten: return "pencil.and.outline"
+        case .pdf: return "doc.richtext"
+        case .web: return "globe"
+        }
+    }
+}
+
+/// Resolution status of a mind map link against the active workspace.
+enum MindMapLinkHealth: Equatable, Sendable {
+    case valid
+    case broken
+    case external
+    case pending
+}
+
 /// A note relationship extracted from existing Markdown syntax; no second graph database.
 struct MindMapLink: Equatable, Sendable {
     let label: String
     let target: String
+
+    var kind: MindMapLinkKind {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            return .web
+        }
+        let pathOnly = String(trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+            .split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first
+            .map(String.init) ?? ""
+        let decoded = pathOnly.removingPercentEncoding ?? pathOnly
+        switch URL(fileURLWithPath: decoded).pathExtension.lowercased() {
+        case "leafnote":
+            return .handwritten
+        case "pdf":
+            return .pdf
+        default:
+            return .note
+        }
+    }
+
+    var symbolName: String { kind.symbolName }
+    var isHandwrittenNotebook: Bool { kind == .handwritten }
 }
 
 struct MarkdownLinkOccurrence: Equatable {
@@ -347,18 +396,25 @@ enum MindMapLinkScanner {
         for match in markdownLinkRegex.matches(in: title, range: fullRange) {
             let start = match.range.location
             guard !isEscaped(at: start, in: units),
-                  (start == 0 || includeImages || nsTitle.character(at: start - 1) != 33),
-                  !codeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 })
+                  !codeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
+                  let labelRange = Range(match.range(at: 1), in: title),
+                  let targetRange = Range(match.range(at: 2), in: title)
             else { continue }
-            guard let labelRange = Range(match.range(at: 1), in: title),
-                  let targetRange = Range(match.range(at: 2), in: title) else { continue }
+            let target = String(title[targetRange])
+            let isHandwrittenEmbed = target
+                .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+                .first
+                .map { String($0).trimmingCharacters(in: .whitespaces).lowercased().hasSuffix(".leafnote") } ?? false
+            guard start == 0 || includeImages || nsTitle.character(at: start - 1) != 33 || isHandwrittenEmbed else {
+                continue
+            }
             parsed.append(.init(
                 range: match.range(at: 0),
                 targetRange: match.range(at: 2),
                 isWikiLink: false,
                 link: .init(
                     label: String(title[labelRange]),
-                    target: String(title[targetRange])
+                    target: target
                 )
             ))
         }

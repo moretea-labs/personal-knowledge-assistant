@@ -7718,6 +7718,12 @@ struct NotesWindow: View {
                     onUnresolved: { beginLinkRepair(target) }
                 )
             },
+            linkHealth: { target in
+                model.knowledgeLinkHealth(target)
+            },
+            repairLink: { target in
+                beginLinkRepair(target)
+            },
             linkForDroppedFile: { file in
                 guard let root = model.root else { return nil }
                 return WorkspaceFiles.markdownLinkForDrop(for: file, in: root)

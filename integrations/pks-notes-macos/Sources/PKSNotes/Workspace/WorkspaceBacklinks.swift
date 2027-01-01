@@ -72,6 +72,7 @@ struct WorkspaceFileIndexSnapshot: Sendable {
     let root: URL
     let quickOpenEntries: [NoteTreePresentation.QuickOpenEntry]
     let linkCandidates: WorkspaceLinkCandidateIndex
+    let attachmentFilesByLowercaseFilename: [String: [URL]]
 
     init(
         root: URL,
@@ -81,6 +82,14 @@ struct WorkspaceFileIndexSnapshot: Sendable {
         self.root = root.standardizedFileURL
         self.quickOpenEntries = quickOpenEntries
         self.linkCandidates = linkCandidates
+        var attachments: [String: [URL]] = [:]
+        for entry in quickOpenEntries {
+            let url = entry.item.url.standardizedFileURL
+            let ext = url.pathExtension.lowercased()
+            guard ext == "leafnote" || ext == "pdf" else { continue }
+            attachments[url.lastPathComponent.lowercased(), default: []].append(url)
+        }
+        self.attachmentFilesByLowercaseFilename = attachments
     }
 
     init(
@@ -168,13 +177,32 @@ struct WorkspaceFileIndexSnapshot: Sendable {
     }
 
     func resolve(_ rawTarget: String, from note: URL) -> URL? {
-        WorkspaceFiles.resolveLinkedTarget(
+        if let direct = WorkspaceFiles.resolveLinkedTarget(
             rawTarget,
             from: note,
             in: root,
             candidates: linkCandidates.markdownFiles,
             candidateBasenames: linkCandidates.byBasename
-        )
+        ) {
+            return direct
+        }
+        guard let localPath = WorkspaceFiles.localLinkPath(rawTarget), !localPath.contains("/") else {
+            return nil
+        }
+        let lowered = localPath.lowercased()
+        let ext = URL(fileURLWithPath: localPath).pathExtension.lowercased()
+        if ext == "leafnote" || ext == "pdf" {
+            if let matches = attachmentFilesByLowercaseFilename[lowered], matches.count == 1 {
+                return matches[0]
+            }
+            return nil
+        }
+        if ext.isEmpty,
+           let matches = attachmentFilesByLowercaseFilename[lowered + ".leafnote"],
+           matches.count == 1 {
+            return matches[0]
+        }
+        return nil
     }
 
     func matches(_ rawTarget: String, from note: URL, target: URL) -> Bool {

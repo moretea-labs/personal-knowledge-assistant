@@ -338,6 +338,45 @@ final class WorkspaceRelationshipCoordinator {
         return nil
     }
 
+    func knowledgeLinkHealth(
+        _ target: String,
+        relativeTo linkSource: URL? = nil,
+        host: Host
+    ) -> MindMapLinkHealth {
+        let value = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return .broken }
+
+        if let external = URL(string: value),
+           ["http", "https"].contains(external.scheme?.lowercased() ?? "") {
+            return .external
+        }
+        guard let root = host.root() else { return .pending }
+
+        let primaryContext = host.selected() ?? host.previewLeafnote() ?? host.previewPDF() ?? root
+        let anchorSource = linkSource.map { $0.standardizedFileURL } ?? primaryContext
+
+        if value.hasPrefix("#") {
+            return .valid
+        }
+
+        if let linkURL = Self.encodedLinkURL(from: value),
+           let direct = WorkspaceFiles.resolve(linkURL, from: anchorSource, in: root),
+           FileManager.default.fileExists(atPath: direct.path)
+            || LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: direct) {
+            return .valid
+        }
+
+        if host.globalFileIndexReady() {
+            if let fileIndex = host.globalFileIndexSnapshot(),
+               fileIndex.resolve(value, from: anchorSource) != nil {
+                return .valid
+            }
+            return .broken
+        }
+
+        return .pending
+    }
+
     func openKnowledgeLink(
         _ target: String,
         relativeTo linkSource: URL? = nil,

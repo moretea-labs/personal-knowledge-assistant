@@ -721,7 +721,7 @@ enum WorkspaceFiles {
     }
 
     /// Extracts a local path while preserving encoded path separators and removing navigation hints.
-    private static func localLinkPath(_ rawTarget: String) -> String? {
+    static func localLinkPath(_ rawTarget: String) -> String? {
         var trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
             trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)

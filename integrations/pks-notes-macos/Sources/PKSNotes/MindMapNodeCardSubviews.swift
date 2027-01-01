@@ -137,6 +137,8 @@ struct MindMapNodeCardView: View {
     let onSelectNode: () -> Void
     let onDoubleTapRename: () -> Void
     let onOpenLink: (String) -> Void
+    var linkHealth: (String) -> MindMapLinkHealth = { _ in .valid }
+    var onRepairLink: ((String) -> Void)? = nil
     let onNodeDrop: ([MindMapNodeDragPayload], CGPoint) -> Bool
     let onExternalDrop: ([NSItemProvider]) -> Bool
     let makeContextMenuState: () -> MindMapNodeContextMenuState
@@ -309,14 +311,47 @@ struct MindMapNodeCardView: View {
     @ViewBuilder
     private var linkAccessory: some View {
         if presentation.links.count == 1, let link = presentation.links.first {
+            let health = exporting ? .valid : linkHealth(link.target)
+            let isBroken = health == .broken
             if exporting {
-                Image(systemName: "link")
+                Image(systemName: link.symbolName)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
+            } else if isBroken {
+                Button {
+                    (onRepairLink ?? onOpenLink)(link.target)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(language.localized(en: "Repair", zh: "修复", ja: "修復"))
+                            .font(.caption2.weight(.medium))
+                    }
+                    .foregroundStyle(Color.orange)
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+                    .background(Color.orange.opacity(colorScheme == .dark ? 0.20 : 0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(
+                    language.localized(
+                        en: "Broken link — click to repair · \(link.label)",
+                        zh: "断链 — 点击修复 · \(link.label)",
+                        ja: "リンク切れ — クリックして修復 · \(link.label)"
+                    )
+                )
+                .accessibilityLabel(
+                    language.localized(
+                        en: "Repair broken link \(link.label)",
+                        zh: "修复断链 \(link.label)",
+                        ja: "リンク切れを修復 \(link.label)"
+                    )
+                )
+                .accessibilityIdentifier("pks-mind-map-node-broken-link-\(node.id)")
             } else {
                 Button { onOpenLink(link.target) } label: {
-                    Image(systemName: "link")
+                    Image(systemName: link.symbolName)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -326,35 +361,71 @@ struct MindMapNodeCardView: View {
                 .accessibilityIdentifier("pks-mind-map-node-link-\(node.id)")
             }
         } else if presentation.links.count > 1 {
+            let brokenCount = exporting ? 0 : presentation.links.filter { linkHealth($0.target) == .broken }.count
+            let hasBroken = brokenCount > 0
+            let badgeSymbol = hasBroken
+                ? "exclamationmark.triangle.fill"
+                : (presentation.links.allSatisfy(\.isHandwrittenNotebook) ? "pencil.and.outline" : "link")
             let badge = HStack(spacing: 3) {
-                Image(systemName: "link")
+                Image(systemName: badgeSymbol)
                 Text("\(presentation.links.count)")
                     .font(.caption2.monospacedDigit())
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(hasBroken ? Color.orange : .secondary)
             .padding(.horizontal, 6)
             .frame(height: 22)
-            .background(Color.primary.opacity(0.055), in: Capsule())
+            .background(
+                hasBroken
+                    ? Color.orange.opacity(colorScheme == .dark ? 0.20 : 0.12)
+                    : Color.primary.opacity(0.055),
+                in: Capsule()
+            )
 
             if exporting {
                 badge.accessibilityHidden(true)
             } else {
                 Menu {
                     ForEach(Array(presentation.links.enumerated()), id: \.offset) { _, link in
-                        Button { onOpenLink(link.target) } label: {
-                            Label(link.label, systemImage: "link")
+                        if linkHealth(link.target) == .broken {
+                            Button { (onRepairLink ?? onOpenLink)(link.target) } label: {
+                                Label(
+                                    language.localized(
+                                        en: "Repair: \(link.label)",
+                                        zh: "修复：\(link.label)",
+                                        ja: "修復: \(link.label)"
+                                    ),
+                                    systemImage: "exclamationmark.triangle.fill"
+                                )
+                            }
+                            .help(link.target)
+                        } else {
+                            Button { onOpenLink(link.target) } label: {
+                                Label(link.label, systemImage: link.symbolName)
+                            }
+                            .help(link.target)
                         }
-                        .help(link.target)
                     }
                 } label: {
                     badge
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .help(language.text("Open linked source"))
+                .help(
+                    hasBroken
+                        ? language.localized(
+                            en: "\(brokenCount) broken link(s) — click to inspect or repair",
+                            zh: "\(brokenCount) 条断链 — 点击查看或修复",
+                            ja: "\(brokenCount) 件のリンク切れ — クリックして確認または修復"
+                        )
+                        : language.text("Open linked source")
+                )
                 .accessibilityLabel("\(language.text("Open linked source")) \(presentation.links.count)")
-                .accessibilityIdentifier("pks-mind-map-node-link-\(node.id)")
+                .accessibilityIdentifier(
+                    hasBroken
+                        ? "pks-mind-map-node-broken-link-\(node.id)"
+                        : "pks-mind-map-node-link-\(node.id)"
+                )
             }
         }
     }
