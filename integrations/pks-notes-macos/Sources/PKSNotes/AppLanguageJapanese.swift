@@ -276,7 +276,7 @@ enum AppLanguageJapaneseCore {
         "Change the name without moving the item. File extensions are preserved.": "項目を移動せずに名前を変更します。拡張子は保持されます。",
         "Move Folder to Trash?": "フォルダをゴミ箱に入れますか？",
         "Move to Trash": "ゴミ箱へ移動",
-        "The folder and all of its contents will move to the macOS Trash, where they can be restored.": "フォルダと中身はすべて macOS のゴミ箱に移動し、あとから復元できます。",
+        "The folder and all of its contents will move to Recently Deleted, where they stay for 30 days before permanent removal.": "フォルダと中身はすべて「最近削除した項目」に移動し、30 日間保管されたあと完全に削除されます。",
         "Search files…": "ファイルを検索…",
         "Cancel (Esc)": "キャンセル (Esc)",
         "Type a name to find a note in the current workspace.": "現在のワークスペース内のノートを検索する名前を入力してください。",

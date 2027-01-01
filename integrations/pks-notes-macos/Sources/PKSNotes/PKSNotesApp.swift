@@ -167,6 +167,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.openWorkspace, object: nil)
                 }
                 .keyboardShortcut("o", modifiers: .command)
+                Button(language.localized(en: "Recently Deleted…", zh: "最近删除…", ja: "最近削除した項目…")) { NotificationCenter.default.post(name: NotesMenuEvent.showRecentlyDeleted, object: nil) }.disabled(model.root == nil)
             }
             CommandGroup(replacing: .help) {
                 Button(language.text("Help & Shortcuts")) {
@@ -522,6 +523,7 @@ struct NotesWindow: View {
     @State private var showingCommandPalette = false
     @State private var showingHelpCenter = false
     @State private var showingVersionHistory = false
+    @State private var showingRecentlyDeleted = false
     @State private var showingMarkdownExportCenter = false
     @State private var showingPDFMindMapProjection = false
     @State private var pendingPDFMindMapTarget: URL? = nil
@@ -1100,6 +1102,7 @@ struct NotesWindow: View {
         }
         .onChange(of: model.root) { _, newRoot in
             if showingVersionHistory { showingVersionHistory = false }
+            if showingRecentlyDeleted { showingRecentlyDeleted = false }
             pdfAnnotationStore.load(for: newRoot)
             syncPDFOverlays()
             syncSecondaryPDFOverlays()
@@ -1224,6 +1227,7 @@ struct NotesWindow: View {
                 )
             }
         }
+        .modifier(MacRecentlyDeletedPresenter(isPresented: $showingRecentlyDeleted, controlActiveState: controlActiveState, model: model, language: language))
         .onChange(of: model.selected) { _, _ in
             if showingVersionHistory { showingVersionHistory = false }
             if showingMarkdownExportCenter { showingMarkdownExportCenter = false }
@@ -1319,10 +1323,10 @@ struct NotesWindow: View {
             .disabled(model.fileOperationInProgress != nil)
             Button(language.text("Cancel"), role: .cancel) { folderTrashCandidate = nil }
         } message: {
-            Text(language.text("The folder and all of its contents will move to the macOS Trash, where they can be restored."))
+            Text(language.text("The folder and all of its contents will move to Recently Deleted, where they stay for 30 days before permanent removal."))
         }
         .modifier(NotesReviewPromptModifier(editorFocused: editorFocused) { launched, active, typing in
-            let busy = showingCommandPalette || showingQuickOpen || showingHelpCenter || showingVersionHistory || showingMarkdownExportCenter || showingProUpsell || showingNewFolder || showingRename || showingVaultManager || confirmingFolderTrash || draftToDiscard != nil || pdfCaptureRequest != nil || linkRepairRequest != nil || NSApp.keyWindow?.attachedSheet != nil || NSApp.modalWindow != nil
+            let busy = showingCommandPalette || showingQuickOpen || showingHelpCenter || showingVersionHistory || showingRecentlyDeleted || showingMarkdownExportCenter || showingProUpsell || showingNewFolder || showingRename || showingVaultManager || confirmingFolderTrash || draftToDiscard != nil || pdfCaptureRequest != nil || linkRepairRequest != nil || NSApp.keyWindow?.attachedSheet != nil || NSApp.modalWindow != nil
             return AppReviewPromptPolicy.PresentationReadiness(hasCompletedInitialLaunch: launched, isActiveScene: active, hasLoadedWorkspace: model.root != nil, isLoading: model.loadingNote || model.fileOperationInProgress != nil || loadedPDFIsDownloading, hasError: model.message != nil, isEditingOrTyping: editorFocused || documentTitleFocused || typing, hasPendingMutations: model.isDirty || model.autoSavePending || pdfCaptureTask != nil || mindMapImportTask != nil, isPresentingAnotherFlow: busy)
         })
     }
@@ -2505,15 +2509,8 @@ struct NotesWindow: View {
                 keywords: ["markdown toolbar", "formatting toolbar", "工具栏", "格式"]
             ),
         ])
-        if model.selected != nil && model.root != nil {
-            items.append(.init(
-                id: .versionHistory,
-                title: language.text("Version History…"),
-                symbol: "clock.arrow.circlepath",
-                shortcut: nil,
-                keywords: ["version history", "snapshot", "restore", "backup", "版本历史", "快照", "恢复"]
-            ))
-        }
+        if model.selected != nil && model.root != nil { items.append(.init(id: .versionHistory, title: language.text("Version History…"), symbol: "clock.arrow.circlepath", shortcut: nil, keywords: ["version history", "snapshot", "restore", "backup", "版本历史", "快照", "恢复"])) }
+        if model.root != nil { items.append(.init(id: .recentlyDeleted, title: language.localized(en: "Recently Deleted…", zh: "最近删除…", ja: "最近削除した項目…"), symbol: "trash", shortcut: nil, keywords: ["recently deleted", "trash", "restore", "recover", "最近删除", "废纸篓", "回收站", "恢复", "ゴミ箱"])) }
         items.append(contentsOf: [
             .init(
                 id: .newNote,
@@ -2701,6 +2698,8 @@ struct NotesWindow: View {
                 if model.selected != nil && model.root != nil {
                     showingVersionHistory = true
                 }
+            case .recentlyDeleted:
+                if model.root != nil { showingRecentlyDeleted = true }
             case .exportCenter:
                 if activeMarkdownExportPayload() != nil {
                     showingMarkdownExportCenter = true

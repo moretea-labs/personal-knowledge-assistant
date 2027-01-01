@@ -383,7 +383,7 @@ private enum AppLanguageSimplifiedChineseCore {
         "Change the name without moving the item. File extensions are preserved.": "仅修改名称，不移动项目；文件扩展名会保留。",
         "Move Folder to Trash?": "将文件夹移到废纸篓？",
         "Move to Trash": "移到废纸篓",
-        "The folder and all of its contents will move to the macOS Trash, where they can be restored.": "文件夹及其中所有内容都会移到 macOS 废纸篓，可从废纸篓恢复。",
+        "The folder and all of its contents will move to Recently Deleted, where they stay for 30 days before permanent removal.": "文件夹及其中所有内容都会移到「最近删除」，保留 30 天后自动永久清理。",
         "Search files…": "搜索文件…",
         "Cancel (Esc)": "取消（Esc）",
         "Type a name to find a note in the current workspace.": "输入名称以查找当前工作区中的笔记。",

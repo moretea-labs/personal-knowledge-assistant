@@ -24,6 +24,7 @@ enum LeafspanCommandPaletteID: String, Identifiable, Hashable {
     case settings
     case toggleMarkdownToolbar
     case versionHistory
+    case recentlyDeleted
     case exportCenter
 
     var id: String { rawValue }

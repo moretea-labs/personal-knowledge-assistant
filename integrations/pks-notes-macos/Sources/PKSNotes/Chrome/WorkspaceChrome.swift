@@ -225,6 +225,7 @@ enum NotesMenuEvent {
     static let importMindNode = Notification.Name("PKSNotesMenuImportMindNode")
     static let importOPML = Notification.Name("PKSNotesMenuImportOPML")
     static let openWorkspace = Notification.Name("PKSNotesMenuOpenWorkspace")
+    static let showRecentlyDeleted = Notification.Name("PKSNotesMenuShowRecentlyDeleted")
     static let renameNote = Notification.Name("PKSNotesMenuRenameNote")
     static let copyFileName = Notification.Name("PKSNotesMenuCopyFileName")
     static let copyAbsolutePath = Notification.Name("PKSNotesMenuCopyAbsolutePath")
