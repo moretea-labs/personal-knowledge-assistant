@@ -573,6 +573,8 @@ struct IPadShortNotesFeedView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("leafspan.shortNotes.card.\(doc?.url.lastPathComponent ?? note.id)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
 
             shortNoteCardFooter(note: note, doc: doc, isProtected: isProtected, showSelectionIndicator: showSelectionIndicator)
         }
@@ -582,13 +584,6 @@ struct IPadShortNotesFeedView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder((isSelected || note.isPinned) ? appearance.theme.accent.opacity(isSelected ? 0.65 : 0.35) : appearance.theme.hairline, lineWidth: isSelected ? 1.25 : 0.75)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onTapGesture {
-            handleCardTap(doc)
-        }
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
         .contextMenu {
             if let doc {
                 shortNoteContextMenu(note: note, doc: doc)
@@ -640,11 +635,14 @@ struct IPadShortNotesFeedView: View {
                                     .font(.caption2.weight(isTagActive ? .semibold : .medium))
                                     .lineLimit(1)
                                     .foregroundStyle(isTagActive ? Color.white : appearance.theme.secondaryInk)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
                                     .background(Capsule().fill(isTagActive ? appearance.theme.accent : appearance.theme.canvas))
+                                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(String(format: String(localized: "Filter by tag %@"), tag))
                         }
                     }
                 }

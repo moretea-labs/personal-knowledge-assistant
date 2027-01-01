@@ -40,6 +40,8 @@ struct SidebarShortNotesRowView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected || isChecked ? .isSelected : [])
+                .accessibilityRemoveTraits(isSelected || isChecked ? [] : .isSelected)
 
                 footer(isHovered: isHovered)
             }
@@ -59,8 +61,6 @@ struct SidebarShortNotesRowView: View {
                     )
             )
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .onTapGesture(perform: onTap)
-            .accessibilityAddTraits(.isButton)
             .onHover { hovering in
                 if hovering { onPrefetch() }
             }

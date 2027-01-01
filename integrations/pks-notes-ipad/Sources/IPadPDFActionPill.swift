@@ -166,6 +166,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                         pageNumber: currentPage,
                         isPresented: $showsPDFDictation,
                         onPrimaryInteraction: onPrimaryInteraction,
+                        onDismiss: onDictationDismiss,
                         onInsertSummary: onDictateSummary
                     )
                     divider

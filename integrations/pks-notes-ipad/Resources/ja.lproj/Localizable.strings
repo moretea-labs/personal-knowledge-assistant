@@ -1193,3 +1193,4 @@
 "Database" = "データベース";
 "Subprocess" = "サブプロセス";
 "Preparation" = "準備";
+"Filter by tag %@" = "タグ %@ で絞り込む";

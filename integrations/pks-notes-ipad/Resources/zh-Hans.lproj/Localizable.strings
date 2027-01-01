@@ -1193,3 +1193,4 @@
 "Database" = "数据库";
 "Subprocess" = "子流程";
 "Preparation" = "准备";
+"Filter by tag %@" = "按标签 %@ 筛选";

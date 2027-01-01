@@ -131,6 +131,7 @@ struct IPadDictationSummaryButton: View {
     var pageNumber: Int? = nil
     @Binding var isPresented: Bool
     var onPrimaryInteraction: (() -> Void)? = nil
+    var onDismiss: (() -> Void)? = nil
     let onInsertSummary: (String) -> Void
 
     var body: some View {
@@ -166,6 +167,12 @@ struct IPadDictationSummaryButton: View {
                 pageNumber: pageNumber,
                 onInsertSummary: onInsertSummary
             )
+        }
+        .onChange(of: isPresented) { oldValue, newValue in
+            if oldValue, !newValue,
+               IPadPDFDictationPresentationPolicy.presentationKind(isCompact: isCompactLayout) == .popover {
+                onDismiss?()
+            }
         }
     }
 }
