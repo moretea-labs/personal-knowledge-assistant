@@ -146,18 +146,18 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         }
     }
 
-    func toggleRecording(currentPageIndex: Int) {
+    func toggleRecording(currentPageIndex: Int, currentPageID: String? = nil) {
         if isRecording {
             stopRecording()
         } else if !isStartingRecording {
             startRecordingTask?.cancel()
             startRecordingTask = Task { [weak self] in
-                await self?.startRecording(currentPageIndex: currentPageIndex)
+                await self?.startRecording(currentPageIndex: currentPageIndex, currentPageID: currentPageID)
             }
         }
     }
 
-    func startRecording(currentPageIndex: Int) async {
+    func startRecording(currentPageIndex: Int, currentPageID: String? = nil) async {
         guard !isRecording, !isStartingRecording, let initialStore = store else { return }
         let expectedPackageURL = initialStore.packageRootURL.standardizedFileURL
         let expectedGeneration = recordingGeneration
@@ -184,7 +184,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             return
         }
         guard prepareManifestForRecording(using: store) else { return }
-        beginRecordingSession(using: store, currentPageIndex: currentPageIndex)
+        beginRecordingSession(using: store, currentPageIndex: currentPageIndex, currentPageID: currentPageID)
     }
 
     private static let recordingSettings: [String: Any] = [
@@ -218,7 +218,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         }
     }
 
-    private func beginRecordingSession(using store: LeafspanAudioTimelineStore, currentPageIndex: Int) {
+    private func beginRecordingSession(using store: LeafspanAudioTimelineStore, currentPageIndex: Int, currentPageID: String?) {
         var createdTargetURL: URL?
         var didStartRecorder = false
         var didAttemptAudioActivation = false
@@ -241,7 +241,12 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             var updatedManifest = manifest
             updatedManifest.recordings.append(entry)
             updatedManifest.markers.append(
-                makePageMarker(recordingID: entry.id, pageIndex: currentPageIndex, timestampSeconds: 0)
+                makePageMarker(
+                    recordingID: entry.id,
+                    pageIndex: currentPageIndex,
+                    pageID: currentPageID,
+                    timestampSeconds: 0
+                )
             )
             guard persistManifest(updatedManifest, using: store) else {
                 newRecorder.delegate = nil
@@ -282,13 +287,20 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     private func makePageMarker(
         recordingID: String,
         pageIndex: Int,
-        timestampSeconds: Double
+        pageID: String? = nil,
+        timestampSeconds: Double,
+        customLabel: String? = nil
     ) -> LeafspanAudioTimelineMarker {
-        LeafspanAudioTimelineMarker(
+        let trimmedLabel = customLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLabel = (trimmedLabel?.isEmpty == false)
+            ? trimmedLabel!
+            : String.localizedStringWithFormat(String(localized: "Page %d"), pageIndex + 1)
+        return LeafspanAudioTimelineMarker(
             recordingID: recordingID,
             pageIndex: pageIndex,
+            pageID: pageID,
             timestampSeconds: max(0, timestampSeconds),
-            label: String.localizedStringWithFormat(String(localized: "Page %d"), pageIndex + 1)
+            label: resolvedLabel
         )
     }
 
@@ -436,7 +448,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         player?.rate = playbackRate
     }
 
-    func addMarker(pageIndex: Int) {
+    func addMarker(pageIndex: Int, pageID: String? = nil, customLabel: String? = nil) {
         guard let store, let entry = selectedRecording else { return }
         if manifestBlockedByCloudPlaceholder {
             errorMessage = String(localized: "Audio timeline index is still downloading from iCloud.")
@@ -446,13 +458,68 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         let marker = makePageMarker(
             recordingID: entry.id,
             pageIndex: pageIndex,
-            timestampSeconds: stamp
+            pageID: pageID,
+            timestampSeconds: stamp,
+            customLabel: customLabel
         )
         var updated = manifest
         updated.markers.append(marker)
         guard persistManifest(updated, using: store) else { return }
         manifest = updated
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    @discardableResult
+    func renameRecording(id recordingID: String, to newTitle: String) -> Bool {
+        guard let store else { return false }
+        if manifestBlockedByCloudPlaceholder {
+            errorMessage = String(localized: "Audio timeline index is still downloading from iCloud.")
+            return false
+        }
+        var updated = manifest
+        guard updated.renameRecording(id: recordingID, title: newTitle) else { return false }
+        guard persistManifest(updated, using: store) else { return false }
+        manifest = updated
+        errorMessage = nil
+        return true
+    }
+
+    @discardableResult
+    func updateMarkerLabel(id markerID: String, to newLabel: String) -> Bool {
+        guard let store else { return false }
+        if manifestBlockedByCloudPlaceholder {
+            errorMessage = String(localized: "Audio timeline index is still downloading from iCloud.")
+            return false
+        }
+        var updated = manifest
+        guard updated.updateMarkerLabel(id: markerID, label: newLabel) else { return false }
+        guard persistManifest(updated, using: store) else { return false }
+        manifest = updated
+        errorMessage = nil
+        return true
+    }
+
+    @discardableResult
+    func deleteMarker(id markerID: String) -> Bool {
+        guard let store else { return false }
+        if manifestBlockedByCloudPlaceholder {
+            errorMessage = String(localized: "Audio timeline index is still downloading from iCloud.")
+            return false
+        }
+        var updated = manifest
+        guard updated.deleteMarker(id: markerID) else { return false }
+        guard persistManifest(updated, using: store) else { return false }
+        manifest = updated
+        errorMessage = nil
+        return true
+    }
+
+    func markers(forPageIndex pageIndex: Int, pageID: String?, pageIDs: [String]) -> [LeafspanAudioTimelineMarker] {
+        manifest.markers(forPageIndex: pageIndex, pageID: pageID, pageIDs: pageIDs)
+    }
+
+    func currentPageMarkerCount(pageIndex: Int, pageID: String?, pageIDs: [String]) -> Int {
+        markers(forPageIndex: pageIndex, pageID: pageID, pageIDs: pageIDs).count
     }
 
     func selectRecording(_ entry: LeafspanAudioRecordingEntry) {

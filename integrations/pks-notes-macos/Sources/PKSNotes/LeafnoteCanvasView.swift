@@ -685,7 +685,9 @@ struct LeafnoteCanvasView: View {
             topBar
 
             LeafnoteCanvasStatusBanners(
-                audioTimeline: audioTimeline, pageCount: descriptor?.pages.count ?? 0,
+                audioTimeline: audioTimeline,
+                pageIDs: descriptor?.pages.map(\.id.rawValue) ?? [],
+                pageCount: descriptor?.pages.count ?? 0,
                 currentPageIndex: currentPageIndex, saveError: saveError,
                 onJumpToPage: { currentPageIndex = $0 }, onDismissSaveError: { self.saveError = nil }
             )

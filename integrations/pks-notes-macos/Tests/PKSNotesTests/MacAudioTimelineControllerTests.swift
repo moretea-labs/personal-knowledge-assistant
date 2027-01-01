@@ -220,4 +220,55 @@ final class MacAudioTimelineControllerTests: XCTestCase {
         data.append(Data(count: Int(dataSize)))
         return data
     }
+
+    func testResolvedPageIndexPrefersStablePageIDOverStalePageIndex() {
+        let marker = LeafspanAudioTimelineMarker(
+            id: "m-anchored",
+            recordingID: "r1",
+            pageIndex: 1,
+            pageID: "page-beta",
+            timestampSeconds: 22,
+            label: "Anchor"
+        )
+        let reorderedIDs = ["page-gamma", "page-alpha", "page-beta"]
+        XCTAssertEqual(
+            MacAudioTimelineController.resolvedPageIndex(for: marker, pageIDs: reorderedIDs, pageCount: 3),
+            2
+        )
+        // Falls back to clamped pageIndex if pageID is no longer present.
+        XCTAssertEqual(
+            MacAudioTimelineController.resolvedPageIndex(for: marker, pageIDs: ["page-only"], pageCount: 1),
+            0
+        )
+    }
+
+    func testJumpToMarkerUsesStablePageIDWhenPagesWereReordered() {
+        let rec = LeafspanAudioRecordingEntry(id: "r1", fileName: "r1.m4a", title: "Lecture", durationSeconds: 60)
+        let marker = LeafspanAudioTimelineMarker(
+            id: "m-reorder",
+            recordingID: "r1",
+            pageIndex: 0,
+            pageID: "pg-target",
+            timestampSeconds: 18,
+            label: "Moved section"
+        )
+        let controller = MacAudioTimelineController()
+        let url = URL(fileURLWithPath: "/tmp/test-reorder-\(UUID().uuidString).leafnote")
+        controller.applyManifestStatusForTesting(
+            .loaded(LeafspanAudioTimelineManifest(recordings: [rec], markers: [marker])),
+            packageURL: url
+        )
+
+        var navigatedPage: Int?
+        controller.jumpToMarker(
+            marker,
+            pageIDs: ["pg-1", "pg-2", "pg-target"],
+            pageCount: 3
+        ) { navigatedPage = $0 }
+        XCTAssertEqual(navigatedPage, 2)
+        XCTAssertEqual(
+            controller.markers(forPage: 2, pageID: "pg-target", pageIDs: ["pg-1", "pg-2", "pg-target"]).map(\.id),
+            ["m-reorder"]
+        )
+    }
 }

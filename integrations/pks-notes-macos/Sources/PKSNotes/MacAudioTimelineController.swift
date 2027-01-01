@@ -114,8 +114,8 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
         return selectedRecording?.durationSeconds ?? 0
     }
 
-    func markers(forPage pageIndex: Int) -> [LeafspanAudioTimelineMarker] {
-        manifest.markers(forPage: pageIndex)
+    func markers(forPage pageIndex: Int, pageID: String? = nil, pageIDs: [String] = []) -> [LeafspanAudioTimelineMarker] {
+        manifest.markers(forPageIndex: pageIndex, pageID: pageID, pageIDs: pageIDs)
     }
 
     static func clampedRate(_ rate: Double) -> Double {
@@ -130,9 +130,12 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
         return 1.0
     }
 
-    static func resolvedPageIndex(for marker: LeafspanAudioTimelineMarker, pageCount: Int) -> Int {
-        guard pageCount > 0 else { return 0 }
-        return min(max(0, marker.pageIndex), pageCount - 1)
+    static func resolvedPageIndex(
+        for marker: LeafspanAudioTimelineMarker,
+        pageIDs: [String] = [],
+        pageCount: Int
+    ) -> Int {
+        marker.resolvedPageIndex(in: pageIDs, pageCount: pageCount)
     }
 
     static func formattedRate(_ rate: Double) -> String {
@@ -512,6 +515,7 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
 
     func jumpToMarker(
         _ marker: LeafspanAudioTimelineMarker,
+        pageIDs: [String] = [],
         pageCount: Int,
         language: AppLanguage = .current,
         onNavigatePage: (Int) -> Void
@@ -519,7 +523,7 @@ final class MacAudioTimelineController: NSObject, ObservableObject {
         if selectedRecordingID != marker.recordingID {
             selectRecording(id: marker.recordingID)
         }
-        let targetPage = Self.resolvedPageIndex(for: marker, pageCount: pageCount)
+        let targetPage = Self.resolvedPageIndex(for: marker, pageIDs: pageIDs, pageCount: pageCount)
         onNavigatePage(targetPage)
         seek(to: marker.timestampSeconds)
         if !isPlaying {

@@ -1180,3 +1180,8 @@
 "No matching broken links" = "没有匹配的断链";
 "No matching ambiguous links" = "没有匹配的歧义链接";
 "No matching orphan notes" = "没有匹配的孤立笔记";
+"Rename Recording" = "重命名录音";
+"Recording Name" = "录音名称";
+"Edit Marker" = "编辑书签";
+"Delete Marker" = "删除书签";
+"Marker Label" = "书签标签";

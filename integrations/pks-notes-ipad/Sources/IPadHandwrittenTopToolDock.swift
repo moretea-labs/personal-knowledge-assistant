@@ -18,6 +18,7 @@ struct IPadHandwrittenTopToolDock: View {
     @Binding var holdToSnapEnabled: Bool
     @Binding var hidesToolDocks: Bool
     let activePageNodeCount: Int
+    var currentPageAudioMarkerCount: Int = 0
     let brushPresets: [LeafspanInkBrushPreset]
     let inkSwatches: [(name: String, color: LeafspanInkColor, display: Color)]
     let canSaveCurrentBrushPreset: Bool
@@ -161,6 +162,17 @@ struct IPadHandwrittenTopToolDock: View {
                                 : (showAudioTimelineBar ? theme.selectionFill : Color.clear)
                         )
                 )
+                .overlay(alignment: .topTrailing) {
+                    if !showAudioTimelineBar && !audioTimelineController.isRecording && currentPageAudioMarkerCount > 0 {
+                        Text("\(min(currentPageAudioMarkerCount, 99))")
+                            .font(.system(size: 9, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(theme.accent))
+                            .offset(x: 2, y: -2)
+                    }
+                }
                 .handwrittenDockTarget()
         }
         .buttonStyle(.plain)

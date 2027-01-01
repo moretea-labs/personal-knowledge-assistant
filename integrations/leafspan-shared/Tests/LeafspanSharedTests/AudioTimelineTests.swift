@@ -294,4 +294,83 @@ final class AudioTimelineTests: XCTestCase {
         }
         XCTAssertThrowsError(try symlinkStore.ensureAudioDirectory())
     }
+
+    func testV1ManifestLoadsBackwardCompatiblyAndUpgradesToV2OnSave() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-audio-v1-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+
+        let store = LeafspanAudioTimelineStore(packageRootURL: tempRoot)
+        try store.ensureAudioDirectory()
+        let v1JSON = """
+        {
+          "schemaVersion": 1,
+          "recordings": [
+            {
+              "id": "rec-v1",
+              "fileName": "rec-v1.m4a",
+              "title": "Legacy Lecture",
+              "createdAt": "2026-12-01T00:00:00Z",
+              "durationSeconds": 42.5
+            }
+          ],
+          "markers": [
+            {
+              "id": "m-v1",
+              "recordingID": "rec-v1",
+              "pageIndex": 1,
+              "timestampSeconds": 12.0,
+              "label": "Intro",
+              "createdAt": "2026-12-01T00:00:12Z"
+            }
+          ]
+        }
+        """
+        try Data(v1JSON.utf8).write(to: store.manifestURL)
+
+        guard case .loaded(var manifest) = store.loadManifestStatus() else {
+            return XCTFail("Expected v1 manifest to load cleanly without reporting corrupt")
+        }
+        XCTAssertEqual(manifest.schemaVersion, 1)
+        XCTAssertEqual(manifest.markers.first?.pageID, nil)
+        XCTAssertEqual(manifest.markers.first?.pageIndex, 1)
+
+        XCTAssertTrue(manifest.reconcilingPageIDs(["pg-a", "pg-b", "pg-c"]))
+        XCTAssertEqual(manifest.markers.first?.pageID, "pg-b")
+
+        try store.saveManifest(manifest)
+        let upgraded = store.loadManifest()
+        XCTAssertEqual(upgraded.schemaVersion, LeafspanAudioTimelineManifest.currentSchemaVersion)
+        XCTAssertEqual(upgraded.markers.first?.pageID, "pg-b")
+    }
+
+    func testStablePageIDAnchoringAndRecordingMarkerMutations() {
+        let rec = LeafspanAudioRecordingEntry(id: "r1", fileName: "r1.m4a", title: "Recording 1", durationSeconds: 120)
+        let m1 = LeafspanAudioTimelineMarker(id: "m1", recordingID: "r1", pageIndex: 1, pageID: "pg-2", timestampSeconds: 15, label: "Theorem")
+        let m2 = LeafspanAudioTimelineMarker(id: "m2", recordingID: "r1", pageIndex: 2, pageID: "pg-3", timestampSeconds: 40, label: "Proof")
+        var manifest = LeafspanAudioTimelineManifest(recordings: [rec], markers: [m1, m2])
+
+        // Reordered pages: pg-2 moved from index 1 to index 0, pg-new inserted at 1, pg-3 moved to 3.
+        let reorderedIDs = ["pg-2", "pg-new", "pg-1", "pg-3"]
+        XCTAssertEqual(m1.resolvedPageIndex(in: reorderedIDs), 0)
+        XCTAssertEqual(m2.resolvedPageIndex(in: reorderedIDs), 3)
+        XCTAssertEqual(manifest.markers(forPageIndex: 0, pageID: "pg-2", pageIDs: reorderedIDs).map(\.id), ["m1"])
+
+        XCTAssertTrue(manifest.reconcilingPageIDs(reorderedIDs))
+        XCTAssertEqual(manifest.markers.first(where: { $0.id == "m1" })?.pageIndex, 0)
+        XCTAssertEqual(manifest.markers.first(where: { $0.id == "m2" })?.pageIndex, 3)
+
+        // Rename recording, edit marker label, delete marker
+        XCTAssertFalse(manifest.renameRecording(id: "r1", title: "   "))
+        XCTAssertTrue(manifest.renameRecording(id: "r1", title: "  Calculus Week 3  "))
+        XCTAssertEqual(manifest.recordings.first?.title, "Calculus Week 3")
+
+        XCTAssertTrue(manifest.updateMarkerLabel(id: "m1", label: "Key Theorem"))
+        XCTAssertEqual(manifest.markers.first(where: { $0.id == "m1" })?.label, "Key Theorem")
+
+        XCTAssertTrue(manifest.deleteMarker(id: "m2"))
+        XCTAssertEqual(manifest.markers.map(\.id), ["m1"])
+        XCTAssertFalse(manifest.deleteMarker(id: "m2"))
+    }
 }

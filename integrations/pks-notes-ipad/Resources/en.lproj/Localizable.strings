@@ -1180,3 +1180,8 @@
 "No matching broken links" = "No matching broken links";
 "No matching ambiguous links" = "No matching ambiguous links";
 "No matching orphan notes" = "No matching orphan notes";
+"Rename Recording" = "Rename Recording";
+"Recording Name" = "Recording Name";
+"Edit Marker" = "Edit Marker";
+"Delete Marker" = "Delete Marker";
+"Marker Label" = "Marker Label";

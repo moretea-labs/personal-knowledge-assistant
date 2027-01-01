@@ -379,6 +379,7 @@ struct IPadHandwrittenNoteView: View {
                     if showAudioTimelineBar {
                         IPadAudioTimelineBar(
                             controller: audioTimelineController,
+                            pageIDs: descriptor?.pages.map(\.id.rawValue) ?? [],
                             currentPageIndex: currentPageIndex,
                             theme: appearance.theme,
                             onJumpToPage: { targetPage in
@@ -686,6 +687,15 @@ struct IPadHandwrittenNoteView: View {
             holdToSnapEnabled: $holdToSnapEnabled,
             hidesToolDocks: $hidesToolDocks,
             activePageNodeCount: activePageNodes.count,
+            currentPageAudioMarkerCount: {
+                let pageIDs = descriptor?.pages.map(\.id.rawValue) ?? []
+                let currentID = pageIDs.indices.contains(currentPageIndex) ? pageIDs[currentPageIndex] : nil
+                return audioTimelineController.currentPageMarkerCount(
+                    pageIndex: currentPageIndex,
+                    pageID: currentID,
+                    pageIDs: pageIDs
+                )
+            }(),
             brushPresets: brushPresets,
             inkSwatches: inkSwatches,
             canSaveCurrentBrushPreset: canSaveCurrentBrushPreset,

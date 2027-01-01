@@ -26,6 +26,7 @@ public struct LeafspanAudioTimelineMarker: Codable, Equatable, Identifiable, Sen
     public let id: String
     public let recordingID: String
     public var pageIndex: Int
+    public var pageID: String?
     public let timestampSeconds: Double
     public var label: String
     public let createdAt: Date
@@ -34,6 +35,7 @@ public struct LeafspanAudioTimelineMarker: Codable, Equatable, Identifiable, Sen
         id: String = UUID().uuidString.lowercased(),
         recordingID: String,
         pageIndex: Int,
+        pageID: String? = nil,
         timestampSeconds: Double,
         label: String = "",
         createdAt: Date = Date()
@@ -41,14 +43,33 @@ public struct LeafspanAudioTimelineMarker: Codable, Equatable, Identifiable, Sen
         self.id = id
         self.recordingID = recordingID
         self.pageIndex = max(0, pageIndex)
+        let trimmedPageID = pageID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.pageID = (trimmedPageID?.isEmpty == false) ? trimmedPageID : nil
         self.timestampSeconds = max(0, timestampSeconds.isFinite ? timestampSeconds : 0)
         self.label = label
         self.createdAt = createdAt
     }
+
+    /// Resolves the live page index, preferring stable `pageID` when present in `pageIDs`
+    /// and falling back to clamped `pageIndex` for v1 markers or deleted pages.
+    public func resolvedPageIndex(in pageIDs: [String], pageCount: Int? = nil) -> Int {
+        if let pageID, !pageID.isEmpty, let matchedIndex = pageIDs.firstIndex(of: pageID) {
+            return matchedIndex
+        }
+        if let pageCount {
+            guard pageCount > 0 else { return 0 }
+            return min(max(0, pageIndex), pageCount - 1)
+        }
+        if !pageIDs.isEmpty {
+            return min(max(0, pageIndex), pageIDs.count - 1)
+        }
+        return max(0, pageIndex)
+    }
 }
 
 public struct LeafspanAudioTimelineManifest: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
+    public static let supportedSchemaVersions: ClosedRange<Int> = 1...currentSchemaVersion
 
     public var schemaVersion: Int
     public var recordings: [LeafspanAudioRecordingEntry]
@@ -81,6 +102,74 @@ public struct LeafspanAudioTimelineManifest: Codable, Equatable, Sendable {
             .sorted { $0.timestampSeconds < $1.timestampSeconds }
     }
 
+    public func markers(
+        forPageIndex pageIndex: Int,
+        pageID: String?,
+        pageIDs: [String] = []
+    ) -> [LeafspanAudioTimelineMarker] {
+        let normalizedPageID = pageID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return markers
+            .filter { marker in
+                if let normalizedPageID, !normalizedPageID.isEmpty,
+                   let markerPageID = marker.pageID, !markerPageID.isEmpty {
+                    return markerPageID == normalizedPageID
+                }
+                if !pageIDs.isEmpty {
+                    return marker.resolvedPageIndex(in: pageIDs) == pageIndex
+                }
+                return marker.pageIndex == pageIndex
+            }
+            .sorted { $0.timestampSeconds < $1.timestampSeconds }
+    }
+
+    @discardableResult
+    public mutating func renameRecording(id recordingID: String, title: String) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = recordings.firstIndex(where: { $0.id == recordingID }),
+              recordings[idx].title != trimmed else {
+            return false
+        }
+        recordings[idx].title = trimmed
+        return true
+    }
+
+    @discardableResult
+    public mutating func updateMarkerLabel(id markerID: String, label: String) -> Bool {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let idx = markers.firstIndex(where: { $0.id == markerID }),
+              markers[idx].label != trimmed else {
+            return false
+        }
+        markers[idx].label = trimmed
+        return true
+    }
+
+    @discardableResult
+    public mutating func deleteMarker(id markerID: String) -> Bool {
+        let before = markers.count
+        markers.removeAll { $0.id == markerID }
+        return markers.count != before
+    }
+
+    @discardableResult
+    public mutating func reconcilingPageIDs(_ pageIDs: [String]) -> Bool {
+        guard !pageIDs.isEmpty else { return false }
+        var changed = false
+        for idx in markers.indices {
+            if let existingID = markers[idx].pageID, !existingID.isEmpty {
+                if let resolved = pageIDs.firstIndex(of: existingID), markers[idx].pageIndex != resolved {
+                    markers[idx].pageIndex = resolved
+                    changed = true
+                }
+            } else if pageIDs.indices.contains(markers[idx].pageIndex) {
+                markers[idx].pageID = pageIDs[markers[idx].pageIndex]
+                changed = true
+            }
+        }
+        return changed
+    }
+
     @discardableResult
     public mutating func adjustingForDeletedPage(at deletedIndex: Int, remainingPageCount: Int) -> Bool {
         guard deletedIndex >= 0 else { return false }
@@ -92,6 +181,10 @@ public struct LeafspanAudioTimelineManifest: Codable, Equatable, Sendable {
                 markers[idx].pageIndex = max(0, current - 1)
                 changed = true
             } else if current == deletedIndex {
+                if markers[idx].pageID != nil {
+                    markers[idx].pageID = nil
+                    changed = true
+                }
                 let clamped = min(deletedIndex, upperBound)
                 if current != clamped {
                     markers[idx].pageIndex = clamped
@@ -312,7 +405,7 @@ public struct LeafspanAudioTimelineStore: Sendable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let decoded = try? decoder.decode(LeafspanAudioTimelineManifest.self, from: stripped),
-              decoded.schemaVersion == LeafspanAudioTimelineManifest.currentSchemaVersion else {
+              LeafspanAudioTimelineManifest.supportedSchemaVersions.contains(decoded.schemaVersion) else {
             return .corrupt(data)
         }
         return .loaded(decoded)
@@ -346,10 +439,12 @@ public struct LeafspanAudioTimelineStore: Sendable {
                 break
             }
         }
+        var normalized = manifest
+        normalized.schemaVersion = LeafspanAudioTimelineManifest.currentSchemaVersion
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(manifest)
+        let data = try encoder.encode(normalized)
         try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: manifestURL, fileManager: fileManager)
     }
 

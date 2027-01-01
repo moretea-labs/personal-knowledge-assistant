@@ -5,9 +5,14 @@ import SwiftUI
 /// package contains portable audio timeline recordings (`audio/timeline.json` + `.m4a`).
 struct MacAudioTimelineBarView: View {
     @ObservedObject var controller: MacAudioTimelineController
+    let pageIDs: [String]
     let pageCount: Int
     let currentPageIndex: Int
     let onJumpToPage: (Int) -> Void
+
+    private var currentPageID: String? {
+        pageIDs.indices.contains(currentPageIndex) ? pageIDs[currentPageIndex] : nil
+    }
 
     @Environment(\.notesLanguage) private var language
     @State private var showingMarkersPopover = false
@@ -295,18 +300,28 @@ struct MacAudioTimelineBarView: View {
 
     private var markersButton: some View {
         let markers = controller.selectedMarkers
+        let currentPageCount = controller.markers(
+            forPage: currentPageIndex,
+            pageID: currentPageID,
+            pageIDs: pageIDs
+        ).filter { $0.recordingID == controller.selectedRecording?.id }.count
         return Button {
             showingMarkersPopover.toggle()
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: "bookmark")
+                Image(systemName: currentPageCount > 0 ? "bookmark.fill" : "bookmark")
                     .font(.caption)
+                    .foregroundStyle(currentPageCount > 0 ? Color.accentColor : Color.primary)
                 Text("\(markers.count)")
                     .font(.caption.monospacedDigit())
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Color.secondary.opacity(markers.isEmpty ? 0.08 : 0.14), in: Capsule())
+            .background(
+                (currentPageCount > 0 ? Color.accentColor : Color.secondary)
+                    .opacity(markers.isEmpty ? 0.08 : 0.15),
+                in: Capsule()
+            )
         }
         .buttonStyle(.plain)
         .disabled(markers.isEmpty)
@@ -327,10 +342,16 @@ struct MacAudioTimelineBarView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(markers) { marker in
-                        let isCurrentPage = marker.pageIndex == currentPageIndex
+                        let resolvedPage = MacAudioTimelineController.resolvedPageIndex(
+                            for: marker,
+                            pageIDs: pageIDs,
+                            pageCount: pageCount
+                        )
+                        let isCurrentPage = resolvedPage == currentPageIndex
                         Button {
                             controller.jumpToMarker(
                                 marker,
+                                pageIDs: pageIDs,
                                 pageCount: pageCount,
                                 language: language,
                                 onNavigatePage: onJumpToPage
@@ -344,9 +365,9 @@ struct MacAudioTimelineBarView: View {
                                 Text(
                                     marker.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                         ? language.localized(
-                                            en: "Page \(marker.pageIndex + 1)",
-                                            zh: "第 \(marker.pageIndex + 1) 页",
-                                            ja: "\(marker.pageIndex + 1) ページ"
+                                            en: "Page \(resolvedPage + 1)",
+                                            zh: "第 \(resolvedPage + 1) 页",
+                                            ja: "\(resolvedPage + 1) ページ"
                                         )
                                         : marker.label
                                 )
@@ -354,7 +375,7 @@ struct MacAudioTimelineBarView: View {
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 Spacer(minLength: 6)
-                                Text("p.\(marker.pageIndex + 1)")
+                                Text("p.\(resolvedPage + 1)")
                                     .font(.caption2.monospacedDigit())
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
@@ -406,6 +427,7 @@ struct MacAudioTimelineBarView: View {
 
 struct LeafnoteCanvasStatusBanners: View {
     @ObservedObject var audioTimeline: MacAudioTimelineController
+    var pageIDs: [String] = []
     let pageCount: Int
     let currentPageIndex: Int
     let saveError: String?
@@ -417,6 +439,7 @@ struct LeafnoteCanvasStatusBanners: View {
         VStack(spacing: 0) {
             MacAudioTimelineBarView(
                 controller: audioTimeline,
+                pageIDs: pageIDs,
                 pageCount: pageCount,
                 currentPageIndex: currentPageIndex,
                 onJumpToPage: onJumpToPage

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct IPadAudioTimelineBar: View {
     @ObservedObject var controller: IPadAudioTimelineController
+    var pageIDs: [String] = []
     let currentPageIndex: Int
     let theme: IPadActiveTheme
     let onJumpToPage: (Int) -> Void
@@ -10,13 +11,21 @@ struct IPadAudioTimelineBar: View {
 
     @State private var isExpanded = false
     @State private var pendingDeleteRecording: LeafspanAudioRecordingEntry?
+    @State private var renamingRecording: LeafspanAudioRecordingEntry?
+    @State private var renameRecordingDraft = ""
+    @State private var editingMarker: LeafspanAudioTimelineMarker?
+    @State private var editMarkerLabelDraft = ""
+
+    private var currentPageID: String? {
+        pageIDs.indices.contains(currentPageIndex) ? pageIDs[currentPageIndex] : nil
+    }
 
     var body: some View {
         IPadFloatingGlassPill(cornerRadius: 18) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     Button {
-                        controller.toggleRecording(currentPageIndex: currentPageIndex)
+                        controller.toggleRecording(currentPageIndex: currentPageIndex, currentPageID: currentPageID)
                     } label: {
                         Image(systemName: controller.isRecording ? "stop.circle.fill" : "record.circle")
                             .font(.system(size: 20, weight: .semibold))
@@ -71,7 +80,7 @@ struct IPadAudioTimelineBar: View {
 
                     if controller.selectedRecording != nil {
                         Button {
-                            controller.addMarker(pageIndex: currentPageIndex)
+                            controller.addMarker(pageIndex: currentPageIndex, pageID: currentPageID)
                         } label: {
                             Label(String(localized: "Mark"), systemImage: "bookmark.fill")
                                 .font(.caption.weight(.semibold))
@@ -167,6 +176,18 @@ struct IPadAudioTimelineBar: View {
                                     }
                                     .buttonStyle(.plain)
                                     Spacer()
+                                    Button {
+                                        renameRecordingDraft = rec.title
+                                        renamingRecording = rec
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                            .font(.caption)
+                                            .foregroundStyle(theme.secondaryInk)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(controller.manifestBlockedByCloudPlaceholder)
+                                    .accessibilityLabel(String(localized: "Rename Recording"))
+                                    .accessibilityIdentifier("leafspan.handwritten.audio.rename.\(rec.id)")
                                     Button(role: .destructive) {
                                         pendingDeleteRecording = rec
                                     } label: {
@@ -187,27 +208,64 @@ struct IPadAudioTimelineBar: View {
                                     .padding(.top, 4)
 
                                 ForEach(controller.selectedMarkers) { marker in
-                                    Button {
-                                        onJumpToPage(marker.pageIndex)
-                                        controller.startOrResumePlayback(at: marker.timestampSeconds)
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            Text(LeafspanAudioTimelineFormatting.formatTimestamp(marker.timestampSeconds))
-                                                .font(.caption2.monospacedDigit().weight(.semibold))
-                                                .foregroundStyle(theme.accent)
-                                            Text(marker.label.isEmpty ? String.localizedStringWithFormat(String(localized: "Page %d"), marker.pageIndex + 1) : marker.label)
-                                                .font(.caption)
-                                                .foregroundStyle(theme.ink)
-                                            Spacer()
-                                            Text(String.localizedStringWithFormat(String(localized: "p.%d"), marker.pageIndex + 1))
+                                    let resolvedPage = marker.resolvedPageIndex(
+                                        in: pageIDs,
+                                        pageCount: pageIDs.isEmpty ? nil : pageIDs.count
+                                    )
+                                    let isCurrentPage = resolvedPage == currentPageIndex
+                                    HStack(spacing: 6) {
+                                        Button {
+                                            onJumpToPage(resolvedPage)
+                                            controller.startOrResumePlayback(at: marker.timestampSeconds)
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                Text(LeafspanAudioTimelineFormatting.formatTimestamp(marker.timestampSeconds))
+                                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                                    .foregroundStyle(theme.accent)
+                                                Text(marker.label.isEmpty ? String.localizedStringWithFormat(String(localized: "Page %d"), resolvedPage + 1) : marker.label)
+                                                    .font(.caption)
+                                                    .foregroundStyle(theme.ink)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 4)
+                                                Text(String.localizedStringWithFormat(String(localized: "p.%d"), resolvedPage + 1))
+                                                    .font(.caption2.monospacedDigit())
+                                                    .foregroundStyle(isCurrentPage ? theme.accent : theme.secondaryInk)
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            editMarkerLabelDraft = marker.label
+                                            editingMarker = marker
+                                        } label: {
+                                            Image(systemName: "pencil")
                                                 .font(.caption2)
                                                 .foregroundStyle(theme.secondaryInk)
                                         }
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 5)
-                                        .background(RoundedRectangle(cornerRadius: 8).fill(theme.surface))
+                                        .buttonStyle(.plain)
+                                        .disabled(controller.manifestBlockedByCloudPlaceholder)
+                                        .accessibilityLabel(String(localized: "Edit Marker"))
+                                        .accessibilityIdentifier("leafspan.handwritten.audio.marker.edit.\(marker.id)")
+
+                                        Button(role: .destructive) {
+                                            controller.deleteMarker(id: marker.id)
+                                        } label: {
+                                            Image(systemName: "xmark.circle")
+                                                .font(.caption2)
+                                                .foregroundStyle(theme.secondaryInk)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(controller.manifestBlockedByCloudPlaceholder)
+                                        .accessibilityLabel(String(localized: "Delete Marker"))
+                                        .accessibilityIdentifier("leafspan.handwritten.audio.marker.delete.\(marker.id)")
                                     }
-                                    .buttonStyle(.plain)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(isCurrentPage ? theme.selectionFill : theme.surface)
+                                    )
                                 }
                             }
                         }
@@ -236,6 +294,42 @@ struct IPadAudioTimelineBar: View {
             }
         } message: {
             Text(pendingDeleteRecording?.title ?? "")
+        }
+        .alert(
+            String(localized: "Rename Recording"),
+            isPresented: Binding(
+                get: { renamingRecording != nil },
+                set: { if !$0 { renamingRecording = nil } }
+            )
+        ) {
+            TextField(String(localized: "Recording Name"), text: $renameRecordingDraft)
+            Button(String(localized: "Save")) {
+                if let rec = renamingRecording {
+                    controller.renameRecording(id: rec.id, to: renameRecordingDraft)
+                }
+                renamingRecording = nil
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                renamingRecording = nil
+            }
+        }
+        .alert(
+            String(localized: "Edit Marker"),
+            isPresented: Binding(
+                get: { editingMarker != nil },
+                set: { if !$0 { editingMarker = nil } }
+            )
+        ) {
+            TextField(String(localized: "Marker Label"), text: $editMarkerLabelDraft)
+            Button(String(localized: "Save")) {
+                if let marker = editingMarker {
+                    controller.updateMarkerLabel(id: marker.id, to: editMarkerLabelDraft)
+                }
+                editingMarker = nil
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                editingMarker = nil
+            }
         }
     }
 }
