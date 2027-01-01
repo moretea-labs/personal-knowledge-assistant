@@ -538,6 +538,7 @@ struct LeafnoteCanvasView: View {
     @State private var descriptor: LeafspanInkDocumentDescriptor?
     @State private var lastConsumedInsertionSequence = 0
     @State private var currentPageIndex = 0
+    @StateObject private var audioTimeline = MacAudioTimelineController()
     @State private var inkImage: NSImage?
     @State private var zoomScale: CGFloat = 1.0
     @State private var panOffset: CGSize = .zero
@@ -683,25 +684,11 @@ struct LeafnoteCanvasView: View {
         VStack(spacing: 0) {
             topBar
 
-            if let saveError {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text("\(language.text("Failed to save whiteboard")): \(saveError)")
-                        .font(.caption)
-                        .lineLimit(2)
-                    Spacer()
-                    Button(language.text("Dismiss")) {
-                        self.saveError = nil
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption.weight(.medium))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Color.orange.opacity(0.12))
-                Divider()
-            }
+            LeafnoteCanvasStatusBanners(
+                audioTimeline: audioTimeline, pageCount: descriptor?.pages.count ?? 0,
+                currentPageIndex: currentPageIndex, saveError: saveError,
+                onJumpToPage: { currentPageIndex = $0 }, onDismissSaveError: { self.saveError = nil }
+            )
 
             if let loadError {
                 ContentUnavailableView(
@@ -722,8 +709,10 @@ struct LeafnoteCanvasView: View {
             }
         }
         .task(id: url) {
+            audioTimeline.configure(packageURL: url)
             await loadPackage()
         }
+        .onDisappear { audioTimeline.stop() }
         .onChange(of: navigationSequence) { _, _ in
             applyRequestedTargetPage()
         }
