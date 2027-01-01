@@ -10,6 +10,7 @@ public enum LeafspanMindNodeImport {
         case malformed
         case tooLarge
         case tooDeep
+        case unsupportedAttachment
 
         public var errorDescription: String? {
             localizedDescription(for: .resolve())
@@ -40,6 +41,12 @@ public enum LeafspanMindNodeImport {
                     en: "This MindNode outline is nested too deeply (maximum 64 levels).",
                     zh: "此 MindNode 大纲层级过深（最多 64 层）。",
                     ja: "この MindNode アウトラインは階層が深すぎます（最大 64 階層）。"
+                )
+            case .unsupportedAttachment:
+                language.localized(
+                    en: "MindNode attachment is unavailable or unsupported. The import was not written.",
+                    zh: "MindNode 附件不可用或不受支持，导入未写入。",
+                    ja: "MindNode の添付ファイルは利用できないか非対応です。読み込みは書き込まれませんでした。"
                 )
             }
         }
@@ -141,7 +148,7 @@ public enum LeafspanMindNodeImport {
         }
     }
 
-    private typealias NextMessage = WireMessage
+    typealias NextMessage = WireMessage
 
     private struct NextTopic {
         let title: String
@@ -183,7 +190,7 @@ public enum LeafspanMindNodeImport {
         return try readClassicArchive(from: url, fileSize: location.fileSize)
     }
 
-    private static func packageEntryExists(_ file: URL) -> Bool {
+    static func packageEntryExists(_ file: URL) -> Bool {
         if let values = try? file.resourceValues(forKeys: [.isSymbolicLinkKey]),
            values.isSymbolicLink == true {
             return true
@@ -263,7 +270,7 @@ public enum LeafspanMindNodeImport {
         return formatClassicMarkdown(rootsCount: roots.count, topics: topics)
     }
 
-    private static func parseClassicRoots(from data: Data) throws -> [[String: Any]] {
+    static func parseClassicRoots(from data: Data) throws -> [[String: Any]] {
         guard !data.isEmpty else {
             throw Failure.malformed
         }
@@ -304,7 +311,7 @@ public enum LeafspanMindNodeImport {
         }
     }
 
-    private static func parseClassicTaskMarker(from node: [String: Any]) throws -> String? {
+    static func parseClassicTaskMarker(from node: [String: Any]) throws -> String? {
         guard let rawTask = node["task"] else { return nil }
         guard let task = rawTask as? [String: Any],
               let state = task["state"] as? Int else {
@@ -322,7 +329,7 @@ public enum LeafspanMindNodeImport {
         }
     }
 
-    private static func parseClassicSubnodes(from node: [String: Any]) throws -> [[String: Any]] {
+    static func parseClassicSubnodes(from node: [String: Any]) throws -> [[String: Any]] {
         guard let value = node["subnodes"] else { return [] }
         guard let children = value as? [[String: Any]] else {
             throw Failure.malformed
@@ -429,7 +436,7 @@ public enum LeafspanMindNodeImport {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    private struct DecodedNextDocument {
+    struct DecodedNextDocument {
         let treeIDData: Data
         let treeID: String
         let document: NextMessage
@@ -467,7 +474,7 @@ public enum LeafspanMindNodeImport {
         return formatNextMarkdown(visibleRoots: visibleRoots, url: url)
     }
 
-    private static func readNextPackageFile(
+    static func readNextPackageFile(
         _ name: String,
         in url: URL,
         limit: Int
@@ -500,7 +507,7 @@ public enum LeafspanMindNodeImport {
         return data
     }
 
-    private static func validateNextMetadata(in url: URL) throws {
+    static func validateNextMetadata(in url: URL) throws {
         let metadataData = try readNextPackageFile("Metadata.json", in: url, limit: 64 * 1024)
         guard let metadata = try JSONSerialization.jsonObject(
             with: metadataData
@@ -511,12 +518,12 @@ public enum LeafspanMindNodeImport {
         }
     }
 
-    private static func nextIdentifier(_ data: Data?) -> String? {
+    static func nextIdentifier(_ data: Data?) -> String? {
         guard let data, data.count == 16 else { return nil }
         return data.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func parseNextLabel(_ data: Data, budget: inout Int) throws -> String {
+    static func parseNextLabel(_ data: Data, budget: inout Int) throws -> String {
         let text = try NextMessage(data, budget: &budget)
         var value = ""
 
@@ -538,7 +545,7 @@ public enum LeafspanMindNodeImport {
         return value
     }
 
-    private static func parseNextNote(_ data: Data, budget: inout Int) throws -> String? {
+    static func parseNextNote(_ data: Data, budget: inout Int) throws -> String? {
         let note = try NextMessage(data, budget: &budget)
         guard let bodyData = note.data(1) else {
             throw Failure.malformed
@@ -565,7 +572,7 @@ public enum LeafspanMindNodeImport {
         return value.isEmpty ? nil : value
     }
 
-    private static func decodeNextDocumentAndTree(
+    static func decodeNextDocumentAndTree(
         from contents: Data,
         budget: inout Int
     ) throws -> DecodedNextDocument {
@@ -774,7 +781,7 @@ public enum LeafspanMindNodeImport {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    private static func noteParagraphs(_ html: String) -> [String] {
+    static func noteParagraphs(_ html: String) -> [String] {
         let normalized = LeafspanLineEnding.normalizeToLF(html)
         let blocks = normalized.replacingOccurrences(
             of: #"(?i)</p\s*>\s*"#,
@@ -792,7 +799,7 @@ public enum LeafspanMindNodeImport {
             : values
     }
 
-    private static func plainText(fromHTML html: String) -> String {
+    static func plainText(fromHTML html: String) -> String {
         let linebreaks = html.replacingOccurrences(
             of: #"(?i)<\s*(br\s*/?|/p|/div|/li)\s*>"#,
             with: " ",
@@ -818,7 +825,7 @@ public enum LeafspanMindNodeImport {
         return LeafspanMindMapImportSupport.flattenOneLine(decoded)
     }
 
-    private static func escape(_ text: String) -> String {
+    static func escape(_ text: String) -> String {
         LeafspanMindMapImportSupport.escapeInlineText(text)
     }
 }

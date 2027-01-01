@@ -164,7 +164,7 @@ final class MindNodeImportBoundaryTests: XCTestCase {
             }
         }
 
-        let failures: [LeafspanMindNodeImport.Failure] = [.unsupported, .malformed, .tooLarge, .tooDeep]
+        let failures: [LeafspanMindNodeImport.Failure] = [.unsupported, .malformed, .tooLarge, .tooDeep, .unsupportedAttachment]
         for failure in failures {
             XCTAssertFalse((failure.errorDescription ?? "").isEmpty)
         }
@@ -737,5 +737,140 @@ final class MindNodeImportBoundaryTests: XCTestCase {
                 return XCTFail("Expected tooDeep for 65 Next levels, got \(error)")
             }
         }
+    }
+
+    // MARK: - Embedded Attachments (Classic PNG & Next PDF)
+
+    func testImportDocumentExtractsClassicDirectoryPNGAndSkipsBuiltInStickers() throws {
+        let png = Data([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82])
+        let stickerUUID = "11111111-2222-3333-4444-555555555555"
+        let bundle = try writeClassicBundle(
+            "ClassicWithImage.mindnode",
+            mindMaps: [[
+                "mainNode": [
+                    "title": ["text": "<p>Architecture</p>"],
+                    "attachment": ["fileName": "diagram_01.png"],
+                    "subnodes": [[
+                        "title": ["text": "<p>Sticker Node</p>"],
+                        "attachment": [
+                            "type": 3,
+                            "fileName": "\(stickerUUID).pdf",
+                            "clipArtName": "star_badge.pdf"
+                        ]
+                    ]]
+                ]
+            ]]
+        )
+        let resources = bundle.appendingPathComponent("resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try png.write(to: resources.appendingPathComponent("diagram_01.png"))
+
+        let imported = try LeafspanMindNodeImport.importDocument(from: bundle)
+        XCTAssertEqual(imported.images.count, 1)
+        XCTAssertTrue(imported.pdfs.isEmpty)
+        let image = try XCTUnwrap(imported.images.first)
+        XCTAssertEqual(image.stem, "mindnode-diagram_01")
+        XCTAssertEqual(image.pngData, png)
+        XCTAssertTrue(imported.markdown.contains("# Architecture\n![MindNode image](\(image.marker))\n- Sticker Node\n"))
+
+        // Text-only markdown(from:) remains backward-compatible and omits markers.
+        let outlineOnly = try LeafspanMindNodeImport.markdown(from: bundle)
+        XCTAssertEqual(outlineOnly, "# Architecture\n- Sticker Node\n")
+    }
+
+    func testImportDocumentRejectsSymlinkResourcesAndInvalidPNG() throws {
+        let outsideDir = tempDir.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        let validPNG = Data([137, 80, 78, 71, 13, 10, 26, 10])
+        try validPNG.write(to: outsideDir.appendingPathComponent("pic.png"))
+
+        let symlinkBundle = try writeClassicBundle(
+            "ClassicSymlinkRes.mindnode",
+            mindMaps: [[
+                "mainNode": [
+                    "title": ["text": "<p>Root</p>"],
+                    "attachment": ["fileName": "pic.png"]
+                ]
+            ]]
+        )
+        try FileManager.default.createSymbolicLink(
+            at: symlinkBundle.appendingPathComponent("resources"),
+            withDestinationURL: outsideDir
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.importDocument(from: symlinkBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.unsupportedAttachment = error else {
+                return XCTFail("Expected unsupportedAttachment for symlink resources, got \(error)")
+            }
+        }
+
+        let badPNGBundle = try writeClassicBundle(
+            "ClassicBadPNG.mindnode",
+            mindMaps: [[
+                "mainNode": [
+                    "title": ["text": "<p>Root</p>"],
+                    "attachment": ["fileName": "fake.png"]
+                ]
+            ]]
+        )
+        let resources = badPNGBundle.appendingPathComponent("resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data("not-a-png".utf8).write(to: resources.appendingPathComponent("fake.png"))
+        XCTAssertThrowsError(try LeafspanMindNodeImport.importDocument(from: badPNGBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.unsupportedAttachment = error else {
+                return XCTFail("Expected unsupportedAttachment for non-PNG bytes, got \(error)")
+            }
+        }
+    }
+
+    func testImportDocumentExtractsNextPDFAttachment() throws {
+        let treeID = Data(repeating: 0x20, count: 16)
+        let rootID = Data(repeating: 0x21, count: 16)
+        let attachmentID = Data(repeating: 0x22, count: 16)
+        let pdfFileName = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_image.pdf"
+        let pdfBytes = Data("%PDF-1.4\n%%EOF\n".utf8)
+
+        let payload = encodeBytesField(tag: 1, Data(pdfFileName.utf8))
+        var attachment = encodeBytesField(tag: 1, attachmentID)
+        attachment.append(encodeBytesField(tag: 2, payload))
+
+        var properties = encodeVarintField(tag: 7, 0)
+        properties.append(encodeBytesField(tag: 11, encodeNextText("Research Map")))
+        properties.append(encodeBytesField(tag: 8, attachment))
+
+        var record = encodeBytesField(tag: 1, rootID)
+        record.append(encodeBytesField(tag: 2, properties))
+
+        var relation = encodeBytesField(tag: 1, rootID)
+        relation.append(encodeBytesField(tag: 2, treeID))
+
+        var tree = encodeBytesField(tag: 1, treeID)
+        tree.append(encodeBytesField(tag: 2, relation))
+
+        var document = encodeBytesField(tag: 2, record)
+        document.append(encodeBytesField(tag: 3, tree))
+
+        let content = encodeBytesField(tag: 1, document)
+        var snapshot = encodeBytesField(tag: 1, treeID)
+        snapshot.append(encodeBytesField(tag: 2, content))
+        let archive = encodeBytesField(tag: 1, snapshot)
+
+        let bundle = tempDir.appendingPathComponent("NextWithPDF.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        let metadata = try JSONSerialization.data(
+            withJSONObject: ["fileFormatVersion": 1, "minFileFormatVersionForReading": 1]
+        )
+        try metadata.write(to: bundle.appendingPathComponent("Metadata.json"))
+        try archive.write(to: bundle.appendingPathComponent("Contents.data"))
+        let assets = bundle.appendingPathComponent("Assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        try pdfBytes.write(to: assets.appendingPathComponent(pdfFileName))
+
+        let imported = try LeafspanMindNodeImport.importDocument(from: bundle)
+        XCTAssertTrue(imported.images.isEmpty)
+        XCTAssertEqual(imported.pdfs.count, 1)
+        let pdf = try XCTUnwrap(imported.pdfs.first)
+        XCTAssertEqual(pdf.stem, "mindnode-AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")
+        XCTAssertEqual(pdf.pdfData, pdfBytes)
+        XCTAssertTrue(imported.markdown.contains("# Research Map\n[PDF attachment](\(pdf.marker))\n"))
     }
 }

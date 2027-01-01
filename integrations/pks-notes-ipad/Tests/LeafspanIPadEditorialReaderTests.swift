@@ -508,6 +508,79 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: tempRoot.appendingPathComponent("attachments/rollback-img.png").path))
     }
 
+    @MainActor
+    func testExternalMindNodeImportPreservesEmbeddedPNGAndRollsBackPDFOnCollision() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent(
+            "LeafspanIPadMindNodeImport-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let png = Data([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82])
+        let plist: [String: Any] = [
+            "version": 9,
+            "canvas": [
+                "mindMaps": [[
+                    "mainNode": [
+                        "title": ["text": "<p>MindNode Visual</p>"],
+                        "attachment": ["fileName": "hero.png"],
+                        "subnodes": [[
+                            "title": ["text": "<p>Child</p>"]
+                        ]]
+                    ]
+                ]]
+            ]
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        let mindNodeURL = tempRoot.appendingPathComponent("Deck.mindnode", isDirectory: true)
+        let resourcesURL = mindNodeURL.appendingPathComponent("resources", isDirectory: true)
+        try fm.createDirectory(at: resourcesURL, withIntermediateDirectories: true)
+        try plistData.write(to: mindNodeURL.appendingPathComponent("contents.xml"))
+        try png.write(to: resourcesURL.appendingPathComponent("hero.png"))
+
+        let loaded = try IPadExternalMindMapImportLoader.loadDocument(from: mindNodeURL)
+        XCTAssertEqual(loaded.images.count, 1)
+        XCTAssertTrue(loaded.pdfs.isEmpty)
+        let image = try XCTUnwrap(loaded.images.first)
+        XCTAssertTrue(loaded.markdown.contains("![MindNode image](\(image.marker))"))
+
+        let destination = IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: mindNodeURL)
+        try IPadExternalMindMapImportLoader.importMarkdownToWorkspace(
+            markdown: loaded.markdown,
+            images: loaded.images,
+            pdfs: loaded.pdfs,
+            destination: destination,
+            workspaceRoot: tempRoot
+        )
+
+        let savedMarkdown = try String(contentsOf: destination, encoding: .utf8)
+        XCTAssertFalse(savedMarkdown.contains(image.marker))
+        XCTAssertTrue(savedMarkdown.contains("![MindNode image](attachments/mindnode-hero.png)"))
+        XCTAssertEqual(
+            try Data(contentsOf: tempRoot.appendingPathComponent("attachments/mindnode-hero.png")),
+            png
+        )
+
+        // Collision rolls back newly created PDF attachments cleanly.
+        let rollbackPDF = LeafspanImportedMindNodePDF(
+            marker: "__LEAFSPAN_MINDNODE_PDF_ROLLBACK__",
+            stem: "rollback-doc",
+            pdfData: Data("%PDF-1.4\n%%EOF\n".utf8)
+        )
+        XCTAssertThrowsError(
+            try IPadExternalMindMapImportLoader.importMarkdownToWorkspace(
+                markdown: "# Collision\n[PDF attachment](\(rollbackPDF.marker))\n",
+                images: [],
+                pdfs: [rollbackPDF],
+                destination: destination,
+                workspaceRoot: tempRoot
+            )
+        )
+        XCTAssertFalse(fm.fileExists(atPath: tempRoot.appendingPathComponent("attachments/rollback-doc.pdf").path))
+    }
+
     private func makeStoredZip(entries: [(name: String, data: Data)]) -> Data {
         func appendU16(_ value: UInt16, to data: inout Data) {
             var v = value.littleEndian
